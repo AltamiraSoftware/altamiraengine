@@ -154,9 +154,9 @@ def operations(c,p):
     for neg in p['negatives']:ops.append(op('campaignCriterion',{'campaign':campaign,'negative':True,'keyword':{'text':neg,'matchType':'PHRASE'}}))
     for i,g in enumerate(p['groups'],3):
         group=base+'/adGroups/-'+str(i)
-        ops.append(op('adGroup',{'resourceName':group,'campaign':campaign,'name':g['name'],'status':'PAUSED','type':'SEARCH_STANDARD','cpcBidMicros':micros(p['max_cpc'])}))
+        ops.append(op('adGroup',{'resourceName':group,'campaign':campaign,'name':g['name'],'status':'ENABLED','type':'SEARCH_STANDARD','cpcBidMicros':micros(p['max_cpc'])}))
         for k in g['keywords']:ops.append(op('adGroupCriterion',{'adGroup':group,'status':'ENABLED','keyword':{'text':k['text'],'matchType':k['match']}}))
-        ops.append(op('adGroupAd',{'adGroup':group,'status':'PAUSED','ad':{'finalUrls':[p['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
+        ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[p['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
     return ops
 
 def validate_remote(c,p):

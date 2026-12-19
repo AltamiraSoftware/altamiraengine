@@ -28,7 +28,7 @@ Los informes de términos de búsqueda aparecen en el panel pero **no se ofrecen
 
 En el panel, selecciona el cliente y abre Configuración:
 - Confirma dominio real de producción (Diana está preconfigurada con .com por el repositorio; confirma .es o .com).
-- Define el techo monetario de cada campaña (no un límite total de cuenta). Daniela tiene 120 EUR de referencia; Borja y Diana pendientes.
+- Define el techo mensual agregado estimado del cliente (también limita cada borrador). Daniela tiene 120 EUR de referencia; Borja y Diana pendientes.
 - Usa «Consultar IDs Madrid» para obtener candidatos de Google, examina tipo de ubicación, y registra los IDs permitidos. El modelo no puede inventar zonas ni usar IDs fuera de la lista.
 - Guarda. Se crea clients.local.json, excluido del repositorio.
 
@@ -41,11 +41,11 @@ En el panel, selecciona el cliente y abre Configuración:
 5. En Borradores, revisa toda la configuración. Puedes crear manualmente un JSON con el botón Nuevo borrador.
 6. Pulsa Validar con Google: se envía validateOnly=true. No ejecuta mutaciones. Puede fallar por permisos, requisitos del API o validaciones.
 7. Si la validación es satisfactoria, habilita ALLOW_ADS_WRITE=true en .env y reinicia. Abre el borrador, pulsa Crear pausada y confirma el nombre exacto de la campaña. El servidor revalida, verifica EUR y evita nombres repetidos; ejecuta agrupadamente la creación.
-8. Revisa el historial y la cuenta de Google. El motor consulta el inventario para verificar el estado PAUSED. Las campañas, grupos y anuncios quedan pausados, así que **no pueden comenzar por sí solos a gastar**. Revisa las conversiones, anuncios y relevancia de destino; activa manualmente solo si corresponde.
+8. Revisa el historial y la cuenta de Google. El motor consulta el inventario para verificar el estado PAUSED. Desde v3, la campaña queda PAUSED y los grupos, keywords y RSA se crean habilitados bajo ella; **la campaña no sirve anuncios hasta su activación**. Revisa conversiones, anuncios y relevancia de destino.
 
 No repitas un borrador con estado APPLYING o REVIEW_REQUIRED: comprueba primero si se creó en Google Ads. No hay reintentos automáticos de mutaciones; si hay un corte después de enviar, el resultado puede ser incierto.
 
-El techo mensual es orientativo a nivel de campaña, convertido a promedio diario mediante división por 30,4 y redondeo hacia abajo. No impide gastos de campañas activadas por otras vías ni garantiza un límite agregado. El MVP no activa ni pausa campañas existentes, no aumenta presupuestos ni modifica negativas en campañas activas.
+El techo mensual orientativo se convierte a promedio diario mediante división por 30,4. Desde v3, aumentos, activación y puja comprueban exposición agregada; no es un límite de facturación y no impide gastos por otras vías.
 
 ## 5. Investigación Semrush
 
@@ -77,3 +77,97 @@ Los informes de rendimiento usan fechas completas y limitan resultados; las conv
 MVP sin Next.js ni FastAPI: la librería estándar y el frontend estático minimizan requisitos de instalación y permiten evolucionar el motor a FastAPI/Next más adelante. SQLite sustituye Supabase para el prototipo local. No incluye aún integración GA4/GTM/GSC, auditoría SEO, configuración de conversiones mediante mutaciones, optimización de campañas activas o programación diaria. El chat se mantiene en memoria de la página mientras esté abierta. Las tareas de configuración y verificación real se harán cuando proporciones credenciales **en tu equipo**.
 
 No se ha hecho ninguna llamada con credenciales reales, ni se ha publicado una campaña. El software es un prototipo local de un único usuario, no está preparado para exposición a Internet.
+
+# Versión 2.0 — asistente estratégico y optimización supervisada
+
+## Actualización de una instalación existente
+
+1. Detén app.py (Ctrl+C). Haz copia de la carpeta actual, especialmente .env, clients.local.json, research/ y data/marketing.sqlite3.
+2. Descomprime este ZIP **en una carpeta temporal**. Copia el contenido de altamira-marketing/ sobre tu instalación anterior (no borres tus archivos locales). El ZIP no contiene .env, clients.local.json, datos, credenciales ni estudios reales.
+3. Ejecuta python3 -m unittest discover -s tests -v y python3 app.py. La migración SQLite crea dos tablas nuevas sin borrar datos antiguos. Las campañas antiguas con validación de v1 deben volver a validarse.
+4. Si necesitas ejecutar cambios, revisa primero las cuentas y establece ALLOW_ADS_WRITE=true en tu .env. Mantén false para auditorías.
+
+## Flujo diario
+
+- **Configuración / Perfil estratégico:** objetivo comercial, CPA objetivo (no inventar), días de conversión tardía, mínimo de clics, verificación manual de medición, landings reales, GA4 y Search Console. El contexto inicial para cada cliente es histórico y debe confirmarse.
+- **Diagnóstico:** compara dos periodos de igual duración excluyendo desfase configurable; recoge campañas, presupuesto, grupos, keywords, anuncios, redes, ubicaciones, objetivos, recursos, dispositivos y términos. Errores individuales visibles: no interpreta un fallo como cero.
+- **Investigación:** importa CSV de Semrush normalizado, consulta Keyword Planner (si el nivel lo permite), GA4/GSC y auditoría HTML. No transmite crudos de términos a OpenRouter; el usuario puede seleccionar negativas exactas localmente.
+- **Asistente IA:** conversación persistente SQLite y herramientas limitadas. Lee fuentes y datos, propone planes de optimización; ninguna mutación se ejecuta en el bucle IA. Los lotes se encuentran en Optimización; las nuevas campañas en Borradores.
+- **Optimización:** cada acción tiene justificación y periodo de evaluación. Valida con Google (validateOnly), muestra diferencias, confirma título exacto para aplicar y consulta el estado posterior. El inventario se vuelve a leer antes de aplicar; si cambió el fingerprint, se bloquea. Si un resultado de red es incierto, queda REVIEW_REQUIRED: revisar cuenta, no reintentar a ciegas.
+- **Historial:** operaciones locales registradas.
+
+### Operaciones implementadas en campañas Search existentes
+
+| Acción | Estado / control |
+|---|---|
+| Pausar campaña | Aprobación explícita |
+| Desactivar redes adicionales | Aprobación explícita |
+| Reducir presupuesto diario | No compartido, máximo 20% por propuesta |
+| Pausar keyword positiva | Aprobación explícita |
+| Crear negativa exacta/frase | Comprobación básica de duplicados y conflictos con positivas |
+| Crear keyword positiva exacta/frase | PAUSED |
+| Crear RSA | PAUSED, dominio permitido, límites de longitud |
+| Pausar RSA | Conserva otro RSA habilitado en el grupo |
+
+Desde v3 se permiten activación y puja Search bajo delegación, y aumentos con consentimiento explícito. Nunca elimina recursos, no modifica Performance Max ni objetivos de conversión y no crea Display. Las restricciones del API o GAQL que no se hayan verificado en vivo deben revisarse en el entorno del usuario. La comprobación de conflictos no reproduce todos los criterios de Google (listas compartidas, negativas de cuenta, variantes, etc.).
+
+### Revisión automatizada local
+
+```bash
+python3 review.py --client daniela --days 30
+python3 review.py --client all --days 30 --ai
+```
+
+El segundo comando puede consumir créditos OpenRouter, crea diagnósticos y propuestas, nunca aplica cambios sin el nuevo argumento --apply-authorized. Programa el comando con cron/systemd timer si lo deseas, con rutas absolutas y tu ordenador encendido. No se instala ningún programador automáticamente.
+
+### Integraciones de lectura
+
+El refresh token debe incluir el scope de cada servicio en Google Auth Platform, API habilitada y acceso real:
+
+- Google Ads: https://www.googleapis.com/auth/adwords
+- GA4 Data API: https://www.googleapis.com/auth/analytics.readonly
+- Search Console: https://www.googleapis.com/auth/webmasters.readonly
+
+No se configura Google Tag Manager/Admin API en esta versión. Explorer puede bloquear Keyword Planner. Configura identificadores desde el perfil.
+
+### Conocimiento vigente
+
+playbook.md contiene recomendaciones enlazadas a fuentes oficiales revisadas el 19/12/2026. El asistente carga este archivo en cada conversación. No se actualiza automáticamente en Internet: revisa las fuentes periódicamente y actualiza playbook.md cuando cambien. Un modelo OpenRouter no garantiza conocimientos al día sin recuperación de fuentes. La auditoría SEO HTML no ejecuta JS ni evalúa Core Web Vitals. No hay promesas de mejora de conversión.
+
+Los datos clínicos, personales y credenciales no deben incluirse en el chat ni estudios. El asistente puede transmitir agregados y datos publicitarios a OpenRouter; conserva la política de proveedores ZDR y no recopilación. Los costes de IA y Ads son independientes.
+
+### Pruebas y seguridad
+
+Pruebas de lógica y HTTP con mocks; no requieren credenciales. Los endpoints reales requieren verificación con tu cuenta antes de cualquier aplicación. La app sigue siendo local de un único usuario; no exponer a redes públicas.
+
+
+# Versión 3 — delegación controlada
+
+Actualización: conserva .env, clients.local.json, research/ y data/; revalida los borradores antiguos. Ejecuta las pruebas y arranca app.py. Se crea una tabla SQLite adicional (auto_grants). La creación de campañas nuevas conserva PAUSED en la campaña, pero habilita grupos y RSA para que, una vez aprobados, puedan servir al activar la campaña. Las campañas antiguas con grupos o anuncios pausados requieren prepararlos antes de delegar su activación.
+
+1. Configuración: confirma el techo mensual **agregado** por cliente, los geo IDs, el CPA comercial y que los leads se miden correctamente. Los importes existentes eran referencias por campaña y deben revisarse como límite agregado.
+2. Habilita ALLOW_ADS_WRITE=true en .env y reinicia únicamente si deseas efectuar operaciones.
+3. En **Delegación**, selecciona una campaña Search, acción (activar o cambiar puja), presupuesto medio diario máximo y escribe DELEGAR. La autorización se consume una sola vez, vence en siete días y puede revocarse. No delega aumentos.
+4. En Asistente, pide un diagnóstico y plan. Si crea una propuesta independiente de activación o puja y existe una autorización vigente, el motor realiza controles locales, validateOnly, mutación y verificación. Si no puede, deja el plan y el motivo en el historial. No reactiva por sí solo una campaña pausada tras consumir la autorización.
+5. Para subir presupuesto, abre Optimización, valida el plan, revisa el antes/después, exposición agregada y escribe AUTORIZO AUMENTO seguido del título. El consentimiento queda ligado al fingerprint exacto. No se permite aumentar presupuestos compartidos ni eliminar recursos. El asistente no puede llamar a la aprobación manual.
+6. Opcional: revisión autónoma programable desde terminal:
+
+```bash
+python3 review.py --client daniela --days 30 --ai --apply-authorized
+```
+
+Solo aplica activación y puja predelegadas; nunca aumentos. Sin --apply-authorized solo analiza. No instala cron ni realiza llamadas en segundo plano desde el panel.
+
+## Controles de autonomía
+
+- Cuenta EUR, inventario completo, presupuesto diario no compartido, techo mensual agregado, gasto del mes y proyección conservadora; al cambiar presupuestos Google puede gastar más que el promedio diario (habitualmente hasta 2×). Un techo local no garantiza un máximo facturado. Ante datos faltantes, se bloquea.
+- Activación: campaña Search pausada, medición marcada como comprobada por operador, objetivos pujables coherentes con acciones primarias, grupos habilitados con RSA aprobado y keyword positiva, presencia en geo IDs autorizados y solo Google Search.
+- Pujas: MAXIMIZE_CONVERSIONS o TARGET_CPA (v26), sin estrategias de cartera. Para autonomía se exigen 30 conversiones maduras en el periodo de 30 días (excluyendo desfase), CPA dentro de límites comerciales, CPA objetivo propuesto dentro de ±20% del histórico, al menos el mínimo de clics del perfil y 14 días desde el último intento de puja del motor. Son reglas prudenciales locales, no requisitos universales de Google. La puja puede cambiar el ritmo de gasto sin modificar el promedio diario.
+- Los otros cambios de optimización continúan supervisados (aprobación separada), incluida la creación de nuevas campañas pausadas. Los nuevos anuncios/keywords de un plan de optimización permanecen pausados.
+- No hay eliminación ni activación de Performance Max. No se comprueba toda la lógica de objetivos personalizados, listas compartidas, políticas ni cambios externos. La verificación en vivo con tus credenciales es obligatoria antes de delegar. No se han ejecutado mutaciones reales durante el desarrollo.
+
+Documentación oficial: https://support.google.com/google-ads/answer/10486637 · https://developers.google.com/google-ads/api/fields/v26/campaign · https://developers.google.com/ads/blog/posts/2026/06/updates-to-smart-bidding-strategy
+
+## Configuración privada
+
+Guarda objetivos, presupuestos actualizados y estrategia específica por cliente en clients.local.json mediante Configuración. El código publicado incluye orientación genérica por sector; los perfiles comerciales reales no deben incorporarse al repositorio público.

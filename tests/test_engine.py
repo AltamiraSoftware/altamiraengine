@@ -26,7 +26,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(campaign['status'],'PAUSED')
             self.assertEqual(ops[0]['campaignBudgetOperation']['create']['amountMicros'],'3280000')
             self.assertFalse(campaign['networkSettings']['targetPartnerSearchNetwork'])
-            self.assertEqual(ops[-1]['adGroupAdOperation']['create']['status'],'PAUSED')
+            self.assertEqual(ops[-1]['adGroupAdOperation']['create']['status'],'ENABLED')
     def test_validate_only(self):
         with patch.dict(os.environ,{'BORJA_ADS_CUSTOMER_ID':'1234567890'}),patch.object(e,'ads',return_value={}) as ads:
             e.validate_remote(CLIENT,PLAN)

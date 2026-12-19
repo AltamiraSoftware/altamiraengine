@@ -13,3 +13,10 @@ __pycache__/
 .venv/
 research/*.csv
 !research/template.csv
+
+# Archivos locales temporales y copias de seguridad
+clients.local.tmp
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.zip
