@@ -244,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
                     if result['autonomous']:
                         result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
                     add_chat(c,'assistant',result['answer'])
-                    audit(c['id'],'ai.chat',', '.join(x['tool']+':'+x['status'] for x in result['trace']))
+                    audit(c['id'],'ai.chat',json.dumps({'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
                     return self.send(result)
             if path=='/api/chat/clear':
                 with db() as d:d.execute('DELETE FROM chat_messages WHERE client=?',(c['id'],))
@@ -264,8 +264,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(raw,str) or not raw.strip() or len(raw)>400000:raise e.Problem('Estudio vacío o demasiado grande (400 KB de texto máximo).')
                 columns=e.RESEARCH_COLUMNS
                 rows=e.parse_research(c,raw)
+                filename=body.get('filename','')
+                if isinstance(filename,str) and filename:
+                    for r in rows:
+                        if not r.get('source'):r['source']=Path(filename).name[:100]
                 dest=ROOT/'research';dest.mkdir(exist_ok=True)
                 with LOCK:
+                    target=dest/(c['id']+'.csv')
+                    if body.get('append') is True and target.exists():
+                        old=e.parse_research(c,target.read_text(encoding='utf-8-sig'))
+                        if len(old)+len(rows)>3000:raise e.Problem('Máximo de 3.000 filas en el estudio combinado.')
+                        rows=list({json.dumps(r,sort_keys=True,ensure_ascii=False):r for r in old+rows}.values())
                     tmp=dest/(c['id']+'.tmp')
                     with tmp.open('w',encoding='utf-8',newline='') as f:
                         writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
