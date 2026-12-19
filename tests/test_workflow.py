@@ -7,7 +7,7 @@ class Workflow(unittest.TestCase):
     self.tmp=tempfile.TemporaryDirectory()
     self.old_db=app.DB;app.DB=Path(self.tmp.name)/'test.sqlite'
     with app.db() as d:
-      d.executescript('CREATE TABLE work_items(id TEXT PRIMARY KEY,client TEXT,kind TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);CREATE TABLE audit(id INTEGER PRIMARY KEY,client TEXT,action TEXT,detail TEXT,created TEXT);CREATE TABLE auto_grants(id TEXT PRIMARY KEY,client TEXT,customer TEXT,target TEXT,action TEXT,max_daily TEXT,expires TEXT,status TEXT,used TEXT);')
+      d.executescript('CREATE TABLE plans(id TEXT PRIMARY KEY,client TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);CREATE TABLE work_items(id TEXT PRIMARY KEY,client TEXT,kind TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);CREATE TABLE audit(id INTEGER PRIMARY KEY,client TEXT,action TEXT,detail TEXT,created TEXT);CREATE TABLE auto_grants(id TEXT PRIMARY KEY,client TEXT,customer TEXT,target TEXT,action TEXT,max_daily TEXT,expires TEXT,status TEXT,used TEXT);')
     self.server=app.ThreadingHTTPServer(('127.0.0.1',0),app.Handler);self.port=self.server.server_address[1]
     self.hosts=app.HOSTS;self.origins=app.ORIGINS;app.HOSTS={f'127.0.0.1:{self.port}'};app.ORIGINS={'http://'+next(iter(app.HOSTS))}
     threading.Thread(target=self.server.serve_forever,daemon=True).start()
@@ -28,6 +28,50 @@ class Workflow(unittest.TestCase):
       self.assertEqual(self.req('/api/work/apply',{'id':i,'confirm':'wrong'})[0],400);exe.assert_not_called()
       self.assertEqual(self.req('/api/work/apply',{'id':i,'confirm':'Test plan'})[1]['status'],'VERIFIED')
       self.assertEqual(self.req('/api/work/apply',{'id':i,'confirm':'Test plan'})[0],400);exe.assert_called_once()
+ def test_validate_apply(self):
+    p={'title':'Auto','objective':'Test','evaluation':'Test','actions':[{'type':'pause_campaign','target':'customers/1234567890/campaigns/12','reason':'Reviewed'}]}
+    i=self.req('/api/work/create',{'plan':p})[1]['id']
+    with patch.object(o,'validate',side_effect=e.Problem('Policy error')),patch.object(o,'execute') as exe:
+      self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[0],400)
+      self.assertEqual(app.get_work(e.client('borja'),i)['status'],'DRAFT')
+      exe.assert_not_called()
+    with patch.object(o,'validate',return_value={'fingerprint':'abc','diff':[],'operations':[]}),patch.object(o,'execute',return_value={}) as exe,patch.object(o,'verify',return_value={'all_verified':True}):
+      self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'wrong'})[0],400)
+      with patch.dict(os.environ,{'ALLOW_ADS_WRITE':'false'}):
+        self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[0],400)
+      exe.assert_not_called()
+      self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[1]['status'],'VERIFIED')
+      self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[0],400)
+      exe.assert_called_once()
+ def test_auto_increase_and_activation_blocked(self):
+    c=e.client('borja')
+    for typ,extra in [('increase_budget',{'daily_eur':2}),('enable_campaign',{})]:
+      p={'title':'Restricted','objective':'Test','evaluation':'Test','actions':[{'type':typ,'target':'customers/1234567890/campaigns/12','reason':'Reviewed',**extra}]}
+      i=self.req('/api/work/create',{'plan':p})[1]['id']
+      with patch.object(o,'validate',return_value={'fingerprint':'abc','diff':[],'operations':[]}) as val,patch.object(o,'execute') as exe:
+        self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Restricted'})[0],400)
+        r=app.execute_chat_drafts(c,{'changes':[i]})
+        self.assertEqual(r[0]['status'],'VALIDATED' if typ=='increase_budget' else 'DRAFT')
+        if typ=='increase_budget':val.assert_called_once()
+        else:val.assert_not_called()
+        exe.assert_not_called()
+ def test_create_paused_after_landing_and_remote_validation(self):
+    from test_engine import PLAN,CLIENT
+    c=dict(CLIENT)
+    p=app.save_plan(c,PLAN)
+    with patch.object(e,'client',return_value=c),patch.object(o,'check_landing',return_value={'status':404}),patch.object(e,'validate_remote') as val,patch.object(e,'apply_remote') as apply:
+      self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[0],400)
+      val.assert_not_called();apply.assert_not_called()
+    with patch.object(e,'client',return_value=c),patch.object(o,'check_landing',return_value={'status':200}),patch.object(e,'validate_remote',return_value={}) as val,patch.object(e,'apply_remote',return_value={}) as apply,patch.object(e,'report',return_value=[{'campaign':{'name':PLAN['name'],'status':'PAUSED'}}]):
+      self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[1]['status'],'VERIFIED_PAUSED')
+      self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[0],400)
+      val.assert_called_once();apply.assert_called_once()
+ def test_redirect(self):
+    c=e.client('borja');url='https://'+c['domain']+'/'
+    with patch('browser_audit.public_fetch',side_effect=[(308,{'location':'/tratamiento'},b''),(200,{},b'<title>OK</title>')]):
+      r=o.check_landing(c,url);self.assertEqual(r['status'],200);self.assertEqual(r['final_url'],url+'tratamiento')
+    with patch('browser_audit.public_fetch',return_value=(308,{'location':'https://example.org/'},b'')):
+      with self.assertRaises(e.Problem):o.check_landing(c,url)
  def test_increase_approval(self):
     p={'title':'Up','objective':'Test','evaluation':'Test','actions':[{'type':'increase_budget','target':'customers/1234567890/campaigns/12','daily_eur':2,'reason':'Reviewed'}]}
     i=self.req('/api/work/create',{'plan':p})[1]['id']

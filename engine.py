@@ -45,7 +45,15 @@ def request(url, data=None, headers=None, form=False, timeout=40):
         try:
             d=json.loads(e.read()); err=d.get('error',d); msg=err.get('message',err.get('status','Error API')) if isinstance(err,dict) else str(err)
             if isinstance(err,dict) and 'details' in err:
-                msgs=[x.get('message','') for detail in err['details'] if isinstance(detail,dict) for x in detail.get('errors',[]) if isinstance(x,dict)]
+                msgs=[]
+                for detail in err['details']:
+                    if not isinstance(detail,dict):continue
+                    for x in detail.get('errors',[]):
+                        if not isinstance(x,dict):continue
+                        code=x.get('errorCode',{})
+                        fields=x.get('location',{}).get('fieldPathElements',[])
+                        path='.'.join(str(f.get('fieldName',''))+('['+str(f['index'])+']' if 'index' in f else '') for f in fields if isinstance(f,dict))
+                        msgs.append(str(code)+' '+path+' '+x.get('message',''))
                 msg+=' | '+' | '.join(msgs[:5])
         except Exception: msg='Respuesta no JSON'
         # No devolver tokens, claves ni cabeceras a la interfaz/modelo.
@@ -87,7 +95,7 @@ def report(c,kind,days=30):
       'campaigns':f'SELECT campaign.id, campaign.name, campaign.status, {metrics} FROM campaign WHERE {where} AND campaign.status != REMOVED ORDER BY metrics.cost_micros DESC LIMIT 200',
       'keywords':f'SELECT campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, {metrics} FROM keyword_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 200',
       'terms':f'SELECT campaign.name, ad_group.name, search_term_view.search_term, {metrics} FROM search_term_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 100',
-      'conversions':'SELECT conversion_action.id, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal, conversion_action.category FROM conversion_action LIMIT 100',
+      'conversions':'SELECT conversion_action.id, conversion_action.resource_name, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal, conversion_action.category, conversion_action.origin, conversion_action.type, conversion_action.owner_customer FROM conversion_action LIMIT 100',
       'account':'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1',
       'inventory':'SELECT campaign.id, campaign.name, campaign.status, campaign_budget.amount_micros FROM campaign WHERE campaign.status != REMOVED LIMIT 500',
       'geo':"SELECT geo_target_constant.id, geo_target_constant.name, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.country_code = 'ES' AND geo_target_constant.name = 'Madrid' AND geo_target_constant.status = ENABLED LIMIT 30"

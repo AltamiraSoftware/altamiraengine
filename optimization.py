@@ -334,6 +334,8 @@ def autonomous_preflight(c,p,grant,inv):
     return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected)}
 
 def validate(c,p):
+    for url in {x['landing'] for x in p.get('actions',[]) if x.get('type')=='add_rsa'}:
+        if check_landing(c,url)['status']!=200:raise e.Problem('Landing RSA final no disponible.')
     a=build(c,p,inventory(c))
     e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':True})
     return a
@@ -377,6 +379,31 @@ def ga4(c,days):
     if not re.fullmatch(r'\d+',str(prop)):raise e.Problem('Configura GA4 Property ID.')
     a,b=date_window(days)
     return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100'},{'Authorization':'Bearer '+e.token()})
+def measurement_audit(c,days):
+    data={};errors={}
+    for kind in ('conversions','goals','account_goals','conversion_breakdown'):
+        try:data[kind]=read(c,kind,days)
+        except e.Problem as ex:errors[kind]=str(ex)
+    try:data['ga4']=ga4(c,days)
+    except e.Problem as ex:errors['ga4']=str(ex)
+    # Check registration only; do not expose arbitrary form_name values or clinical data.
+    prop=profile(c)['ga4_property']
+    if prop:
+        try:
+            meta=e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}/metadata',headers={'Authorization':'Bearer '+e.token()})
+            data['form_name_registered']=any(x.get('apiName')=='customEvent:form_name' for x in meta.get('dimensions',[]))
+        except e.Problem as ex:errors['ga4_metadata']=str(ex)
+    totals={}
+    for row in data.get('conversion_breakdown',[]):
+        key=row.get('segments',{}).get('conversionAction','unknown')
+        entry=totals.setdefault(key,{'conversions':0,'allConversions':0})
+        for metric in entry:entry[metric]+=float(row.get('metrics',{}).get(metric,0) or 0)
+    actions=[]
+    for row in data.get('conversions',[]):
+        a=row.get('conversionAction',{})
+        key=a.get('resourceName') or 'customers/'+e.customer(c)+'/conversionActions/'+str(a.get('id'))
+        actions.append({**a,'observed':totals.get(key)})
+    return {'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
 def gsc(c,days):
     site=profile(c)['gsc_site']
     if not site:raise e.Problem('Configura propiedad GSC.')
@@ -405,19 +432,27 @@ class PageParser(HTMLParser):
             if tag=='title':self.title=t
             else:self.h1.append(t)
             self.capture=None
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):return None
+def check_landing(c,url):
+    """Follow only same-client HTTPS redirects, pin every connection to public IP."""
+    from browser_audit import public_fetch
+    requested=landing(c,url); host=c['domain'].removeprefix('www.')
+    hops=[];seen=set()
+    for _ in range(6):
+        landing(c,url)
+        if url in seen:raise e.Problem('Bucle de redirección.')
+        seen.add(url)
+        try:status,headers,body=public_fetch(url,{host,'www.'+host})
+        except (OSError,ValueError) as ex:raise e.Problem('No se pudo verificar la landing: '+str(ex)[:200]) from None
+        hops.append({'url':url,'status':status})
+        if status in (301,302,303,307,308) and headers.get('location'):
+            url=urllib.parse.urljoin(url,headers['location'])
+            continue
+        p=PageParser();p.feed(body.decode('utf-8','replace'))
+        return {'url':requested,'final_url':url,'status':status,'redirects':hops,'title':p.title,'h1':p.h1[:5],'description':p.desc,'canonical':p.canonical,'robots':p.robots,'contact_links':p.contact,'forms':p.forms,'links':p.links,'warning':'HTML estático: no acredita aprobación de políticas ni conversiones.'}
+    raise e.Problem('Demasiadas redirecciones.')
 def seo(c):
-    urls=profile(c)['landing_urls'] or ['https://'+c['domain']+'/'];out=[]
-    for url in urls[:8]:
-        landing(c,url);host=urllib.parse.urlsplit(url).hostname
-        try:
-            ips=socket.getaddrinfo(host,443)
-            if not ips or any(not ipaddress.ip_address(x[4][0]).is_global for x in ips):raise e.Problem('Host no público.')
-            # Disable proxies and redirects; only approved public HTTPS hosts.
-            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-            with opener.open(urllib.request.Request(url,headers={'User-Agent':'AltamiraMarketingAudit/2.0'}),timeout=12) as res:
-                p=PageParser();p.feed(res.read(2_000_000).decode('utf-8','replace'));status=res.status
-                out.append({'url':url,'status':status,'title':p.title,'h1':p.h1[:5],'description':p.desc,'canonical':p.canonical,'robots':p.robots,'contact_links':p.contact,'forms':p.forms,'links':p.links,'warning':'Auditoría HTML estática; no mide JS, rendimiento ni conversiones.'})
-        except Exception as ex:out.append({'url':url,'error':str(ex)[:200]})
+    out=[]
+    for url in (profile(c)['landing_urls'] or ['https://'+c['domain']+'/'])[:8]:
+        try:out.append(check_landing(c,url))
+        except e.Problem as ex:out.append({'url':url,'error':str(ex)[:200]})
     return out

@@ -161,33 +161,114 @@ def apply_work(c,rec,*,budget_consent=False):
     except e.Problem:pass
     return get_work(c,rec['id'])
 
+def validate_saved(c,kind,rec):
+    if rec['status'] not in ('DRAFT','VALIDATED'):raise e.Problem('Estado no validable.')
+    i=rec['id']
+    if kind=='work' and rec['kind']!='optimization':raise e.Problem('No es una propuesta de optimización.')
+    state=work_state if kind=='work' else set_state
+    try:
+        if kind=='work':validation=o.validate(c,rec['payload'])
+        else:
+            landing=o.check_landing(c,rec['plan']['landing'])
+            if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
+            e.validate_remote(c,rec['plan'])
+            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
+    except e.Problem as ex:
+        state(c,i,'DRAFT',{'validation_error':str(ex)[:1000]})
+        raise
+    state(c,i,'VALIDATED',validation)
+    return get_work(c,i) if kind=='work' else get_plan(c,i)
+
+def apply_campaign(c,rec):
+    if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
+    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
+    i=rec['id'];validation=rec.get('result') or {}
+    if validation.get('customer_id')!=e.customer(c) or validation.get('schema_version')!=3:raise e.Problem('Cuenta cambiada o validación antigua; valida de nuevo.')
+    e.validate_plan(c,rec['plan'])
+    landing=o.check_landing(c,rec['plan']['landing'])
+    if landing['status']!=200:raise e.Problem('Landing final no disponible.')
+    set_state(c,i,'APPLYING',validation)
+    try:result=e.apply_remote(c,rec['plan'])
+    except Exception:
+        set_state(c,i,'REVIEW_REQUIRED',{'message':'No se confirmó la ejecución. Comprueba el inventario antes de volver a crear una campaña.'})
+        raise
+    set_state(c,i,'CREATED_PAUSED',result)
+    try:
+        inv=e.report(c,'inventory')
+        matches=[x for x in inv if x.get('campaign',{}).get('name')==rec['plan']['name']]
+        state='VERIFIED_PAUSED' if len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
+        set_state(c,i,state,{'mutation':result,'verification':matches})
+    except e.Problem:pass
+    return get_plan(c,i)
+
+def validate_apply(c,kind,rec,*,explicit=False):
+    # This route is authorized by the operator's UI gesture, never by model text.
+    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
+    if kind=='work':
+        types={a['type'] for a in rec['payload']['actions']}
+        if 'increase_budget' in types:raise e.Problem('Aumento de presupuesto: valida primero y consiente el diff específico.')
+        if types & {'enable_campaign','change_bidding'}:
+            if not explicit:raise e.Problem('Activación y puja requieren delegación específica.')
+            # Caller already holds the process/file lock; use the same preflight as delegated execution.
+            return apply_delegated(c,rec)
+    rec=validate_saved(c,kind,rec)
+    audit(c['id'],'chat.validate_apply',rec['id'])
+    return apply_work(c,rec) if kind=='work' else apply_campaign(c,rec)
+
+def execute_chat_drafts(c,result):
+    outcomes=[]
+    for kind,key in (('work','changes'),('plans','plans')):
+        for i in result.get(key,[]):
+            if any(x['id']==i for x in result.get('autonomous',[])):continue
+            with mutation_lock():
+                c=e.client(c['id'])
+                rec=get_work(c,i) if kind=='work' else get_plan(c,i)
+                if rec['status'] not in ('DRAFT','VALIDATED'):continue
+                try:
+                    if kind=='work' and any(a['type']=='increase_budget' for a in rec['payload']['actions']):
+                        done=validate_saved(c,kind,rec)
+                        outcomes.append({'id':i,'status':done['status'],'message':'Aumento validado, pendiente de consentimiento humano sobre el diff. No aplicado.'})
+                        continue
+                    done=validate_apply(c,kind,rec)
+                    outcomes.append({'id':i,'status':done['status']})
+                except e.Problem as ex:
+                    current=get_work(c,i) if kind=='work' else get_plan(c,i)
+                    outcomes.append({'id':i,'status':current['status'],'message':str(ex)[:1000]})
+    return outcomes
+
+def apply_delegated(c,rec):
+    i=rec['id'];acts=rec['payload'].get('actions',[])
+    if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1:raise e.Problem('Estado no delegable.')
+    a=acts[0]
+    if a['type'] not in ('enable_campaign','change_bidding'):raise e.Problem('Acción no delegable.')
+    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
+    with db() as d:
+        grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
+        recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
+    if not grant:raise e.Problem('Falta delegación específica para esta campaña y acción.')
+    if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja.')
+    o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
+    validation=o.validate(c,rec['payload'])
+    evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
+    work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
+    with db() as d:
+        claimed=d.execute("UPDATE auto_grants SET status='USED',used=? WHERE id=? AND status='ACTIVE' AND expires>?",(now(),grant['id'],now())).rowcount
+    if claimed!=1:raise e.Problem('Delegación caducada o ya utilizada.')
+    audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
+    return apply_work(c,get_work(c,i))
+
 def auto_apply(c,ids):
     results=[]
     for i in ids:
         with mutation_lock():
-            c=e.client(c['id'])
-            rec=get_work(c,i);acts=rec['payload'].get('actions',[])
-            if rec['status']!='DRAFT' or rec['kind']!='optimization' or len(acts)!=1:continue
-            a=acts[0]
-            if a['type'] not in ('enable_campaign','change_bidding'):continue
+            c=e.client(c['id']);rec=get_work(c,i)
+            acts=rec['payload'].get('actions',[])
+            if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1 or acts[0]['type'] not in ('enable_campaign','change_bidding'):continue
             if e.env('ALLOW_ADS_WRITE').lower()!='true':continue
-            with db() as d:
-                grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
-                recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
-            if not grant:continue
             try:
-                if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja autónoma.')
-                evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
-                validation=o.validate(c,rec['payload'])
-                # Re-read config immediately before execution, bind grant and validation.
-                evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
-                work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
-                with db() as d:
-                    claimed=d.execute("UPDATE auto_grants SET status='USED',used=? WHERE id=? AND status='ACTIVE' AND expires>?",(now(),grant['id'],now())).rowcount
-                if claimed!=1:raise e.Problem('Delegación caducada o ya utilizada.')
-                audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
-                done=apply_work(c,get_work(c,i));results.append({'id':i,'status':done['status']})
+                done=apply_delegated(c,rec);results.append({'id':i,'status':done['status']})
             except Exception as ex:
+                if isinstance(ex,e.Problem) and str(ex).startswith('Falta delegación específica'):continue
                 audit(c['id'],'autonomy.blocked',f'{i}: {str(ex)[:500]}')
                 results.append({'id':i,'status':get_work(c,i)['status'],'message':str(ex)[:500]})
     return results
@@ -239,8 +320,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(message,str) or not 1<=len(message.strip())<=10000:raise e.Problem('Mensaje inválido.')
                 with LOCK:
                     add_chat(c,'user',message)
-                    result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'))
-                    result['autonomous']=auto_apply(c,result['changes']) if result.get('completion')=='model' else []
+                    result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=lambda c,k,i:validate_saved(c,k,get_work(c,i) if k=='work' else get_plan(c,i)))
+                    result['autonomous']=auto_apply(c,result['changes']) if result.get('completion') in ('model','local') else []
+                    if body.get('execute_validated') is True and result.get('completion') in ('model','local'):
+                        result['autonomous']+=execute_chat_drafts(c,result)
                     if result['autonomous']:
                         result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
                     add_chat(c,'assistant',result['answer'])
@@ -283,12 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'rows':len(rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
             if path=='/api/work/validate':
-                with LOCK:
-                    rec=get_work(c,body.get('id'))
-                    if rec['kind']!='optimization' or rec['status'] not in ('DRAFT','VALIDATED'):raise e.Problem('Estado no validable.')
-                    validation=o.validate(c,rec['payload'])
-                    work_state(c,rec['id'],'VALIDATED',validation)
-                    return self.send(get_work(c,rec['id']))
+                with mutation_lock():
+                    c=e.client(c['id']);return self.send(validate_saved(c,'work',get_work(c,body.get('id'))))
             if path=='/api/work/apply':
                 with mutation_lock():
                     c=e.client(c['id']);rec=get_work(c,body.get('id'))
@@ -303,32 +382,20 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/settings':return self.send(update_settings(c,body))
             if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan')))
             if path=='/api/plans/validate':
-                with LOCK:
-                    i=body.get('id'); rec=get_plan(c,i)
-                    if rec['status'] not in ('DRAFT','VALIDATED'):raise e.Problem('Estado no validable.')
-                    e.validate_remote(c,rec['plan']);set_state(c,i,'VALIDATED',{'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3})
-                    return self.send(get_plan(c,i))
+                with mutation_lock():
+                    c=e.client(c['id']);return self.send(validate_saved(c,'plans',get_plan(c,body.get('id'))))
             if path=='/api/plans/apply':
                 with mutation_lock():
-                    i=body.get('id');rec=get_plan(c,i)
-                    if rec['status']!='VALIDATED' or body.get('confirm')!=rec['plan']['name']:raise e.Problem('Se requiere validación y confirmación exacta del nombre.')
-                    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
-                    # Check before placing pending marker; prevent retry on uncertain outcome.
-                    if (rec.get('result') or {}).get('customer_id')!=e.customer(c) or (rec.get('result') or {}).get('schema_version')!=3:raise e.Problem('Cuenta cambiada o validación antigua; valida de nuevo.')
-                    e.validate_plan(c,rec['plan']);set_state(c,i,'APPLYING')
-                    try:
-                        result=e.apply_remote(c,rec['plan'])
-                    except Exception:
-                        set_state(c,i,'REVIEW_REQUIRED',{'message':'No se confirmó la ejecución. Comprueba el inventario antes de volver a crear una campaña.'})
-                        raise
-                    set_state(c,i,'CREATED_PAUSED',result)
-                    try:
-                        inv=e.report(c,'inventory')
-                        matches=[x for x in inv if x.get('campaign',{}).get('name')==rec['plan']['name']]
-                        state='VERIFIED_PAUSED' if len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
-                        set_state(c,i,state,{'mutation':result,'verification':matches})
-                    except e.Problem:pass
-                    return self.send(get_plan(c,i))
+                    c=e.client(c['id']);rec=get_plan(c,body.get('id'))
+                    if body.get('confirm')!=rec['plan']['name']:raise e.Problem('Confirmación exacta requerida.')
+                    return self.send(apply_campaign(c,rec))
+            if path in ('/api/work/validate-apply','/api/plans/validate-apply'):
+                kind='work' if '/work/' in path else 'plans'
+                with mutation_lock():
+                    c=e.client(c['id']);rec=get_work(c,body.get('id')) if kind=='work' else get_plan(c,body.get('id'))
+                    name=rec['payload']['title'] if kind=='work' else rec['plan']['name']
+                    if body.get('confirm')!=name:raise e.Problem('Confirmación exacta requerida.')
+                    return self.send(validate_apply(c,kind,rec,explicit=True))
             return self.send({'error':'Ruta no encontrada'},404)
         except (e.Problem,ValueError,TypeError,KeyError) as ex:self.send({'error':str(ex)[:1000]},400)
         except Exception:self.send({'error':'Error local inesperado. Consulta la configuración o el historial.'},500)
