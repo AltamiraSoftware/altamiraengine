@@ -1,0 +1,15 @@
+# Credenciales locales; conserva la plantilla de configuración.
+.env
+.env.*
+!.env.example
+clients.local.json
+credentials.json
+*.pem
+*.key
+*.p12
+data/
+__pycache__/
+*.pyc
+.venv/
+research/*.csv
+!research/template.csv

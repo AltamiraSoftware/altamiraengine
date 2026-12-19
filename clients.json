@@ -1,0 +1,5 @@
+[
+  {"id":"daniela","name":"Daniela López","domain":"danielalopezpsicologa.es","sector":"Psicología","location":"Madrid / Chamartín","monthly_cap":120,"services":["Psicología infantil","Psicología adolescentes","Psicología Madrid","Terapia ansiedad"],"geo_ids":[]},
+  {"id":"borja","name":"Borja Estarellas","domain":"www.fisioestarellas.es","sector":"Fisioterapia","location":"Madrid / Chamberí","monthly_cap":null,"services":["Fisioterapia a domicilio","Fisioterapia Chamberí","Rehabilitación a domicilio"],"geo_ids":[]},
+  {"id":"diana","name":"Diana Loscos","domain":"dianaloscoscoach.com","sector":"Coaching","location":"Madrid / online","monthly_cap":null,"services":["Coaching profesional","Coaching personal online","Cambio profesional"],"geo_ids":[]}
+]
