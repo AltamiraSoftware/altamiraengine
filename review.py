@@ -15,7 +15,7 @@ def main():
             if args.ai:
                 msg={'role':'user','content':f'Realiza revisión programada de {args.days} días con diagnose_account. Si los datos permiten justificar cambios, guarda un plan de optimización; si no, explica bloqueos. No apliques nada.'}
                 result=ai.chat(c,[msg],app.save_plan,lambda c,p:app.save_work(c,'optimization',p),lambda c,d:app.save_work(c,'diagnosis',d,'COMPLETE'))
-                result['autonomous']=app.auto_apply(c,result['changes']) if args.apply_authorized else []
+                result['autonomous']=app.auto_apply(c,result['changes']) if args.apply_authorized and result.get('completion')=='model' else []
                 app.add_chat(c,'assistant','[Revisión programada] '+result['answer']+'\n'+json.dumps(result['autonomous'],ensure_ascii=False))
                 print(json.dumps({'client':c['id'],'plans':result['changes'],'diagnoses':result['audits'],'autonomous':result['autonomous']},ensure_ascii=False))
             else:

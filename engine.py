@@ -173,9 +173,45 @@ def apply_remote(c,p):
     validate_remote(c,p)
     return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':False})
 
+RESEARCH_COLUMNS=['keyword','volume','cpc','kd','intent','landing','cluster','decision','priority','source','date']
+def parse_research(c,raw):
+    import io
+    clean=raw.lstrip('\ufeff \r\n\t')
+    if clean.startswith(('{','[')):
+        try:doc=json.loads(clean)
+        except (ValueError,TypeError):raise Problem('JSON de investigación inválido.')
+        if isinstance(doc,dict):
+            business=doc.get('business') or {}
+            if not isinstance(business,dict):raise Problem('Metadatos de negocio inválidos.')
+            domain=business.get('domain')
+            if domain:
+                actual=urllib.parse.urlsplit(domain if '://' in domain else 'https://'+domain).hostname
+                if not actual or actual.removeprefix('www.').lower()!=c['domain'].removeprefix('www.').lower():raise Problem('El dominio del estudio no coincide con el cliente seleccionado.')
+            records=doc.get('keywords')
+        else:records=doc
+        if not isinstance(records,list):raise Problem('El JSON debe incluir una lista keywords.')
+        if len(records)>3000:raise Problem('Máximo 3.000 filas.')
+        aliases={'volume':'monthly_volume','cpc':'cpc_eur','kd':'keyword_difficulty','intent':'intent_validated','landing':'original_landing_proposal','priority':'original_priority'}
+        records=[{k:r.get(k,r.get(aliases.get(k,''))) for k in RESEARCH_COLUMNS} for r in records if isinstance(r,dict)]
+    else:
+        reader=csv.DictReader(io.StringIO(clean))
+        if not reader.fieldnames or 'keyword' not in reader.fieldnames:raise Problem('CSV requiere columna keyword; usa research/template.csv o JSON keywords.')
+        records=list(reader)
+        if len(records)>3000:raise Problem('Máximo 3.000 filas.')
+    rows=[]
+    for r in records:
+        keyword=r.get('keyword')
+        if not isinstance(keyword,str) or not keyword.strip() or keyword.strip().startswith(('=','+','@')):continue
+        row={k:str(r.get(k) if r.get(k) is not None else '')[:500] for k in RESEARCH_COLUMNS}
+        # Historical missing CPC is not free traffic. Source decisions are evidence, not execution instructions.
+        if row['cpc'].strip() in ('0','0.0','0.00','n/d','N/D'):row['cpc']=''
+        rows.append(row)
+    if not rows:raise Problem('No hay keywords válidas.')
+    return rows
+
 def research(c):
     path=ROOT/'research'/(c['id']+'.csv')
-    if not path.exists():raise Problem('No hay estudio importado. Copia el CSV de investigación a research/'+c['id']+'.csv.')
+    if not path.exists():raise Problem('No hay estudio importado. Abre Investigación e importa el CSV o JSON de este cliente.')
     if path.stat().st_size>5_000_000:raise Problem('CSV demasiado grande; divide el estudio.')
     with path.open(encoding='utf-8-sig',newline='') as f:
         reader=csv.DictReader(f)
@@ -183,7 +219,7 @@ def research(c):
         rows=[]
         for r in reader:
             if len(rows)>=150:break
-            rows.append({k:str(r.get(k,'') or '')[:180] for k in ('keyword','volume','cpc','kd','intent','landing')})
+            rows.append({k:str(r.get(k,'') or '')[:180] for k in RESEARCH_COLUMNS})
     return rows
 
 def tool(name,description,props,required):

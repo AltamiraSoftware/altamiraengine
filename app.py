@@ -240,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     add_chat(c,'user',message)
                     result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'))
-                    result['autonomous']=auto_apply(c,result['changes'])
+                    result['autonomous']=auto_apply(c,result['changes']) if result.get('completion')=='model' else []
                     if result['autonomous']:
                         result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
                     add_chat(c,'assistant',result['answer'])
@@ -260,16 +260,10 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/gsc':return self.send(o.gsc(c,body.get('days',30)))
             if path=='/api/research/import':
                 import csv,io
-                raw=body.get('csv')
-                if not isinstance(raw,str) or not raw.strip() or len(raw)>400000:raise e.Problem('CSV vacío o demasiado grande (400 KB de texto máximo).')
-                reader=csv.DictReader(io.StringIO(raw.lstrip('\ufeff')))
-                columns=['keyword','volume','cpc','kd','intent','landing']
-                if not reader.fieldnames or 'keyword' not in reader.fieldnames:raise e.Problem('Usa CSV normalizado con encabezado keyword,volume,cpc,kd,intent,landing.')
-                rows=[]
-                for r in reader:
-                    if len(rows)>=3000:raise e.Problem('Máximo 3.000 filas.')
-                    if r.get('keyword') and not r['keyword'].strip().startswith(('=','+','@')):rows.append({k:str(r.get(k,'') or '')[:500] for k in columns})
-                if not rows:raise e.Problem('No hay keywords válidas.')
+                raw=body.get('csv',body.get('json'))
+                if not isinstance(raw,str) or not raw.strip() or len(raw)>400000:raise e.Problem('Estudio vacío o demasiado grande (400 KB de texto máximo).')
+                columns=e.RESEARCH_COLUMNS
+                rows=e.parse_research(c,raw)
                 dest=ROOT/'research';dest.mkdir(exist_ok=True)
                 with LOCK:
                     tmp=dest/(c['id']+'.tmp')
@@ -277,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
                         writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
                     os.chmod(tmp,0o600);tmp.replace(dest/(c['id']+'.csv'))
                 audit(c['id'],'research.import',str(len(rows))+' filas')
-                return self.send({'rows':len(rows)})
+                return self.send({'rows':len(rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
             if path=='/api/work/validate':
                 with LOCK:

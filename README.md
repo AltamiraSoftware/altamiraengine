@@ -171,3 +171,9 @@ Documentación oficial: https://support.google.com/google-ads/answer/10486637 ·
 ## Configuración privada
 
 Guarda objetivos, presupuestos actualizados y estrategia específica por cliente en clients.local.json mediante Configuración. El código publicado incluye orientación genérica por sector; los perfiles comerciales reales no deben incorporarse al repositorio público.
+
+## v3.1 — recuperación del chat e importación JSON
+
+Si OpenRouter devuelve una respuesta vacía o truncada tras consultar herramientas, se efectúa una única llamada adicional de síntesis sin herramientas. Si tampoco responde, se muestra un resumen local de los resultados guardados, el número de propuestas y los errores concretos; en ese caso se bloquea la ejecución autónoma. Los errores de fuentes opcionales no se interpretan como cero datos. La llamada de síntesis puede consumir créditos OpenRouter.
+
+En Investigación, importa CSV o JSON con lista `keywords` (por ejemplo, un estudio histórico Semrush para el motor). La herramienta normaliza `monthly_volume`, `keyword_difficulty`, `cpc_eur`, `intent_validated`, `original_landing_proposal`, `original_priority` y los campos de procedencia, agrupación y decisión. El JSON original se conserva en tu equipo: el importador guarda solo las filas normalizadas, no las reglas de ejecución, identificadores de cuenta u otros anexos. Un CPC ausente o cero se trata como desconocido. Las decisiones históricas no autorizan mutaciones. Confirma la propiedad GA4 numérica y la propiedad GSC exacta en Configuración → Perfil estratégico; si el token solo tiene adwords, vuelve a autorizarlo con analytics.readonly y webmasters.readonly.
