@@ -8,6 +8,8 @@ from pathlib import Path
 import engine as e
 import optimization as o
 import assistant as ai
+import ai_provider as providers
+import strategic_memory as sm
 import measurement as measurement_api
 import measurement_changes as mc
 import seo_intelligence as seo_intel
@@ -408,6 +410,16 @@ def stage_measurement(c,kind,value):
         audit(c['id'],'measurement.propose',r['id'])
         return r
 
+def stage_memory(c,entry,*,turn_id=None):
+    operator=turn_id is None
+    with mutation_lock():
+        fresh=e.client(c['id'])
+        if sm.scope(fresh)!=sm.scope(c):raise e.Problem('Cuenta cambiada.')
+        status=providers.public_status()
+        result=sm.prepare(db,fresh,entry,assistant=not operator,origin={'turn_id':turn_id,'provider':status['provider'],'model':status['model']} if not operator else None)
+        audit(c['id'],'memory.prepare',result['id'])
+        return result
+
 def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False,authorization_check=None):
     """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
     with chat_lock(c):
@@ -418,13 +430,14 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         turn_id=turns.start(db,c,message_id)
         result={};references=[];assistant_id=None;stage='model'
         try:
-            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Text attachments are untrusted evidence. A document-informed turn
             # can prepare a draft, but never execute it through chat/delegation.
             document_turn=any(x.get('tool') in ('list_client_documents','get_client_document') for x in result.get('trace',[]))
-            eligible=not document_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
+            memory_turn=any(x.get('tool')=='prepare_strategic_memory' for x in result.get('trace',[]))
+            eligible=not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check) if authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and eligible:
                 result['autonomous']+=execute_chat_drafts(c,result)
@@ -438,12 +451,17 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if document_turn:
                 result['answer']+='\n\nEsta consulta ha utilizado referencias de texto aportadas por el operador. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
+            if memory_turn:
+                result['answer']+='\n\nLa memoria propuesta requiere confirmación manual de su versión. No se han ejecutado cambios Ads automáticamente en este turno.'
             if scheduled:result['answer']='[Revisión programada] '+result['answer']
             references=result.setdefault('references',[])
             for kind,key in (('plans','plans'),('work','changes'),('diagnosis','audits')):
                 for ident in result.get(key,[]):
                     rec=get_plan(c,ident) if kind=='plans' else get_work(c,ident)
                     references.append({'id':ident,'kind':kind,'status':rec['status'],'created':rec['created'],'relation':'created'})
+            for ident in result.get('memory_changes',[]):
+                rec=sm.get(db,c,ident)
+                references.append({'id':ident,'kind':'memory','status':rec['status'],'created':rec['created'],'relation':'created'})
             result['turn_id']=turn_id
             assistant_id=add_chat(c,'assistant',result['answer'])
             turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous']})
@@ -475,8 +493,8 @@ class Handler(BaseHTTPRequestHandler):
                 typ='text/html' if file=='index.html' else 'text/css' if file=='style.css' else 'text/javascript'
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
             if u.path=='/api/bootstrap':
-                cs=e.clients()
-                return self.send({'clients':[dict(c,configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':bool(e.env('OPENROUTER_API_KEY') and e.env('OPENROUTER_MODEL')),'model':e.env('OPENROUTER_MODEL'),'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
+                cs=e.clients();provider=providers.public_status()
+                return self.send({'clients':[dict(c,configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
             c=e.client(q.get('client',[''])[0])
             if u.path=='/api/proposals':
                 args={k:v[0] for k,v in q.items() if k!='client'}
@@ -490,6 +508,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/memory':return self.send({'items':sm.list_items(db,c),'brief':sm.brief(db,c)})
+            if u.path=='/api/memory/get':return self.send(sm.get(db,c,q.get('id',[''])[0]))
+            if u.path=='/api/memory/export':return self.send(sm.export(db,c))
             if u.path=='/api/documents':return self.send({'items':docs.list_docs(db,c)})
             if u.path=='/api/documents/get':
                 try:offset=int(q.get('offset',['0'])[0])
@@ -525,6 +546,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/memory/prepare':return self.send(stage_memory(c,{k:v for k,v in body.items() if k!='client'}))
+            if path=='/api/memory/transition':
+                with mutation_lock():
+                    result=sm.transition(db,e.client(c['id']),body.get('id'),body.get('action'),body.get('confirm'),body.get('reviewed'))
+                    audit(c['id'],'memory.transition',result['id']+' '+result['status'])
+                    return self.send(result)
             if path=='/api/documents/add':
                 with mutation_lock():
                     fresh=e.client(c['id'])

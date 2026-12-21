@@ -69,5 +69,6 @@ def health(c, *, live=False):
     check('ga4_admin',oauth and bool(c.get('ga4_property')),(lambda: {'key_events':len(key_events(c)['rows'])}) if can_probe else None)
     check('gtm',oauth and bool(c.get('gtm_account') and c.get('gtm_container')),(lambda: {'counts':gtm_live(c)['counts']}) if can_probe else None)
     check('gsc',oauth and bool(c.get('gsc_site')),(lambda: {'rows':len(o.gsc(c,7).get('rows',[]))}) if can_probe else None)
-    check('openrouter',bool(e.env('OPENROUTER_API_KEY') and e.env('OPENROUTER_MODEL')))
-    return {'checks':checks,'live':live,'ads_access_level':'not_verified','note':'Solo lectura. OpenRouter se comprueba por configuración; acceso Explorer/Basic debe confirmarse en Cloud Console.'}
+    from ai_provider import public_status
+    provider=public_status();check('ai_provider',provider['configured']);checks[-1]['provider']=provider['provider']
+    return {'checks':checks,'live':live,'ads_access_level':'not_verified','note':'Solo lectura. El proveedor IA se comprueba por configuración; acceso Explorer/Basic debe confirmarse en Cloud Console.'}

@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from contextlib import closing
 import engine as e
+import ai_provider as providers
 import turn_store
 
 _LOCK=threading.Lock()
@@ -20,10 +21,17 @@ def ensure(db):
         d.executescript("""CREATE TABLE IF NOT EXISTS review_schedules(
         client TEXT PRIMARY KEY, customer TEXT NOT NULL, enabled INTEGER NOT NULL,
         interval_days INTEGER NOT NULL, lookback INTEGER NOT NULL, mode TEXT NOT NULL,
-        apply_authorized INTEGER NOT NULL, next_due TEXT NOT NULL, updated TEXT NOT NULL);
+        apply_authorized INTEGER NOT NULL, next_due TEXT NOT NULL, updated TEXT NOT NULL, provider_binding TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS review_runs(id TEXT PRIMARY KEY, client TEXT NOT NULL,
         customer TEXT NOT NULL, slot TEXT NOT NULL, started TEXT NOT NULL, finished TEXT,
         status TEXT NOT NULL, result TEXT, UNIQUE(client,customer,slot));""")
+        d.execute('BEGIN IMMEDIATE')
+        if 'provider_binding' not in {r[1] for r in d.execute('PRAGMA table_info(review_schedules)')}:
+            d.execute("ALTER TABLE review_schedules ADD COLUMN provider_binding TEXT NOT NULL DEFAULT ''")
+
+def _binding():
+    try:return providers.configured().binding()
+    except e.Problem:return None
 
 def config(db,c):
     ensure(db)
@@ -33,6 +41,8 @@ def config(db,c):
     for run in runs:run['result']=json.loads(run['result']) if run['result'] else None
     setting=dict(r) if r else {'enabled':False,'interval_days':1,'lookback':7,'mode':'monitor','apply_authorized':False,'next_due':None}
     setting.pop('customer',None)
+    binding=setting.pop('provider_binding','')
+    setting['provider_reauthorization_required']=bool(setting['enabled'] and setting['mode']=='ai' and (not binding or binding!=_binding()))
     return {'schedule':setting,'runs':runs,'note':'Servidor local encendido. Los trabajos omitidos no se reejecutan en cadena; sin delegación no se muta Ads.'}
 
 def configure(db,c,body):
@@ -41,16 +51,17 @@ def configure(db,c,body):
     apply=body.get('apply_authorized',False)
     if type(enabled)!=bool or type(interval)!=int or interval not in (1,7) or type(days)!=int or not 7<=days<=90 or mode not in ('monitor','ai') or type(apply)!=bool:
         raise e.Problem('Configuración de revisión inválida.')
-    if mode=='ai' and enabled and body.get('confirm')!='AUTORIZO REVISION IA':raise e.Problem('Confirma el uso programado de OpenRouter.')
+    if mode=='ai' and enabled and body.get('confirm')!='AUTORIZO REVISION IA':raise e.Problem('Confirma el uso programado del proveedor de IA configurado.')
     if apply and (mode!='ai' or not enabled or body.get('delegated_confirm')!='AUTORIZO DELEGACIONES PROGRAMADAS'):raise e.Problem('Consentimiento de delegaciones programadas requerido.')
+    binding=providers.configured().binding() if enabled and mode=='ai' else ''
     account=turn_store.customer(c)
     if enabled and not account:raise e.Problem('Configura Customer ID antes de programar revisiones.')
     ensure(db)
     with closing(db()) as d,d:
         d.execute('BEGIN IMMEDIATE')
         if enabled and d.execute("SELECT 1 FROM review_runs WHERE client=? AND status='RUNNING'",(c['id'],)).fetchone():raise e.Problem('Revisión en curso; puedes desactivarla, no sustituirla todavía.')
-        d.execute('INSERT OR REPLACE INTO review_schedules VALUES(?,?,?,?,?,?,?,?,?)',
-                  (c['id'],account,int(enabled),interval,days,mode,int(apply),iso(now()+timedelta(days=interval)),iso()))
+        d.execute('INSERT OR REPLACE INTO review_schedules(client,customer,enabled,interval_days,lookback,mode,apply_authorized,next_due,updated,provider_binding) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                  (c['id'],account,int(enabled),interval,days,mode,int(apply),iso(now()+timedelta(days=interval)),iso(),binding))
     return config(db,c)
 
 def recover(db):
@@ -65,6 +76,7 @@ def claim(db,c,*,manual=False,at=None):
         d.execute('BEGIN IMMEDIATE')
         row=d.execute('SELECT * FROM review_schedules WHERE client=? AND customer=?',(c['id'],account)).fetchone()
         if not row or not row['enabled']:return None
+        if row['mode']=='ai' and (not row['provider_binding'] or row['provider_binding']!=_binding()):return None
         if not manual and row['next_due']>date:return None
         if d.execute("SELECT 1 FROM review_runs WHERE client=? AND status='RUNNING'",(c['id'],)).fetchone():return None
         # Manual run is a distinct operator request; no catch-up/replay for scheduled slots.
@@ -85,13 +97,14 @@ def run_claim(db,claim,run_chat,monitor):
         if turn_store.customer(c)!=claim['customer']:raise e.Problem('Cuenta cambiada; revisión cancelada.')
         # Re-read opt-in status to fail closed if configuration changed after claim.
         setting=config(db,c)['schedule']
-        if not setting['enabled'] or setting.get('updated')!=claim['updated']:raise e.Problem('Programación cambiada; revisión cancelada.')
+        if not setting['enabled'] or setting.get('provider_reauthorization_required') or setting.get('updated')!=claim['updated']:raise e.Problem('Programación cambiada; revisión cancelada.')
         result={'monitor':monitor(c,claim['lookback'])}
         if claim['mode']=='ai':
+            if claim.get('provider_binding')!=_binding():raise e.Problem('Proveedor cambiado; confirma otra vez la revisión programada.')
             msg=f"Revisión programada de {claim['lookback']} días. Analiza evidencia actual y guardada; propone cambios justificados, no inventes medición. No aumentes presupuesto ni publiques medición."
             def authorized(fresh):
                 setting=config(db,fresh)['schedule']
-                return bool(setting['enabled'] and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])
+                return bool(setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])
             r=run_chat(c,msg,scheduled=True,apply_authorized=bool(claim['apply_authorized']),authorization_check=authorized)
             result['ai']={'answer':r.get('answer'),'turn_id':r.get('turn_id'),'changes':r.get('changes',[]),'autonomous':r.get('autonomous',[]),'completion':r.get('completion')}
         finish(db,claim['id'],'COMPLETE',sanitize(result))

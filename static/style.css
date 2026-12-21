@@ -72,3 +72,13 @@
 .answer-text ul,.answer-text ol{padding-left:23px;margin:6px 0 12px}.answer-text li{margin:5px 0}
 .answer-text table{white-space:normal;font-size:12px}.answer-text th,.answer-text td{padding:9px;min-width:80px;text-align:left;overflow-wrap:anywhere;vertical-align:top}
 .answer-text code{background:#e8eeeb;padding:2px 4px;border-radius:4px}.answer-text pre code{padding:0;background:transparent}
+.workspace-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.workspace-tabs button{font-size:11px}
+.memory-meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.memory-statement{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin-bottom:10px}
+.memory-stats{grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:7px}
+.memory-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:7px}
+.memory-fields label{min-width:0}.memory-fields input{width:100%;padding:7px;font-size:12px}
+.memory-card h3{margin:8px 0}.memory-card details{font-size:12px}
+.memory-form{background:#f7faf9;border:1px solid var(--line);border-radius:8px;padding:12px}
+@media(max-width:600px){.workspace-tabs button{font-size:10px;padding:9px 1px}.workspace-tabs{gap:0}}

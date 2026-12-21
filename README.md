@@ -365,3 +365,82 @@ tarjeta de documento habilitado existe también «Consultar en el chat».
 Pruebas de navegador (solo fixtures sintéticos, sin cuentas reales):
 `python tests/browser_workspace_smoke.py`, además de los dos smokes anteriores.
 Se necesita Chromium funcional y Playwright; se puede indicar `CHROMIUM_PATH`.
+
+## Memoria estratégica persistente y proveedor intercambiable
+
+**No depende de la memoria de OpenRouter ni del modelo.** El almacén SQLite
+`data/marketing.sqlite3` sigue siendo la fuente de verdad: conserva conversaciones,
+turnos, documentos, investigaciones, diagnósticos, propuestas, auditorías y una
+nueva memoria estratégica por cliente y Customer ID. Cambiar modelo, proveedor o
+reiniciar el servidor no borra los registros; cambiar de Customer ID no los reasigna.
+
+### Uso desde Asistente → Memoria
+
+- Registra objetivos, decisiones, hipótesis, experimentos y aprendizajes. Opcionalmente
+  indica métrica, línea base, objetivo, valor observado, periodo y fecha de revisión.
+- Puedes escribir «Recuerda que el objetivo es captar solicitudes cualificadas, no clics».
+  Un modelo con herramientas prepara un borrador; revisa su contenido y confirma
+  la versión exacta en Memoria. La IA nunca se auto-confirma.
+- Para cambiar un registro confirmado, prepara una revisión. Al confirmarla,
+  la versión anterior queda sustituida, consultable en el historial. Archivar o
+  rechazar no elimina el contenido. Un máximo de 200 versiones por cuenta.
+- La IA recibe un resumen acotado de registros vigentes y puede consultar más
+  mediante herramientas de memoria. Las versiones históricas son accesibles
+  explícitamente; los borradores y rechazados no se inyectan. Las referencias
+  apuntan a registros de la misma cuenta. Una observación necesita periodo
+  y evidencia registrada, pero eso no certifica que el número sea correcto.
+- No guardes datos clínicos, personales ni secretos. La memoria no modifica límites,
+  delegaciones o permisos Ads. Un turno que propone memoria no ejecuta Ads
+  automáticamente. Las propuestas publicitarias siguen su flujo de aprobación.
+- Exportar JSON genera una copia de consulta, no una restauración integral.
+  Para preservar todas las relaciones usa la copia SQLite consistente
+  (consulta `backup.py` y la sección de copias cifradas). Protege el disco:
+  SQLite activo no tiene cifrado propio. Conserva también perfiles y .env en lugar seguro.
+
+### Cambiar de proveedor
+
+Conserva `data/`, `research/`, `clients.local.json` y `.env`. Detén el
+servidor, edita únicamente las variables de IA y reinícialo con `./run.sh`
+(o `python3 app.py`). Los valores se leen desde el entorno/.env.
+Para seguir usando OpenRouter, deja `AI_PROVIDER=openrouter`, con tu
+`OPENROUTER_API_KEY` y `OPENROUTER_MODEL` existentes (o `AI_MODEL`).
+
+**Ollama**: descarga un modelo con soporte de herramientas, inicia su servidor
+local y usa el nombre exacto de `ollama list`:
+
+```dotenv
+AI_PROVIDER=local
+AI_BASE_URL=http://127.0.0.1:11434/v1
+AI_MODEL=<nombre-local-instalado>
+AI_TOOLS=true
+AI_FALLBACK_MODEL=
+AI_LOCAL_API_KEY=
+```
+
+**LM Studio**: carga el modelo, habilita su servidor local y usa
+`AI_BASE_URL=http://127.0.0.1:1234/v1` y su identificador de modelo.
+Consulta [Ollama](https://docs.ollama.com/api/openai-compatibility) y
+[LM Studio](https://lmstudio.ai/docs/developer/openai-compat) para sus interfaces.
+Usa pesos descargados y configuración realmente local si necesitas que no salga
+información del equipo. Altamira no puede controlar lo que haga el servidor externo.
+Asegúrate de que el modelo tiene contexto suficiente y soporta Chat Completions
+con llamadas a herramientas estructuradas. Si no, configura `AI_TOOLS=false`:
+recibe contexto y responde en texto, pero no prepara propuestas mediante
+herramientas ni ejecuta cambios automáticamente. La interfaz manual sigue disponible.
+
+**Otro proveedor Chat Completions compatible**: configura `AI_PROVIDER=compatible`,
+`AI_BASE_URL=https://tu-proveedor/v1`, `AI_MODEL`, `AI_API_KEY` y
+`AI_ALLOW_REMOTE_COMPATIBLE=true`. Esta opción permite enviar contexto al
+servidor HTTPS explícitamente seleccionado; comprueba sus políticas de privacidad
+y tratamiento de datos antes de habilitarla. No se presume ZDR ni se envían
+credenciales OpenRouter a otro proveedor. Para local, solo se permite loopback.
+No hay fallback silencioso a la nube, redirecciones ni proxies HTTP en peticiones IA.
+El fallback opcional queda limitado al proveedor seleccionado. Ajusta
+`AI_MAX_OUTPUT_TOKENS`, `AI_TIMEOUT_SECONDS` y, si el servidor lo exige,
+`AI_TOKEN_PARAMETER=max_completion_tokens`.
+
+Al cambiar proveedor, URL o modelo, las revisiones programadas de IA
+requieren nueva autorización en Seguimiento/Revisiones. Las revisiones de solo
+lectura siguen funcionando. No se insertan nuevas llamadas de IA por sí solas.
+La compatibilidad real, latencia y calidad de herramientas depende de cada modelo;
+la implementación no garantiza que cualquier modelo local sea capaz de gestionar Ads.

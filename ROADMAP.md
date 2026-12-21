@@ -112,3 +112,21 @@ motor de oportunidades continuo, actualización documental oficial y validación
 visual/API con el entorno real. El nuevo almacén de referencias aún no versiona
 documentos ni interpreta PDF/DOCX. La revisión de una propuesta sigue siendo
 independiente de la conversación y de documentos externos.
+
+## Sprint — memoria estratégica y modelos intercambiables
+
+Implementado sobre b655123:
+- Almacén estratégico SQLite por cliente y Customer ID, objetivos, decisiones,
+  hipótesis, experimentos y aprendizajes con versiones, evidencia y confirmación
+  humana. Resumen en cada turno y herramientas de consulta histórica; exportación
+  JSON, independiente del proveedor y del historial conversacional.
+- Adaptador Chat Completions para OpenRouter, loopback Ollama/LM Studio y servidor
+  HTTPS alternativo habilitado expresamente. Sin cruce de claves, proxies,
+  redirecciones ni fallback de proveedor. Modo textual sin ejecución automática.
+- Reautorización de revisiones programadas de IA al cambiar configuración de
+  proveedor/modelo; la memoria no concede permisos Ads ni certifica resultados.
+- Panel Memoria, referencias desde chat, borradores y aprobación de versiones.
+
+Pendiente: motor de oportunidades continuo, actualización documental oficial,
+importación de otros formatos, validación visual y con proveedores/modelos reales.
+La exportación JSON es de consulta; para recuperación completa conserva SQLite.
