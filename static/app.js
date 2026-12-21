@@ -55,8 +55,8 @@ function renderProposals(host,items,cid,mine,reload){
    notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+done.status);await reload();
   }catch(e){
    if(mine!==seq||cid!==current)return;
-   // Execution can be uncertain: refresh evidence, never repeat the operation.
-   if(action!=='validate')try{await reload()}catch{}
+   // Any action can leave uncertain state: refresh the record after an error, never repeat the operation.
+   try{await reload()}catch{}
    if(mine!==seq||cid!==current)return;
    const card=host.querySelectorAll('.proposal-card')[Number(b.dataset.i)]||host;
    card.insertAdjacentHTML('beforeend',AltamiraView.error('Propuesta '+rec.title+' · '+(rec.payload.actions?.[0]?.target||rec.payload.landing||rec.id)+': '+e.message));

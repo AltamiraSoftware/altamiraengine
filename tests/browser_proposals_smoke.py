@@ -84,13 +84,13 @@ def main():
             status, saved = fixture.req('/api/proposals/get?client=daniela&kind=work&id='+ident)
             assert status == 200 and saved['status'] == 'VALIDATED', saved
 
-            # Error is readable next to the proposal/resource and state remains unchanged.
+            # Error is readable next to the proposal/resource and state resets to DRAFT with validation_error.
             with patch.object(o, 'validate', side_effect=e.Problem('Fixture campo target: campaña no accesible')):
                 proposal.locator('.chat-validate').click()
                 expect(proposal.locator('[role="alert"]')).to_contain_text('campaña no accesible')
                 expect(proposal.locator('[role="alert"]')).to_contain_text('campaigns/12')
             status, saved = fixture.req('/api/proposals/get?client=daniela&kind=work&id='+ident)
-            assert status == 200 and saved['status'] == 'VALIDATED', saved
+            assert status == 200 and saved['status'] == 'DRAFT', saved
 
             # The same component/state is used on the unified Tasks page.
             page.locator('[data-page="tasks"]').click()
