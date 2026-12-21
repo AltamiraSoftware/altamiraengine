@@ -130,3 +130,22 @@ Implementado sobre b655123:
 Pendiente: motor de oportunidades continuo, actualización documental oficial,
 importación de otros formatos, validación visual y con proveedores/modelos reales.
 La exportación JSON es de consulta; para recuperación completa conserva SQLite.
+
+## Sprint — oportunidades, seguimiento y aprendizaje continuo
+
+Implementado sobre 4712e89:
+- Capturas locales de oportunidades por campaña y periodo comparable con
+  exclusión por desfase de conversiones, deduplicación, cobertura y errores.
+- Diario transaccional de nuevos cambios de optimización; verificación,
+  estabilización y análisis observacional antes/después, detección de
+  interferencias locales. No se reconstruyen cambios anteriores al diario.
+- Aprendizajes deterministas en borrador, evidencia consultable desde chat,
+  confirmación humana, seguimiento e inspección explícita de intentos inciertos.
+- Integración con revisiones programadas y CLI de lectura, guardas para
+  impedir nuevas ejecuciones programadas sobre campañas pendientes o con
+  captura incompleta. No se amplían los permisos de Google Ads.
+- UI integrada en Seguimiento y Memoria, independiente del proveedor IA.
+
+Pendiente: validación con credenciales y navegador reales, experimentos
+controlados, conciliación con leads confirmados, seguimiento continuo SEO/GSC,
+actualización versionada de documentación oficial e importación PDF/DOCX.

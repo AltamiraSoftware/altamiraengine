@@ -11,7 +11,7 @@ import engine as e
 CATEGORIES=('goal','decision','hypothesis','experiment','learning')
 METRICS=('confirmed_leads','ads_conversions','ads_cpa_eur','ads_cvr_pct','cost_eur','ctr_pct','organic_clicks','other')
 STATES=('DRAFT','CONFIRMED','SUPERSEDED','ARCHIVED','REJECTED')
-REFERENCE_KINDS=('diagnosis','work','plans','document','memory','review')
+REFERENCE_KINDS=('diagnosis','work','plans','document','memory','review','learning_scan','learning_change')
 MAX_RECORDS=200
 SCHEMA="""CREATE TABLE IF NOT EXISTS strategic_memory(
  id TEXT PRIMARY KEY, client TEXT NOT NULL, customer TEXT NOT NULL,
@@ -91,16 +91,22 @@ def _reference(db,c,ref,assistant):
         from client_documents import get as doc_get
         doc_get(db,c,ident,ai=assistant)
     elif kind=='memory':get(db,c,ident,ai=True)
+    elif kind in ('learning_scan','learning_change'):
+        import learning
+        evidence=learning.get(db,c,'scans' if kind=='learning_scan' else 'changes',ident)
+        if kind=='learning_scan' and evidence['status']!='COMPLETE':raise e.Problem('El análisis de oportunidades no está completo.')
+        if kind=='learning_change' and (not evidence['evaluation'] or evidence['evaluation']['status']!='OBSERVED'):raise e.Problem('El seguimiento no tiene una comparación observada suficiente.')
     else:
         with closing(db()) as d:
             if not _exists(d,'review_runs') or not d.execute('SELECT 1 FROM review_runs WHERE id=? AND client=? AND customer=?',(ident,*scope(c))).fetchone():raise e.Problem('Revisión no encontrada en esta cuenta.')
     return {'kind':kind,'id':ident}
 
-def prepare(db,c,body,*,origin=None,assistant=False):
+def prepare(db,c,body,*,origin=None,assistant=False,engine_observation=False):
     allowed={'category','title','statement','metric','baseline','target','observed','period_start','period_end','review_on','evidence','parent','reviewed'}
     if not isinstance(body,dict) or set(body)-allowed:raise e.Problem('Campos de memoria no autorizados.')
-    if not assistant and body.get('reviewed') is not True:raise e.Problem('Confirma que no incluye datos personales, clínicos ni secretos.')
+    if not assistant and not engine_observation and body.get('reviewed') is not True:raise e.Problem('Confirma que no incluye datos personales, clínicos ni secretos.')
     category=body.get('category');metric=body.get('metric') or None
+    if engine_observation and (assistant or category!='learning' or not isinstance(origin,dict) or set(origin)!={'learning_change_id'}):raise e.Problem('Origen de aprendizaje no autorizado.')
     if category not in CATEGORIES or (metric and metric not in METRICS):raise e.Problem('Categoría o métrica no válida.')
     title=_text(body.get('title'),120,'Título');statement=_text(body.get('statement'),1600,'Descripción')
     baseline,target,observed=(_number(body.get(k),metric) for k in ('baseline','target','observed'))
@@ -113,14 +119,17 @@ def prepare(db,c,body,*,origin=None,assistant=False):
     # Validate ownership before recording, no Internet call or user-supplied path.
     refs=list({(r['kind'],r['id']):r for r in (_reference(db,c,x,assistant) for x in refs)}.values())
     prior=body.get('parent') or None
-    source='assistant' if assistant else 'operator'
+    source='engine' if engine_observation else 'assistant' if assistant else 'operator'
     # Provenance set by the server, not by model arguments.
     from context_service import sanitize
-    origin=sanitize(origin or {}) if assistant else {}
+    origin=sanitize(origin or {}) if assistant or engine_observation else {}
     stamp=now();ident=uuid.uuid4().hex;account=scope(c)
     with closing(db()) as d,d:
         d.execute(SCHEMA)
         d.execute('BEGIN IMMEDIATE')
+        if engine_observation:
+            existing=d.execute("SELECT * FROM strategic_memory WHERE client=? AND customer=? AND source='engine' AND origin=?",(*account,json.dumps(origin,ensure_ascii=False))).fetchone()
+            if existing:return _present(existing)
         if d.execute('SELECT COUNT(*) FROM strategic_memory WHERE client=? AND customer=?',account).fetchone()[0]>=MAX_RECORDS:raise e.Problem('Máximo de 200 versiones por cuenta; exporta y revisa la memoria.')
         if prior:
             parent=_find(d,c,prior)

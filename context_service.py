@@ -173,6 +173,11 @@ TOOLS = [
             'status':{'type':'string','enum':['CONFIRMED','SUPERSEDED','ARCHIVED']}},[]),
     e.tool('get_strategic_memory','Recupera una versión histórica o confirmada por ID, con referencias y métricas; no prueba resultados actuales.',
            {'memory_id':_ID},['memory_id']),
+    e.tool('list_learning_evidence','Lista comparaciones y seguimientos observacionales guardados; no prueba causal ni autorización.',
+           {**_PAGE,'kind':{'type':'string','enum':['scans','changes']}},['kind']),
+    e.tool('get_learning_evidence','Recupera evidencia de oportunidades o seguimiento del cambio por ID; permite paginar campañas.',
+           {**_PAGE,'kind':{'type':'string','enum':['scans','changes']},'evidence_id':_ID,
+            'dataset':{'type':'string','enum':['opportunities','current_campaigns','previous_campaigns','comparisons']}},['kind','evidence_id']),
     e.tool('get_client_context', 'Perfil comercial del cliente seleccionado.', {}, []),
     e.tool('search_research', 'Busca solo columnas normalizadas del estudio local.',
            {**_PAGE, 'query': {'type': 'string'},
@@ -379,6 +384,25 @@ class ContextService:
         if name == 'get_client_document':
             import client_documents as docs
             return docs.get(self.db,self.c,args['document_id'],args.get('offset',0),ai=True)
+        if name in ('list_learning_evidence','get_learning_evidence'):
+            import learning
+            kind=args['kind']
+            if name=='list_learning_evidence':
+                return _page([learning._summary(r,kind,compact=True) for r in learning.list_items(self.db,self.c,kind)],args,'learning')
+            r=learning.get(self.db,self.c,kind,args['evidence_id'])
+            out=learning._summary(r,kind)
+            if kind=='scans':
+                data=r['result'];dataset=args.get('dataset','opportunities')
+                if dataset=='comparisons':raise e.Problem('Dataset no disponible para este tipo de evidencia.')
+                out.pop('opportunities',None)
+                out['dataset']=dataset;out['rows']=_page(data.get(dataset,[]),args,'learning.'+dataset)
+                out.update(coverage=data.get('coverage'),lag_days=data.get('lag_days'),measurement_confirmed_by_operator=data.get('measurement_confirmed_by_operator'),note=learning.NOTE)
+            else:
+                if args.get('dataset','comparisons')!='comparisons':raise e.Problem('Dataset no disponible para este tipo de evidencia.')
+                ev=out['evaluation']
+                out['evaluation']={k:v for k,v in ev.items() if k!='campaigns'} if ev else None
+                out['rows']=_page(ev['campaigns'] if ev else [],args,'learning.comparisons')
+            return out
         if name == 'list_strategic_memory':
             import strategic_memory as sm
             rows=sm.list_items(self.db,self.c,category=args.get('category'),status=args.get('status','CONFIRMED'),ai=True)
@@ -476,11 +500,17 @@ class ContextService:
         research_rows, modified = self._research()
         import client_documents as docs
         import strategic_memory as sm
+        import learning
+        learning_summary=learning.summary(self.db,self.c,compact=True)
         shared_docs = docs.list_docs(self.db,self.c,ai=True)
         pending_page = _page(pending, {'limit': 5}, 'plans+work_items')
         references = ([{k: latest.get(k) for k in ('id', 'kind', 'status', 'created', 'period')}]
                       if latest else []) + pending_page['items']
-        return sanitize({'latest_diagnosis': latest, 'pending_proposals': pending_page,
+        if learning_summary['latest']:
+            references.append({k:learning_summary['latest'][k] for k in ('id','kind','status','created','period')})
+        for change in learning_summary['recent_changes'][:3]:
+            references.append({k:change[k] for k in ('id','kind','status','created')})
+        return sanitize({'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
                          'references': references,
                          'client_context': self.query('get_client_context'),
                          'delegations': delegations,

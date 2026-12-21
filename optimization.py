@@ -271,7 +271,7 @@ def build(c,p,inv):
             if len(siblings)>=3:raise e.Problem('Grupo ya tiene 3 RSA no retirados; revisar antes de añadir.')
             ad={'finalUrls':[a['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in a['headlines']],'descriptions':[{'text':x} for x in a['descriptions']]}}
             op('adGroupAd','create',{'adGroup':target,'status':'PAUSED','ad':ad});before='No existe';after=ad
-        diff.append({'action':t,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
+        diff.append({'action':t,'campaign_id':cid,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
     # Detect opposing proposed positive and negative keywords in same campaign conservatively.
     if any(a['type']=='add_negative' for a in p['actions']) and any(a['type']=='add_keyword' for a in p['actions']):raise e.Problem('Separa altas de positivas y negativas en lotes distintos.')
     # Stable canonical fingerprint from actual state, account and operations, not metrics.

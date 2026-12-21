@@ -14,6 +14,7 @@ import measurement as measurement_api
 import measurement_changes as mc
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
+import learning
 import scheduler
 import client_documents as docs
 import hashlib
@@ -103,7 +104,10 @@ def get_work(c,i):
     rec=work_row(r);check_record_account(c,rec)
     return rec
 def work_state(c,i,status,result=None):
-    with db() as d:d.execute('UPDATE work_items SET status=?,result=? WHERE client=? AND id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
+    with db() as d:
+        d.execute('UPDATE work_items SET status=?,result=? WHERE client=? AND id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
+        if status=='APPLYING':learning.record_attempt(d,c,i,result)
+        elif status in ('APPLIED','VERIFIED','REVIEW_REQUIRED'):learning.record_outcome(d,c,i,status)
     audit(c['id'],'optimization.'+status.lower(),i)
 def get_chat(c):
     return turns.history(db,c)
@@ -369,7 +373,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
     return execute_validated_record(c,'work',get_work(c,i),delegated=True)
 
-def auto_apply(c,ids,*,authorization_check=None):
+def auto_apply(c,ids,*,authorization_check=None,scheduled=False):
     results=[]
     for i in ids:
         with mutation_lock():
@@ -379,6 +383,9 @@ def auto_apply(c,ids,*,authorization_check=None):
             if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1 or acts[0]['type'] not in ('enable_campaign','change_bidding'):continue
             if e.env('ALLOW_ADS_WRITE').lower()!='true':continue
             try:
+                if scheduled or authorization_check:
+                    blocked=learning.scheduled_block(db,c,acts[0]['target'].rsplit('/',1)[-1])
+                    if blocked:raise e.Problem(blocked['message']+' Referencia: '+blocked['id'])
                 done=apply_delegated(c,rec);results.append({'id':i,'status':done['status']})
             except Exception as ex:
                 if isinstance(ex,e.Problem) and str(ex).startswith('Falta delegación específica'):continue
@@ -438,7 +445,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             document_turn=any(x.get('tool') in ('list_client_documents','get_client_document') for x in result.get('trace',[]))
             memory_turn=any(x.get('tool')=='prepare_strategic_memory' for x in result.get('trace',[]))
             eligible=not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
-            result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check) if authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
+            result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and eligible:
                 result['autonomous']+=execute_chat_drafts(c,result)
             # Persist execution outcomes before formatting/rendering. A later error
@@ -508,6 +515,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/learning':return self.send(learning.summary(db,c))
+            if u.path=='/api/learning/history':return self.send({'items':[learning._summary(r,'scans') for r in learning.list_items(db,c,'scans',10)]})
+            if u.path=='/api/learning/get':return self.send(learning.get(db,c,q.get('kind',[''])[0],q.get('id',[''])[0]))
             if u.path=='/api/memory':return self.send({'items':sm.list_items(db,c),'brief':sm.brief(db,c)})
             if u.path=='/api/memory/get':return self.send(sm.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/memory/export':return self.send(sm.export(db,c))
@@ -546,6 +556,15 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/learning/scan':return self.send(learning.scan(db,c,body.get('days',14)))
+            if path=='/api/learning/review':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    return self.send(learning.review_uncertain(db,c,body.get('id'),body.get('confirm'),body.get('reviewed'),body.get('note')))
+            if path=='/api/learning/draft':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    return self.send(learning.prepare_observation(db,c,body.get('id')))
             if path=='/api/memory/prepare':return self.send(stage_memory(c,{k:v for k,v in body.items() if k!='client'}))
             if path=='/api/memory/transition':
                 with mutation_lock():
@@ -607,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/reviews/run':
                 record=scheduler.claim(db,c,manual=True)
                 if not record:raise e.Problem('Activa una revisión o espera a que termine la anterior.')
-                threading.Thread(target=scheduler.run_claim,args=(db,record,run_chat,sem.monitor),daemon=True).start()
+                threading.Thread(target=scheduler.run_claim,args=(db,record,run_chat,continuous_monitor),daemon=True).start()
                 return self.send({'id':record['id'],'status':'RUNNING'},202)
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))
@@ -672,9 +691,17 @@ class Handler(BaseHTTPRequestHandler):
         except (e.Problem,ValueError,TypeError,KeyError) as ex:self.send({'error':str(ex)[:1000]},400)
         except Exception:self.send({'error':'Error local inesperado. Consulta la configuración o el historial.'},500)
 
+def continuous_monitor(c,days):
+    result=sem.monitor(c,days)
+    try:
+        scan=learning.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
+        result['learning']={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups']}
+    except e.Problem as ex:result['learning']={'status':'ERROR','error':sanitize(str(ex))[:300]}
+    return result
+
 if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     jobs.recover(db)
-    scheduler.start(db,run_chat,sem.monitor)
+    scheduler.start(db,run_chat,continuous_monitor)
     print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
     server.serve_forever()

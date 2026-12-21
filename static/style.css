@@ -82,3 +82,8 @@
 .memory-card h3{margin:8px 0}.memory-card details{font-size:12px}
 .memory-form{background:#f7faf9;border:1px solid var(--line);border-radius:8px;padding:12px}
 @media(max-width:600px){.workspace-tabs button{font-size:10px;padding:9px 1px}.workspace-tabs{gap:0}}
+.learn-metrics{display:grid;grid-template-columns:1fr;gap:4px;padding:10px 0}
+.learn-metrics small{color:var(--muted)}
+#workspace-learning .approval-card h4{margin:8px 0 4px;overflow-wrap:anywhere}
+#workspace-learning .approval-card{margin:8px 0}
+#workspace-learning h3{margin-top:16px}

@@ -102,10 +102,13 @@ def run_claim(db,claim,run_chat,monitor):
         if claim['mode']=='ai':
             if claim.get('provider_binding')!=_binding():raise e.Problem('Proveedor cambiado; confirma otra vez la revisión programada.')
             msg=f"Revisión programada de {claim['lookback']} días. Analiza evidencia actual y guardada; propone cambios justificados, no inventes medición. No aumentes presupuesto ni publiques medición."
+            learning_status=result['monitor'].get('learning',{}).get('status')
+            learning_ok=(learning_status is None or learning_status=='COMPLETE') and not result['monitor'].get('errors')
+            if not learning_ok:msg+=' El nuevo análisis de oportunidades está incompleto; no ejecutar cambios delegados en esta revisión.'
             def authorized(fresh):
                 setting=config(db,fresh)['schedule']
-                return bool(setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])
-            r=run_chat(c,msg,scheduled=True,apply_authorized=bool(claim['apply_authorized']),authorization_check=authorized)
+                return bool(learning_ok and setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])
+            r=run_chat(c,msg,scheduled=True,apply_authorized=bool(claim['apply_authorized'] and learning_ok),authorization_check=authorized)
             result['ai']={'answer':r.get('answer'),'turn_id':r.get('turn_id'),'changes':r.get('changes',[]),'autonomous':r.get('autonomous',[]),'completion':r.get('completion')}
         finish(db,claim['id'],'COMPLETE',sanitize(result))
     except Exception as ex:

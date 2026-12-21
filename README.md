@@ -444,3 +444,73 @@ requieren nueva autorización en Seguimiento/Revisiones. Las revisiones de solo
 lectura siguen funcionando. No se insertan nuevas llamadas de IA por sí solas.
 La compatibilidad real, latencia y calidad de herramientas depende de cada modelo;
 la implementación no garantiza que cualquier modelo local sea capaz de gestionar Ads.
+
+## Aprendizaje continuo: oportunidades e impacto (Ads)
+
+En **Asistente → Seguimiento → Oportunidades e impacto**, pulsa **Analizar ahora**
+y elige 7, 14 o 28 días. El motor consulta datos agregados por campaña sin usar
+IA ni escribir en Google Ads. Guarda las dos ventanas comparables, zona horaria
+de la cuenta, cobertura, métricas y alertas priorizadas por cliente y Customer ID.
+Una captura completa se reutiliza el mismo día para el mismo perfil y periodo;
+una captura parcial se puede reintentar. No se envían términos de búsqueda.
+Los errores, los informes truncados o los datos ausentes no se convierten en
+cero conversiones. El análisis actual solo admite cuenta EUR.
+
+Las reglas de diagnóstico consideran muestras mínimas, tráfico sin conversiones,
+CPA objetivo configurado, medición confirmada por el operador y cambios de coste
+o CPA. Las alertas no son órdenes de pausar o aumentar presupuesto. Las reglas
+numéricas (por ejemplo 10 conversiones por ventana) son umbrales conservadores
+locales, no garantías estadísticas ni recomendaciones universales de Google.
+
+### Seguimiento del cambio
+
+Cada optimización nueva ejecutada mediante el motor genera un registro local
+transaccional antes de la mutación, vinculado al ID de la propuesta y a las
+campañas del diff validado. Distingue intentos, aplicación sin verificación,
+verificación remota y revisión necesaria. Una operación incierta nunca se
+reintenta por este servicio. No se reconstruyen fechas de cambios históricos,
+ni se evalúa eficacia por crear campañas/recursos pausados.
+
+El seguimiento de un cambio verificado excluye los días de ejecución y espera
+estabilización y retraso de conversiones. Compara 14 días completos antes y
+después; para pujas usa como aproximación conservadora el mayor de 14 o dos
+veces el desfase configurado y una estabilización de al menos siete días o dos
+veces ese desfase. El desfase configurado no garantiza que se conozca el ciclo
+real de conversión. Hasta tres seguimientos maduros por captura; el resto queda
+pendiente para futuras revisiones. Si cambió el perfil de medición, faltan datos
+o hubo otros cambios locales relevantes, el análisis queda no concluyente.
+Los cambios externos y la estacionalidad pueden afectar las comparaciones: no
+hay inferencia causal ni equivalencia automática entre conversiones Ads y leads.
+
+Una comparación observada suficiente genera **un borrador de aprendizaje** en
+SQLite, sin invocar ningún modelo. Puedes abrirlo desde Memoria y confirmarlo
+o rechazarlo; el botón de Seguimiento recupera el mismo registro, incluso si ya
+se rechazó. El motor no confirma la memoria ni crea permisos de ejecución.
+Las referencias `learning_scan` y `learning_change` están disponibles al
+asistente por sus herramientas de contexto. Contrastar con IA prepara una
+consulta con el ID exacto; las propuestas siguen sus aprobaciones habituales.
+
+Las revisiones programadas de solo lectura ejecutan también este análisis. Las
+revisiones IA siguen exigiendo autorización de proveedor, opt-in y controles
+existentes. Si falta cobertura o un seguimiento de la campaña está pendiente,
+el ciclo programado no aplica cambios delegados. Los intentos inciertos pueden
+requerir una inspección humana de la cuenta en Google Ads: en Seguimiento
+registra el resultado y confirma la operación exacta. La inspección declarada
+solo resuelve el bloqueo de seguimiento de ese intento; no certifica ejecución,
+no modifica ni repite la propuesta y no crea ni renueva delegaciones. Un alcance
+sin IDs fiables requiere revisar la cuenta completa. Las aprobaciones
+individuales permanecen sujetas a sus controles existentes.
+
+Para ejecutar el análisis desde terminal, sin IA:
+```bash
+python3 review.py --client daniela --learning --days 14
+python3 review.py --client all --learning --days 28
+```
+`--learning --ai` añade la revisión conversacional; `--apply-authorized`
+requiere además una captura completa y mantiene las delegaciones y el resto
+de controles. El servidor local debe estar encendido para la programación
+desde el panel. No se instala ningún cron automáticamente.
+
+Referencias oficiales: [informes de conversión Ads API](https://developers.google.com/google-ads/api/docs/conversions/reporting),
+[medición de Smart Bidding](https://support.google.com/google-ads/answer/6268633),
+[preguntas frecuentes de pujas y aprendizaje](https://support.google.com/google-ads/faq/10286469).
