@@ -222,3 +222,58 @@ ALLOW_ADS_WRITE=false python3 tests/browser_context_smoke.py
 El smoke usa SQLite temporal, perfiles ficticios, Ads/modelo simulados y Chromium real; no usa `ALLOW_BROWSER` ni cuentas privadas. Verifica diagnóstico desde pestaña, recuperación en chat, clic en evidencia/trazas, reload, cambio de cliente con petición pendiente y atribución explícita de un diagnóstico heredado mediante clic y confirmación. La suite también verifica persistencia abriendo la base fixture desde otro proceso Python, recuperación desde CLI y fallos de presentación posteriores a una ejecución simulada.
 
 Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas legibles dentro del chat. Streaming, trabajos en segundo plano, versionado de propuestas y unificación de políticas de ejecución pertenecen a fases posteriores; el chat conserva por ahora su lock síncrono.
+
+## Sprint de consolidación — 2026-12-21
+
+- El chat usa trabajos en segundo plano (`POST /api/chat/jobs`, consulta por ID con
+  `GET /api/chat/jobs`). Al recargar se recupera el trabajo pendiente. No se repiten
+  automáticamente operaciones después de errores o reinicios; consulta historial y
+  propuestas. La CLI y HTTP comparten el bloqueo de conversación por cliente.
+- En **Resumen → Comprobar conexiones** se prueban lecturas de Ads, GA4 Data, GA4
+  Admin, GTM y GSC para los IDs configurados. No se afirma que Explorer/Basic esté
+  verificado; compruébalo en Cloud Console. OpenRouter se verifica por configuración
+  y con un turno real, no se gasta crédito en el healthcheck.
+- En **Configuración** añade `GA4 Property ID`, `GTM Account ID`, `GTM Container ID`
+  (ID numérico distinto del identificador público GTM-XXXX), y propiedad GSC.
+  Habilita las APIs correspondientes en Google Cloud. Usa OAuth con
+  `analytics.readonly`, `tagmanager.readonly`, `webmasters.readonly` además de
+  `adwords`. Si el token no incluye el alcance, autoriza de nuevo en el cliente
+  OAuth correcto. No pegues secretos en el chat. La versión publicada GTM se
+  inventaría sin valores de variables, código ni parámetros; no se publica.
+- Puedes pedir al chat: «Audita la medición, eventos clave y GTM publicado» o
+  «Comprueba las conexiones configuradas y dime qué falta». Configuración no
+  equivale a aprobación ni prueba real de recepción. Cambiar IDs de medición
+  invalida la certificación de leads.
+- En una tarjeta de propuesta, **Editar borrador** crea una nueva revisión y
+  deja la anterior como `SUPERSEDED`. Conserva histórico y no transfiere
+  validación, fingerprint ni consentimiento. El backend controla autorización.
+  En la aprobación directa de una optimización debe enviarse el fingerprint
+  devuelto por la última validación; activación/puja requieren delegación y
+  preflight también desde la aprobación directa. Todo aumento requiere la
+  confirmación exacta posterior al diff. No se elimina ningún recurso.
+- CSV/JSON: más alias y mapeo explícito de columnas con
+  `column_map: {"keyword":"Mi columna","volume":"Volumen mensual"}` en la
+  solicitud de importación. Las columnas desconocidas quedan en local y no se
+  envían a OpenRouter automáticamente.
+- Las llamadas GTM y Keyword Planner disponen de límites locales compartidos
+  por archivo entre procesos. GA4 devuelve cuotas de propiedad. Solo lecturas
+  identificadas pueden reintentarse ante 429 transitorio; jamás se reintenta
+  automáticamente una mutación, publicación, llamada LLM o error ambiguo.
+  Las cifras locales no son la cuota real del proyecto Cloud.
+- Copia cifrada opcional (Python con `cryptography`, instalar en entorno local
+  con `python -m pip install cryptography` si falta):
+
+  ```bash
+  python backup.py create ~/altamira-backup.enc
+  python backup.py verify ~/altamira-backup.enc
+  ```
+
+  Copia SQLite consistente, AES-GCM y frase solicitada de forma interactiva.
+  No copia .env ni clientes locales, no restaura ni modifica la base activa.
+  La base en uso sigue siendo SQLite sin cifrado propio: protege la máquina
+  con cifrado de disco, permisos y copias externas seguras; no almacenes datos
+  clínicos ni identificadores personales de pacientes.
+
+Pruebas: `python -m unittest discover -s tests -q`; `node --test tests/presentation.test.js`.
+Para QA real del navegador instala Playwright y Chromium o indica
+`CHROMIUM_PATH=/ruta/al/binario` al ejecutar los dos smokes.

@@ -39,6 +39,8 @@
     const increase = r.requires_budget_consent === true || aa.some(a => a && a.type === 'increase_budget') || diff.some(d => d && d.action === 'increase_budget');
     let html = '<article class="approval-card proposal-card"><div class="section-head"><strong>'+esc(r.title ?? p.title ?? p.name ?? 'Propuesta')+'</strong>'+status(r.status)+'</div>';
     html += '<p class="muted">ID: '+esc(r.id ?? '—')+' · Fecha: '+esc(r.created ?? '—')+'</p>';
+    if (p.revision_of) html += '<p class="muted">Revisión '+esc(p.revision)+' · sustituye '+esc(p.revision_of)+'</p>';
+    if (r.status==='SUPERSEDED') html += '<p class="note">Sustituida por '+esc(result.superseded_by||'una revisión')+'; no ejecutable.</p>';
     if (p.objective != null) html += section('Objetivo', value(p.objective));
     if (p.evaluation != null) html += section('Evaluación', value(p.evaluation));
     if (aa.length) html += section('Acciones propuestas','<ol>'+aa.map(a => '<li><strong>'+esc(actions[a.type] || a.type || 'Acción sin especificar')+'</strong>'+fields(a,['target','reason','text','match','daily_eur','strategy','target_cpa','landing','headlines','descriptions'])+'</li>').join('')+'</ol>');
@@ -59,7 +61,7 @@
     if (r.legacy) html += '<p class="warning">Registro histórico sin atribución confirmada. Acciones no disponibles.</p>';
     const disabled = write === true ? '' : ' disabled', data = ' data-i="'+esc(index)+'"';
     if (!r.legacy && ['DRAFT','VALIDATED'].includes(r.status)) {
-      html += '<div class="actions"><button type="button" class="secondary chat-validate"'+data+'>Validar en Google · sin cambios</button>';
+      html += '<div class="actions"><button type="button" class="secondary chat-validate"'+data+'>Validar en Google · sin cambios</button><button type="button" class="secondary chat-revise"'+data+'>Editar borrador</button>';
       if (!increase) html += '<button type="button" class="primary chat-run"'+data+disabled+'>Autorizar validación y ejecución</button>';
       if (r.status === 'VALIDATED') {
         // Never reconstruct, trim, or prefill the backend's exact consent phrase.

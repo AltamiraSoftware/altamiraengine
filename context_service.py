@@ -26,13 +26,14 @@ PENDING = ('DRAFT', 'VALIDATED', 'VALIDATING', 'REVIEW_REQUIRED')
 _SECRET = ('password', 'passwd', 'secret', 'token', 'credential', 'apikey',
            'authorization', 'cookie', 'privatekey', 'clientsecret',
            'termperformance', 'searchtermview', 'searchterm', 'patient',
-           'paciente', 'email', 'phone', 'telefono', 'fingerprint')
+           'paciente', 'email', 'phone', 'telefono', 'fingerprint', 'dni', 'nif', 'passport', 'clinicalnote', 'medicalrecord', 'searchquery', 'fullname', 'firstname', 'lastname', 'contactname')
 _EMAIL = re.compile(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b', re.I)
+_DNI = re.compile(r'(?<!\w)(?:[XYZ]\d{7}|\d{8})[A-Z](?!\w)', re.I)
 _BEARER = re.compile(r'\bBearer\s+[^\s,;\"\'<>]+', re.I)
 _PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}[ .()-]*)?(?:\d[ .()-]*){8,14}\d(?!\w)')
 _KEY_VALUE = re.compile(
-    r'\b(password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token)'
-    r'\s*[:=]\s*[^\s,;]+', re.I)
+    r'\b(password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token)'
+    r'["\']?\s*[:=]\s*[^\s,;]+', re.I)
 _NUMBER = r'[0-9]{1,32}'
 _RESOURCE_BODY = (
     r'(?:customers/[0-9]{10}/)?(?:'
@@ -58,6 +59,7 @@ def _sanitize_text(value):
     value = _BEARER.sub('Bearer [REDACTED]', value)
     value = _KEY_VALUE.sub('[REDACTED_CREDENTIAL]', value)
     value = _EMAIL.sub('[REDACTED_EMAIL]', value)
+    value = _DNI.sub('[REDACTED_ID]', value)
     # Redact around validated resources, not via user-collidable placeholders.
     pieces, end = [], 0
     for match in _RESOURCE.finditer(value):
@@ -102,6 +104,40 @@ def sanitize(value):
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return None
+
+
+def outbound_messages(messages):
+    """Last-mile privacy guard for every OpenRouter path, including recovery.
+
+    Keep protocol identifiers intact. Do not replay provider reasoning blobs;
+    they can contain sensitive text or signed opaque data that cannot be safely
+    inspected. If a provider requires them, the caller uses fresh synthesis.
+    """
+    def scrub_content(content):
+        if not isinstance(content, str):
+            return ''
+        try:
+            parsed = json.loads(content)
+        except (ValueError, TypeError):
+            return _sanitize_text(content)
+        return json.dumps(sanitize(parsed), ensure_ascii=False) if isinstance(parsed, (dict,list)) else _sanitize_text(content)
+    result=[]
+    for msg in messages:
+        m={'role':msg['role'],'content':scrub_content(msg.get('content',''))}
+        if 'tool_call_id' in msg:m['tool_call_id']=msg['tool_call_id']
+        if msg.get('tool_calls'):
+            m['tool_calls']=[{'id':call['id'],'type':'function','function':{
+                'name':call['function']['name'],'arguments':scrub_content(call['function']['arguments'])
+            }} for call in msg['tool_calls']]
+        # Exact configured secrets are redacted even with nonstandard field names.
+        for key in ('OPENROUTER_API_KEY','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GOOGLE_ADS_DEVELOPER_TOKEN'):
+            secret=e.env(key)
+            if len(secret)>=8:
+                m['content']=m['content'].replace(secret,'[REDACTED_CREDENTIAL]')
+                for call in m.get('tool_calls',[]):
+                    call['function']['arguments']=call['function']['arguments'].replace(secret,'[REDACTED_CREDENTIAL]')
+        result.append(m)
+    return result
 
 
 _PAGE = {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25},

@@ -44,3 +44,30 @@ Los documentos locales de arquitectura y recomendaciones de cliente en `docs `
 no se incluyen en esta publicación; se conserva este traspaso sin datos de clientes.
 No se han implementado las fases posteriores (motor de autorización unificado,
 versionado, streaming ni trabajos en segundo plano).
+
+## Sprint consolidación — sobre 86ffbe7
+
+En rama separada (no fusionada automáticamente). Implementados:
+- Último filtro de salida OpenRouter, incluida síntesis, argumentos y resultados;
+  no se reenvían blobs de razonamiento. Fallback sin ejecución si no hay conclusión.
+  Sanitización es mitigación, no garantía de anonimización.
+- Tareas de chat persistidas con recuperación de trabajos pendientes y sin repetir
+  automáticamente un resultado incierto. Bloqueo por cliente fuera del de Ads.
+- Edición de propuestas como revisiones independientes, antigua SUPERSEDED.
+  Ejecutor común para aprobación, validación+ejecución y delegación. Fingerprint
+  obligatorio en aprobación directa de optimizaciones; se conserva consentimiento
+  específico de presupuesto y preflight de activación/puja.
+- Salud de APIs, GA4 Admin keyEvents, inventario de versión GTM publicada, cuota
+  local GTM/Keyword Planner y exposición de cuotas GA4.
+- Alias y mapeo de columnas de investigación, copia cifrada opcional de SQLite,
+  fuentes oficiales de medición incorporadas al playbook.
+
+Pendiente de cierre:
+- QA visual completo en navegador real y pruebas de la versión publicada contra
+  credenciales reales del operador; el entorno de revisión no tiene binario
+  Chromium funcional. No se realizaron llamadas reales ni mutaciones Ads.
+- Publicación GTM, edición de eventos GA4, GSC URL Inspection, scheduler periódico,
+  sincronización documental automática y certificación end-to-end de conversiones.
+- Límite local no contempla otros consumidores Cloud; no es una cuota garantizada.
+- SQLite activo no tiene cifrado a nivel de aplicación. No subir datos clínicos ni
+  credenciales; revisar también visibilidad del repositorio y documentos históricos.

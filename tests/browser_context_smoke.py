@@ -3,6 +3,7 @@ No live credentials, APIs or client data are used; all state lives in a temp DB.
 """
 import json
 import sys
+import os
 import threading
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +31,7 @@ def main():
         return response('RECOMENDACION-FIXTURE: revisa la medición del diagnóstico guardado.')
     try:
         with patch.object(o,'diagnosis',return_value=fixture.diag),patch.object(e,'request',side_effect=model),sync_playwright() as pw:
-            browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True,args=['--no-sandbox'])
             page=browser.new_page(viewport={'width':1440,'height':1000})
             errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fixture.port}/')

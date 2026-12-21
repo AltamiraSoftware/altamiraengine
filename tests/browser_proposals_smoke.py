@@ -4,6 +4,7 @@ Optional QA dependency: Playwright, never used by the app. No external Ads calls
 """
 import json
 import sys
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,7 +30,7 @@ def main():
             {'campaign': {'id': str(100+i), 'name': 'Fixture campaña '+str(i), 'status': 'PAUSED'},
              'metrics': {'costMicros': '19000000'}} for i in range(31)]
         with patch.object(o, 'diagnosis', return_value=fixture.diag), sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fixture.port}/')
@@ -95,8 +96,10 @@ def main():
             # The same component/state is used on the unified Tasks page.
             page.locator('[data-page="tasks"]').click()
             task = page.locator('#task-list .proposal-card').filter(has_text='Fixture propuesta guiada')
-            expect(task).to_contain_text('VALIDATED')
-            expect(task.locator('table')).to_contain_text('PAUSED')
+            expect(task).to_contain_text('DRAFT')
+            expect(task).to_contain_text('campaña no accesible')
+            expect(task.locator('.chat-apply')).to_have_count(0)
+            expect(task.locator('table')).to_have_count(0)
             page.locator('#task-kind').select_option('plans')
             expect(page.locator('#task-list .proposal-card')).to_have_count(0)
             page.locator('#new-task').click()

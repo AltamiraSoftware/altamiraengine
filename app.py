@@ -8,6 +8,9 @@ from pathlib import Path
 import engine as e
 import optimization as o
 import assistant as ai
+import measurement as measurement_api
+import hashlib
+import jobs
 from context_service import ContextService, sanitize
 import turn_store as turns
 import context_legacy as legacy
@@ -16,6 +19,8 @@ ROOT=e.ROOT
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True,mode=0o700)
 DB=DATA/'marketing.sqlite3'
 LOCK=threading.RLock()
+CHAT_LOCKS={}
+CHAT_LOCKS_GUARD=threading.Lock()
 SESSION=secrets.token_urlsafe(32)
 PORT=int(e.env('PORT') or '8765')
 HOSTS={f'127.0.0.1:{PORT}',f'localhost:{PORT}'}
@@ -118,6 +123,12 @@ def save_profile(c,body):
     site=str(body.get('gsc_site','')).strip()
     if site and site not in ('sc-domain:'+c['domain'].removeprefix('www.'),'https://'+c['domain']+'/','https://'+c['domain'].removeprefix('www.')+'/','https://www.'+c['domain'].removeprefix('www.')+'/'):raise e.Problem('Propiedad GSC no corresponde al dominio.')
     p['gsc_site']=site
+    for key in ('gtm_account','gtm_container'):
+        value=str(body.get(key,p.get(key,''))).strip()
+        if value and not re.fullmatch(r'\d{1,32}',value):raise e.Problem('ID numérico inválido: '+key)
+        p[key]=value
+    if bool(p['gtm_account'])!=bool(p['gtm_container']):raise e.Problem('Configura ambos IDs de GTM o deja ambos vacíos.')
+    if any(p.get(key,'')!=c.get(key,'') for key in ('ga4_property','gtm_account','gtm_container')):p['verified_measurement']=False
     p['strategy_notes']=p.pop('notes')
     with LOCK:
         allc=e.clients()
@@ -134,6 +145,41 @@ def mutation_lock():
         fcntl.flock(lock,fcntl.LOCK_EX)
         try:yield
         finally:fcntl.flock(lock,fcntl.LOCK_UN)
+
+@contextmanager
+def chat_lock(c):
+    """Serialize a client's history only, without holding the Ads mutation lock."""
+    key=c['id']
+    with CHAT_LOCKS_GUARD:local=CHAT_LOCKS.setdefault(key,threading.RLock())
+    name=hashlib.sha256(key.encode()).hexdigest()[:24]+'.chat.lock'
+    with local,(DATA/name).open('a') as lock:
+        os.chmod(lock.name,0o600);fcntl.flock(lock,fcntl.LOCK_EX)
+        try:yield
+        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+
+def revise_proposal(c,kind,ident,plan):
+    """Immutable historical revision. Old validation and approvals never transfer."""
+    if kind not in ('work','plans'):raise e.Problem('Tipo de propuesta inválido.')
+    table='work_items' if kind=='work' else 'plans'
+    with mutation_lock():
+        c=e.client(c['id'])
+        old=get_work(c,ident) if kind=='work' else get_plan(c,ident)
+        check_record_account(c,old,require=True)
+        if old['status'] not in ('DRAFT','VALIDATED') or (kind=='work' and old['kind']!='optimization'):raise e.Problem('Solo se revisan borradores pendientes.')
+        normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
+        previous=old.get('payload',old.get('plan'))
+        new_id=uuid.uuid4().hex
+        normalized.update(_context_customer=turns.customer(c),revision_of=ident,revision=int(previous.get('revision',1))+1)
+        with db() as d:
+            if kind=='work':
+                d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(new_id,c['id'],'optimization',json.dumps(normalized,ensure_ascii=False),'DRAFT',now()))
+            else:
+                d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(new_id,c['id'],json.dumps(normalized,ensure_ascii=False),'DRAFT',now()))
+            historical=dict(old.get('result') or {},superseded_by=new_id)
+            d.execute('UPDATE '+table+' SET status=?,result=? WHERE client=? AND id=?',('SUPERSEDED',json.dumps(historical,ensure_ascii=False),c['id'],ident))
+        audit(c['id'],'proposal.revise',ident+' -> '+new_id)
+        return get_work(c,new_id) if kind=='work' else get_plan(c,new_id)
+
 
 def grants(c):
     with db() as d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? ORDER BY expires DESC LIMIT 100',(c['id'],))]
@@ -192,8 +238,8 @@ def validate_saved(c,kind,rec):
             if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
             e.validate_remote(c,rec['plan'])
             validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
-    except e.Problem as ex:
-        state(c,i,'DRAFT',{'validation_error':str(ex)[:1000]})
+    except Exception as ex:
+        state(c,i,'DRAFT',{'validation_error':str(ex)[:1000] if isinstance(ex,e.Problem) else 'Validación interrumpida; no se ha aplicado el cambio.'})
         raise
     state(c,i,'VALIDATED',validation)
     return get_work(c,i) if kind=='work' else get_plan(c,i)
@@ -221,6 +267,41 @@ def apply_campaign(c,rec):
     except e.Problem:pass
     return get_plan(c,i)
 
+def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False):
+    """Single execution gate; caller holds mutation_lock.
+
+    Human approval and one-shot delegation are resolved by the service, never
+    by a field generated by the model. Low-level executors revalidate remotely.
+    """
+    check_record_account(c,rec,require=True)
+    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
+    if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
+    if kind=='plans':return apply_campaign(c,rec)
+    if kind!='work' or rec.get('kind')!='optimization':raise e.Problem('Tipo no ejecutable.')
+    actions={a['type'] for a in rec['payload']['actions']}
+    restricted=bool(actions & {'enable_campaign','change_bidding'})
+    if restricted and not delegated:raise e.Problem('Activación y puja requieren delegación y preflight.')
+    increase='increase_budget' in actions
+    if increase and (delegated or not budget_fingerprint or budget_fingerprint!=rec['result'].get('fingerprint')):
+        raise e.Problem('Aumento de presupuesto exige consentimiento específico sobre el diff.')
+    return apply_work(c,rec,budget_consent=increase)
+
+def approve_saved(c,kind,rec,confirm,fingerprint):
+    if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
+    if kind=='plans':
+        if confirm!=rec['plan']['name']:raise e.Problem('Confirmación exacta requerida.')
+        return execute_validated_record(c,kind,rec)
+    if kind!='work' or rec.get('kind')!='optimization':raise e.Problem('Tipo no ejecutable.')
+    actions={a['type'] for a in rec['payload']['actions']}
+    increase='increase_budget' in actions
+    required=('AUTORIZO AUMENTO ' if increase else '')+rec['payload']['title']
+    if confirm!=required:raise e.Problem('Confirmación exacta requerida.')
+    if not fingerprint or fingerprint!=(rec.get('result') or {}).get('fingerprint'):raise e.Problem('Confirma la versión exacta del diff validado.')
+    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
+    if actions & {'enable_campaign','change_bidding'}:return apply_delegated(c,rec,expected_fingerprint=fingerprint)
+    if increase:audit(c['id'],'budget.consent',rec['id']+' '+fingerprint)
+    return execute_validated_record(c,kind,rec,budget_fingerprint=fingerprint if increase else None)
+
 def validate_apply(c,kind,rec,*,explicit=False):
     # This route is authorized by the operator's UI gesture, never by model text.
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
@@ -233,7 +314,7 @@ def validate_apply(c,kind,rec,*,explicit=False):
             return apply_delegated(c,rec)
     rec=validate_saved(c,kind,rec)
     audit(c['id'],'chat.validate_apply',rec['id'])
-    return apply_work(c,rec) if kind=='work' else apply_campaign(c,rec)
+    return execute_validated_record(c,kind,rec)
 
 def execute_chat_drafts(c,result):
     outcomes=[]
@@ -256,7 +337,7 @@ def execute_chat_drafts(c,result):
                     outcomes.append({'id':i,'status':current['status'],'message':str(ex)[:1000]})
     return outcomes
 
-def apply_delegated(c,rec):
+def apply_delegated(c,rec,*,expected_fingerprint=None):
     check_record_account(c,rec,require=True)
     i=rec['id'];acts=rec['payload'].get('actions',[])
     if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1:raise e.Problem('Estado no delegable.')
@@ -270,13 +351,16 @@ def apply_delegated(c,rec):
     if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja.')
     o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
     validation=o.validate(c,rec['payload'])
+    if expected_fingerprint is not None and validation['fingerprint']!=expected_fingerprint:
+        work_state(c,i,'DRAFT',{'validation_error':'Estado remoto cambió; valida y confirma de nuevo.'})
+        raise e.Problem('Diff modificado; valida de nuevo.')
     evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
     work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
     with db() as d:
         claimed=d.execute("UPDATE auto_grants SET status='USED',used=? WHERE id=? AND status='ACTIVE' AND expires>?",(now(),grant['id'],now())).rowcount
     if claimed!=1:raise e.Problem('Delegación caducada o ya utilizada.')
     audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
-    return apply_work(c,get_work(c,i))
+    return execute_validated_record(c,'work',get_work(c,i),delegated=True)
 
 def auto_apply(c,ids):
     results=[]
@@ -294,18 +378,29 @@ def auto_apply(c,ids):
                 results.append({'id':i,'status':get_work(c,i)['status'],'message':str(ex)[:500]})
     return results
 
+def validate_from_chat(c,kind,ident):
+    with mutation_lock():
+        account=turns.customer(c)
+        c=e.client(c['id'])
+        if turns.customer(c)!=account:raise e.Problem('Cuenta cambiada.')
+        return validate_saved(c,kind,get_work(c,ident) if kind=='work' else get_plan(c,ident))
+
 def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False):
     """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
-    with LOCK:
+    with chat_lock(c):
+        account=turns.customer(c)
+        c=e.client(c['id'])
+        if turns.customer(c)!=account:raise e.Problem('La cuenta cambió antes de iniciar el chat.')
         message_id=add_chat(c,'user',message)
         turn_id=turns.start(db,c,message_id)
         result={};references=[];assistant_id=None;stage='model'
         try:
-            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=lambda c,k,i:validate_saved(c,k,get_work(c,i) if k=='work' else get_plan(c,i)),context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
+            if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             eligible=result.get('completion')=='model' or (not scheduled and result.get('completion')=='local')
             result['autonomous']=auto_apply(c,result['changes']) if apply_authorized and eligible else []
-            if execute_validated and result.get('completion') in ('model','local'):
+            if apply_authorized and execute_validated and result.get('completion') in ('model','local'):
                 result['autonomous']+=execute_chat_drafts(c,result)
             # Persist execution outcomes before formatting/rendering. A later error
             # must not erase evidence or trigger a repeated mutation.
@@ -370,12 +465,14 @@ class Handler(BaseHTTPRequestHandler):
                 try:cursor=int(q.get('cursor',['0'])[0])
                 except ValueError:raise e.Problem('Cursor inválido.') from None
                 return self.send(legacy.list_unassigned(db,c,cursor))
+            if u.path=='/api/chat/jobs':return self.send(jobs.get(db,c,q.get('id',[None])[0]))
             if u.path=='/api/chat/turn':return self.send(turns.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/plans':return self.send(list_plans(c))
             if u.path=='/api/work':
                 with db() as d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
+            if u.path=='/api/health':return self.send(measurement_api.health(c))
             if u.path=='/api/profile':return self.send(o.profile(c))
             if u.path=='/api/autonomy':return self.send(grants(c))
             if u.path=='/api/audit':
@@ -396,22 +493,26 @@ class Handler(BaseHTTPRequestHandler):
                 with mutation_lock():
                     result=legacy.attribute(db,e.client(c['id']),body)
                 return self.send(result)
-            if path=='/api/chat':
+            if path in ('/api/chat','/api/chat/jobs'):
                 message=body.get('message')
                 if message is None:
                     supplied=body.get('messages') or []
                     message=supplied[-1].get('content') if supplied else None
                 if not isinstance(message,str) or not 1<=len(message.strip())<=10000:raise e.Problem('Mensaje inválido.')
+                if path=='/api/chat/jobs':return self.send(jobs.submit(db,c,message,body.get('execute_validated') is True,run_chat),202)
                 return self.send(run_chat(c,message,execute_validated=body.get('execute_validated') is True))
             if path=='/api/chat/clear':
                 # SQLite may reuse message rowids after DELETE. Keep audit turns,
                 # but detach message links so a new conversation cannot inherit them.
-                with LOCK:
+                if jobs.get(db,c):raise e.Problem('Espera al trabajo en curso antes de limpiar la conversación.')
+                with chat_lock(c):
                     turns.ensure(db)
                     with db() as d:
                         d.execute('UPDATE chat_turns SET user_message=NULL,assistant_message=NULL WHERE client=?',(c['id'],))
                         d.execute('DELETE FROM chat_messages WHERE client=?',(c['id'],))
                 return self.send({'ok':True})
+            if path=='/api/health':return self.send(measurement_api.health(c,live=True))
+            if path=='/api/measurement':return self.send(o.measurement_audit(c,body.get('days',30)))
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))
             if path=='/api/autonomy/revoke':return self.send(revoke_grant(c,body.get('id')))
@@ -426,7 +527,9 @@ class Handler(BaseHTTPRequestHandler):
                 raw=body.get('csv',body.get('json'))
                 if not isinstance(raw,str) or not raw.strip() or len(raw)>400000:raise e.Problem('Estudio vacío o demasiado grande (400 KB de texto máximo).')
                 columns=e.RESEARCH_COLUMNS
-                rows=e.parse_research(c,raw)
+                rows=e.parse_research(c,raw,body.get('column_map'))
+                recognized=sum(bool(r['keyword'].strip()) for r in rows)
+                if body.get('preview') is True:return self.send({'rows':len(rows),'recognized_keywords':recognized,'columns':e.research_headers(raw)})
                 filename=body.get('filename','')
                 if isinstance(filename,str) and filename:
                     for r in rows:
@@ -443,7 +546,8 @@ class Handler(BaseHTTPRequestHandler):
                         writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
                     os.chmod(tmp,0o600);tmp.replace(dest/(c['id']+'.csv'))
                 audit(c['id'],'research.import',str(len(rows))+' filas')
-                return self.send({'rows':len(rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+                return self.send({'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+            if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
             if path=='/api/work/validate':
                 with mutation_lock():
@@ -451,14 +555,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/work/apply':
                 with mutation_lock():
                     c=e.client(c['id']);rec=get_work(c,body.get('id'))
-                    if rec['kind']!='optimization' or rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
-                    increase=any(a['type']=='increase_budget' for a in rec['payload']['actions'])
-                    required=('AUTORIZO AUMENTO ' if increase else '')+rec['payload']['title']
-                    if body.get('confirm')!=required:raise e.Problem('Confirmación exacta requerida.')
-                    if increase and body.get('fingerprint')!=rec['result']['fingerprint']:raise e.Problem('Debes consentir la versión exacta del aumento validado.')
-                    if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
-                    if increase:audit(c['id'],'budget.consent',rec['id']+' '+rec['result']['fingerprint'])
-                    return self.send(apply_work(c,rec,budget_consent=increase))
+                    return self.send(approve_saved(c,'work',rec,body.get('confirm'),body.get('fingerprint')))
             if path=='/api/settings':return self.send(update_settings(c,body))
             if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan')))
             if path=='/api/plans/validate':
@@ -467,8 +564,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/plans/apply':
                 with mutation_lock():
                     c=e.client(c['id']);rec=get_plan(c,body.get('id'))
-                    if body.get('confirm')!=rec['plan']['name']:raise e.Problem('Confirmación exacta requerida.')
-                    return self.send(apply_campaign(c,rec))
+                    return self.send(approve_saved(c,'plans',rec,body.get('confirm'),body.get('fingerprint')))
             if path in ('/api/work/validate-apply','/api/plans/validate-apply'):
                 kind='work' if '/work/' in path else 'plans'
                 with mutation_lock():
@@ -481,5 +577,6 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.send({'error':'Error local inesperado. Consulta la configuración o el historial.'},500)
 
 if __name__=='__main__':
+    jobs.recover(db)
     print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
     ThreadingHTTPServer(('127.0.0.1',PORT),Handler).serve_forever()

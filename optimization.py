@@ -4,6 +4,7 @@ from datetime import date,timedelta,datetime,timezone
 from decimal import Decimal
 from html.parser import HTMLParser
 import engine as e
+import measurement as measurement_api
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -51,7 +52,7 @@ def profile(c):
       'fisioterapia':'Priorizar intención transaccional local; comprobar modalidad, precio, disponibilidad y zona de servicio.',
       'coaching':'Alinear intención, servicio y landing; distinguir solicitudes de clics de contacto. Evitar promesas garantizadas.'
     }
-    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':bool(c.get('verified_measurement',False)),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site','')}
+    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':bool(c.get('verified_measurement',False)),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container','')}
 
 def diagnosis(c,days=30):
     p=profile(c); lag=p['conversion_lag_days']; data={};errors={}
@@ -378,7 +379,7 @@ def ga4(c,days):
     prop=profile(c)['ga4_property']
     if not re.fullmatch(r'\d+',str(prop)):raise e.Problem('Configura GA4 Property ID.')
     a,b=date_window(days)
-    return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100'},{'Authorization':'Bearer '+e.token()})
+    return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100','returnPropertyQuota':True},{'Authorization':'Bearer '+e.token()})
 def measurement_audit(c,days):
     data={};errors={}
     for kind in ('conversions','goals','account_goals','conversion_breakdown'):
@@ -386,6 +387,11 @@ def measurement_audit(c,days):
         except e.Problem as ex:errors[kind]=str(ex)
     try:data['ga4']=ga4(c,days)
     except e.Problem as ex:errors['ga4']=str(ex)
+    try:data['ga4_key_events']=measurement_api.key_events(c)
+    except e.Problem as ex:errors['ga4_key_events']=str(ex)
+    if c.get('gtm_account') or c.get('gtm_container'):
+        try:data['gtm_live']=measurement_api.gtm_live(c)
+        except e.Problem as ex:errors['gtm_live']=str(ex)
     # Check registration only; do not expose arbitrary form_name values or clinical data.
     prop=profile(c)['ga4_property']
     if prop:
