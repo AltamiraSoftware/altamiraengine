@@ -55,6 +55,7 @@ def main():
             expect(diagnostic.locator('pre').first).not_to_be_visible()
 
             # Create an optimization without editing JSON.
+            page.locator('#tab-actions').click()
             page.locator('#chat-create').click()
             form = page.locator('#proposal-form')
             form.locator('[name="title"]').fill('Fixture propuesta guiada')
@@ -144,14 +145,17 @@ def main():
                 'fingerprint': 'fixture-increase', 'diff': [{'action': 'increase_budget', 'before': '2', 'after': '3'}]})
             page.reload()
             page.locator('#prompt').wait_for()
+            page.locator('#tab-actions').click()
             increase_card = page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture aumento')
             expect(increase_card.locator('.chat-run')).to_have_count(0)
             expect(increase_card).to_contain_text('AUTORIZO AUMENTO Fixture aumento')
             expect(increase_card.locator('.chat-apply')).to_be_disabled()
             # Reload retains both proposal kinds and exact validation status.
             expect(page.locator('#chatApprovals')).to_contain_text('Fixture campaña guiada')
-            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('VALIDATED')
-            page.screenshot(path='/workspace/.altamira-context-qa/phase2-chat.png', full_page=True)
+            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('DRAFT')
+            # Screenshot only when an explicit output directory is provided.
+            if os.environ.get('QA_SCREENSHOT_DIR'):
+                page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/'phase2-chat.png'), full_page=True)
             page.locator('#client').select_option('borja')
             expect(page.locator('#chatApprovals .proposal-card')).to_have_count(0)
             expect(page.locator('#shared-context')).not_to_contain_text('Fixture campaña')

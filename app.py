@@ -13,6 +13,7 @@ import measurement_changes as mc
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import scheduler
+import client_documents as docs
 import hashlib
 import jobs
 from context_service import ContextService, sanitize
@@ -420,16 +421,23 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
-            eligible=result.get('completion')=='model' or (not scheduled and result.get('completion')=='local')
+            # Text attachments are untrusted evidence. A document-informed turn
+            # can prepare a draft, but never execute it through chat/delegation.
+            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document') for x in result.get('trace',[]))
+            eligible=not document_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check) if authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
-            if apply_authorized and execute_validated and result.get('completion') in ('model','local'):
+            if apply_authorized and execute_validated and eligible:
                 result['autonomous']+=execute_chat_drafts(c,result)
             # Persist execution outcomes before formatting/rendering. A later error
             # must not erase evidence or trigger a repeated mutation.
             turns.event(db,c,turn_id,'execution_result','ok',{'autonomous':result['autonomous']})
             stage='presentation'
             if result['autonomous']:
-                result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
+                result['answer']+='\n\n**Estado devuelto por el motor local** (no generado por la IA):\n'+'\n'.join(
+                    '- '+str(r.get('id',''))+' · '+str(r.get('status','REVIEW_REQUIRED'))+
+                    (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
+            if document_turn:
+                result['answer']+='\n\nEsta consulta ha utilizado referencias de texto aportadas por el operador. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
             if scheduled:result['answer']='[Revisión programada] '+result['answer']
             references=result.setdefault('references',[])
             for kind,key in (('plans','plans'),('work','changes'),('diagnosis','audits')):
@@ -482,6 +490,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/documents':return self.send({'items':docs.list_docs(db,c)})
+            if u.path=='/api/documents/get':
+                try:offset=int(q.get('offset',['0'])[0])
+                except ValueError:raise e.Problem('Posición inválida.') from None
+                return self.send(docs.get(db,c,q.get('id',[''])[0],offset))
             if u.path=='/api/context':return self.send(ContextService(db,c).summary())
             if u.path=='/api/context/legacy':
                 try:cursor=int(q.get('cursor',['0'])[0])
@@ -512,6 +525,18 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/documents/add':
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    if docs.scope(fresh)!=docs.scope(c):raise e.Problem('La cuenta ha cambiado.')
+                    result=docs.add(db,fresh,body)
+                    audit(c['id'],'documents.add',result['id'])
+                return self.send(result)
+            if path=='/api/documents/share':
+                with mutation_lock():
+                    result=docs.share(db,e.client(c['id']),body.get('id'),body.get('shared'),body.get('reviewed'))
+                    audit(c['id'],'documents.share',result['id']+' '+str(result['shared']))
+                return self.send(result)
             if path=='/api/context/query':return self.send(ContextService(db,c).query(body.get('tool'),body.get('arguments',{})))
             if path=='/api/context/attribute':
                 with mutation_lock():

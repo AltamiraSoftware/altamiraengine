@@ -1,7 +1,7 @@
 'use strict';
 const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,v=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[v]));
-let boot, current, page='assistant', seq=0, timer, history={}, busyChat=false, pollingJobs=new Map();
+let boot, current, page='assistant', seq=0, timer, history={}, pollingJobs=new Map();
 const labels={overview:'Resumen',assistant:'Asistente IA',campaigns:'Google Ads',tasks:'Tareas/cambios',drafts:'Tareas/cambios',history:'Historial',settings:'Configuración',intel:'Diagnóstico',optimize:'Tareas/cambios',research:'Investigación',autonomy:'Delegación',measurement:'Medición',reviews:'Revisiones'};
 const content=$('#content');
 function c(){return boot.clients.find(x=>x.id===current)}
@@ -21,6 +21,7 @@ async function waitChatJob(cid,job){
 async function importResearch(cid,raw,filename,append){
   const payload={client:cid,csv:raw,append,filename};
   const preview=await api('/api/research/import',{...payload,preview:true});
+  if(cid!==current)throw Error('Cliente cambiado antes de importar.');
   if(!preview.recognized_keywords&&preview.columns.length){
     const column=window.prompt('No se reconoció ninguna columna de palabras clave. Indica el nombre exacto de una de estas columnas, o cancela para no importar:\n'+preview.columns.join(' · '));
     if(column===null)throw Error('Importación cancelada; ningún dato modificado.');
@@ -40,7 +41,7 @@ function err(el,e){el.innerHTML='<div class="error">'+esc(e.message)+'</div>'}
 function on(id,fn){const el=$('#'+id);if(el)el.addEventListener('click',fn)}
 async function run(btn,fn){btn.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{btn.disabled=false}}
 async function count(){try{const id=current;const p=await api('/api/proposals?client='+encodeURIComponent(id)+'&limit=1');if(id===current)$('#count').textContent=p.total||''}catch{}}
-function refreshHeader(){ $('#mode').textContent=boot.write?'Escritura autorizable':'Solo lectura';$('#mode').className='pill'+(boot.write?' warn':'');$('#crumb').textContent=labels[page];document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));}
+function refreshHeader(){ $('#mode').textContent=boot.write?'Escritura autorizable':'Solo lectura';$('#mode').className='pill'+(boot.write?' warn':'');$('#crumb').textContent=labels[page];document.querySelectorAll('#nav button').forEach(x=>{const active=x.dataset.page===page;x.classList.toggle('active',active);if(active){x.setAttribute('aria-current','page');const group=x.closest('details');if(group)group.open=true}else x.removeAttribute('aria-current')});}
 function go(p){page=p;seq++;refreshHeader();count();render()}
 async function overview(){
   const mine=seq;
@@ -90,7 +91,9 @@ function renderProposals(host,items,cid,mine,reload){
 async function chatApprovals(cid,mine,offset=0){
  const host=$('#chatApprovals');if(!host||mine!==seq||cid!==current)return;
  try{
-  const result=await api('/api/proposals?'+new URLSearchParams({client:cid,limit:8,offset}));if(mine!==seq||cid!==current)return;
+  const status=$('#proposal-status')?.value||'';
+  const params={client:cid,limit:8,offset};if(status)params.status=status;
+  const result=await api('/api/proposals?'+new URLSearchParams(params));if(mine!==seq||cid!==current||($('#proposal-status')?.value||'')!==status)return;
   renderProposals(host,result.items,cid,mine,()=>chatApprovals(cid,mine,offset));
   host.insertAdjacentHTML('beforeend','<div class="row"><small>'+esc(result.total)+' propuestas guardadas</small>'+(offset?'<button type="button" class="secondary" id="chat-proposals-prev">Anteriores</button>':'')+(result.next_cursor!==null?'<button type="button" class="secondary" id="chat-proposals-next">Siguientes</button>':'')+'</div>');
   on('chat-proposals-prev',ev=>run(ev.currentTarget,()=>chatApprovals(cid,mine,Math.max(0,offset-8))));on('chat-proposals-next',ev=>run(ev.currentTarget,()=>chatApprovals(cid,mine,result.next_cursor)));
@@ -113,7 +116,7 @@ async function showLegacyContext(cid,mine,cursor=0){
  on('legacy-next',ev=>run(ev.currentTarget,()=>showLegacyContext(cid,mine,result.next_cursor)));
 }
 function referenceCards(refs=[]){
- return refs.filter(r=>['diagnosis','work','optimization','plans','campaign'].includes(r.kind)).map(r=>'<details class="approval-card reference-card"><summary>'+esc(r.kind==='diagnosis'?'Diagnóstico':r.kind==='plans'||r.kind==='campaign'?'Campaña propuesta':'Optimización')+' · '+esc(r.id)+' · '+esc(r.status||'guardado')+'</summary><p class="muted">Fuente local · '+esc(r.created||'Fecha no disponible')+(r.period?' · '+esc(r.period.join(' → ')):'')+' · Estado referenciado al responder; consulta el detalle para comprobar el estado actual. No acredita vigencia ni autorización.</p><button type="button" class="secondary" data-context-id="'+esc(r.id)+'" data-context-kind="'+esc(r.kind)+'">Ver evidencia guardada</button><div class="evidence-content"></div></details>').join('');
+ return refs.filter(r=>['diagnosis','work','optimization','plans','campaign','document'].includes(r.kind)).map(r=>'<details class="approval-card reference-card"><summary>'+esc(r.kind==='document'?'Referencia de texto':r.kind==='diagnosis'?'Diagnóstico':r.kind==='plans'||r.kind==='campaign'?'Campaña propuesta':'Optimización')+' · '+esc(r.id)+' · '+esc(r.status||'guardado')+'</summary><p class="muted">Fuente local · '+esc(r.created||'Fecha no disponible')+(r.period?' · '+esc(r.period.join(' → ')):'')+' · Estado referenciado al responder; consulta el detalle para comprobar el estado actual. No acredita vigencia ni autorización.</p><button type="button" class="secondary" data-context-id="'+esc(r.id)+'" data-context-kind="'+esc(r.kind)+'">Ver evidencia guardada</button><div class="evidence-content"></div></details>').join('');
 }
 function wireDiagnosis(host,result,cid,mine){
  const target=document.createElement('div');target.className='diagnosis-dataset';host.appendChild(target);
@@ -133,6 +136,10 @@ function wireEvidence(host,cid,mine){
   let result;
   const target=b.parentElement.querySelector('.evidence-content');
   if(b.dataset.turnId){result=await api('/api/chat/turn?client='+encodeURIComponent(cid)+'&id='+encodeURIComponent(b.dataset.turnId));if(mine===seq&&cid===current)target.innerHTML=AltamiraView.trace(result)}
+  else if(b.dataset.contextKind==='document'){
+   result=await api('/api/documents/get?'+new URLSearchParams({client:cid,id:b.dataset.contextId}));
+   if(mine===seq&&cid===current){target.innerHTML='<h3>'+esc(result.title)+'</h3><pre>'+esc(result.text)+'</pre><p class="muted">'+esc(result.note)+'</p>'+(result.next_cursor!==null?'<button type="button" class="secondary open-documents">Ver documento completo en Archivos</button>':'');const open=target.querySelector('.open-documents');if(open)open.onclick=()=>{$('#tab-files')?.click()}}
+  }
   else if(b.dataset.contextKind==='diagnosis'){
    result=await api('/api/context/query',{client:cid,tool:'get_diagnosis',arguments:{diagnosis_id:b.dataset.contextId}});
    if(mine===seq&&cid===current){target.innerHTML=AltamiraView.diagnosis(result);wireDiagnosis(target,result,cid,mine)}
@@ -143,30 +150,127 @@ function wireEvidence(host,cid,mine){
   }
  }));
 }
+const workspaceTabs={context:'Contexto',actions:'Propuestas',files:'Archivos',follow:'Seguimiento'};
+const selectedPanel=new Map(),draftMessages=new Map(),activeChats=new Map();
 async function assistant(){
- const cid=current,mine=seq;content.innerHTML=title('Asistente estratégico','Consultor SEM · '+c().name+' · diagnóstico, plan y revisión')+'<div class="workflow"><span>1 · Diagnosticar</span><span>2 · Proponer</span><span>3 · Validar</span><span>4 · Aprobar</span></div><div class="split"><div class="card chat"><div class="messages" id="messages"><div class="empty">Recuperando conversación…</div></div><div class="attach-row"><label for="chatfile" class="secondary">Adjuntar estudios</label><input id="chatfile" type="file" multiple accept=".csv,.tsv,.json,text/csv,text/tab-separated-values,application/json"><button type="button" class="secondary" id="chatimport">Incorporar archivos</button><small id="attachstatus">CSV, TSV o JSON; se añaden al estudio local.</small></div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="¿Qué podemos mejorar hoy?" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send">Enviar ↗</button></form><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar automáticamente las propuestas nuevas de mi siguiente petición (sin aumentos; activación y puja requieren delegación).</label></div><div><div class="card"><h2>Propuestas y aprobación</h2><p class="muted">Revisa y valida las acciones aquí. Ningún aumento se aprueba por conversación.</p><div id="chatApprovals"></div></div><div class="card section"><h2>Flujos de trabajo</h2><p class="muted">La IA prepara planes con datos. Solo activa o cambia pujas de campañas delegadas. Los aumentos requieren tu aprobación explícita.</p><div class="prompts"><button class="secondary suggestion">Realiza una auditoría profunda de 30 días, compara con el periodo anterior y genera un plan de optimización priorizado.</button><button class="secondary suggestion">Revisa la medición y acciones de conversión; identifica problemas de atribución y objetivos.</button><button class="secondary suggestion">Analiza las keywords y anuncios RSA, y propón cambios ejecutables con evidencias.</button><button class="secondary suggestion">Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.</button><button class="secondary suggestion">Navega mi landing autorizada, analiza su versión móvil y propón mejoras CRO.</button></div></div><div class="card section"><h3>Modelo de IA</h3><p class="muted">'+esc(boot.model||'No configurado')+'</p><p class="muted">Historial local por cliente. No introduzcas datos clínicos ni secretos.</p><div class="row section">'+button('Ver planes de cambios','chatplans','secondary')+button('Limpiar conversación','clearchat','secondary')+'</div></div></div></div>';
- content.querySelector('.workflow').insertAdjacentHTML('afterend','<div class="row chat-tools"><label>Periodo del diagnóstico<select id="chat-diagnostic-days"><option>7</option><option selected>30</option><option>90</option></select></label>'+button('Ejecutar diagnóstico','chat-diagnose','secondary')+button('Nueva propuesta','chat-create','secondary')+'</div><div id="chat-editor"></div>');
- const diagnose=async()=>{const done=await api('/api/diagnose',{client:cid,days:Number($('#chat-diagnostic-days').value)});if(mine!==seq||cid!==current)return;const ctx=$('#shared-context');ctx.insertAdjacentHTML('beforeend',referenceCards([{id:done.id,kind:'diagnosis',created:done.created,status:done.status,period:done.payload.period}]));wireEvidence(ctx,cid,mine);const b=[...ctx.querySelectorAll('[data-context-id]')].find(x=>x.dataset.contextId===done.id);b.parentElement.open=true;b.click();notify('Diagnóstico guardado y disponible en el chat')};
- on('chat-diagnose',ev=>run(ev.currentTarget,diagnose));on('chat-create',()=>proposalEditor($('#chat-editor'),cid,mine,()=>chatApprovals(cid,mine)));
- const draw=()=>{const el=$('#messages');if(!el||mine!==seq)return;el.innerHTML='<div class="message bot">¿Qué objetivo comercial quieres trabajar para '+esc(c().name)+'?</div>'+(history[cid]||[]).map(x=>'<div class="message '+(x.role==='user'?'user':'bot')+'"><div class="msg-label">'+(x.role==='user'?'Tú':'Altamira AI')+'</div>'+esc(x.content)+referenceCards(x.references)+(x.turn_id?'<details><summary>Trazabilidad del turno</summary><button type="button" class="secondary" data-turn-id="'+esc(x.turn_id)+'">Ver fuentes y herramientas</button><div class="evidence-content"></div></details>':'')+'</div>').join('');wireEvidence(el,cid,mine);el.scrollTop=el.scrollHeight};
- chatApprovals(cid,mine);
- const measureHost=document.createElement('section');measureHost.className='card section';$('#chatApprovals').parentElement.insertAdjacentElement('afterend',measureHost);measurementCards(measureHost,cid,mine,true);
+ const cid=current,mine=seq,valid=()=>mine===seq&&cid===current&&page==='assistant';
+ const suggestions=[
+ ['Auditar cuenta','Realiza una auditoría profunda de 30 días, compara con el periodo anterior y genera un plan de optimización priorizado.'],
+ ['Optimizar anuncios','Analiza las keywords y anuncios RSA, y propón cambios ejecutables con evidencias.'],
+ ['Medir conversiones','Revisa la medición y acciones de conversión; identifica problemas de atribución y objetivos.'],
+ ['Crear campaña','Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.'],
+ ['SEO y CRO','Audita las landings, su indexación, posición y oportunidades de CRO.']
+ ];
+ content.innerHTML='<div class="workspace-head"><div><h1>Asistente de marketing</h1><p>'+esc(c().name)+' · '+esc(c().domain)+'</p></div><div class="workspace-status"><span class="chip">'+esc(boot.ai?'IA configurada':'IA sin configurar')+'</span><span class="chip">'+esc(c().verified_measurement?'Medición confirmada por operador':'Medición pendiente')+'</span><button type="button" class="secondary" id="workspace-refresh">Actualizar contexto</button></div></div>'+
+ '<div class="workspace-layout"><section class="card chat workspace-chat"><div class="chat-top"><div><strong>Conversación</strong><small>'+esc(boot.model||'Modelo sin configurar')+'</small></div><button type="button" class="secondary" id="clearchat">Limpiar chat</button></div><div id="messages" class="messages" role="log" aria-live="polite"><div class="empty">Recuperando conversación…</div></div><div class="quick-prompts" aria-label="Consultas sugeridas">'+suggestions.map(([label,prompt])=>'<button type="button" class="secondary suggestion" data-prompt="'+esc(prompt)+'">'+esc(label)+'</button>').join('')+'</div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="Analiza, planifica o propón cambios…" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send" disabled>Enviar ↗</button></form><div class="composer-tools"><button type="button" id="openfiles" class="secondary">＋ Archivos</button><details class="execution-option"><summary>Opciones de ejecución</summary><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar propuestas elegibles de la siguiente petición. Sin aumentos; activación y puja requieren delegación.</label></details><small>Sin datos clínicos ni secretos.</small></div><div id="chat-state" class="chat-state" role="status"></div></section>'+
+ '<aside class="card workspace-panel"><div class="panel-top"><h2>Espacio del cliente</h2><nav class="workspace-tabs" role="tablist" aria-label="Contexto y acciones">'+Object.entries(workspaceTabs).map(([key,label])=>'<button type="button" role="tab" id="tab-'+key+'" data-panel="'+key+'" aria-controls="panel-'+key+'" aria-selected="false">'+label+'<small class="tab-count" id="count-'+key+'"></small></button>').join('')+'</nav></div>'+
+ '<section class="workspace-pane" role="tabpanel" id="panel-context" aria-labelledby="tab-context"><div id="context-summary"></div><div class="row chat-tools"><label>Periodo<select id="chat-diagnostic-days"><option>7</option><option selected>30</option><option>90</option></select></label>'+button('Ejecutar diagnóstico','chat-diagnose','secondary')+'</div><div id="shared-context"><p class="muted">Recuperando evidencia local…</p></div></section>'+
+ '<section class="workspace-pane" role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden><div class="section-head"><h2>Propuestas de Ads</h2>'+button('Nueva propuesta','chat-create','secondary')+'</div><p class="muted">Valida y aprueba el cambio exacto. Los aumentos necesitan consentimiento específico.</p><label class="proposal-filter">Estado <select id="proposal-status"><option value="">Todas</option><option value="DRAFT">Borradores</option><option value="VALIDATED">Validadas</option><option value="REVIEW_REQUIRED">Requieren revisión</option><option value="VERIFIED">Verificadas</option></select></label><div id="chat-editor"></div><div id="chatApprovals"></div><div id="chat-measurement"></div><button type="button" class="secondary" id="chatplans">Abrir todas las tareas</button></section>'+
+ '<section class="workspace-pane" role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden><div id="workspace-documents"></div><div class="section"><h3>Investigación de palabras clave</h3><div id="research-meta" class="muted"></div><label class="upload-label">CSV, TSV o JSON<input id="chatfile" type="file" multiple accept=".csv,.tsv,.json,text/csv,text/tab-separated-values,application/json"></label><button type="button" class="secondary" id="chatimport">Incorporar estudios</button><p class="muted" id="attachstatus">Las filas se añaden al estudio normalizado local.</p></div></section>'+
+ '<section class="workspace-pane" role="tabpanel" id="panel-follow" aria-labelledby="tab-follow" hidden><div id="workspace-follow"></div><div class="row section">'+button('Configurar revisiones','openreviews','secondary')+button('Auditar medición','openmeasurement','secondary')+'</div></section></aside></div>';
+ const el=$('#messages'),form=$('#chatForm'),prompt=$('#prompt'),send=$('#send'),state=$('#chat-state');
+ let historyReady=false,recoveryChecked=false;
+ const panel=(name,focus=false)=>{if(!valid()||!workspaceTabs[name])return;selectedPanel.set(cid,name);for(const key of Object.keys(workspaceTabs)){const active=key===name;$('#panel-'+key).hidden=!active;const tab=$('#tab-'+key);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus()}};
+ panel(selectedPanel.get(cid)||'context');content.querySelectorAll('[data-panel]').forEach(b=>{b.onclick=()=>panel(b.dataset.panel);b.onkeydown=ev=>{const keys=Object.keys(workspaceTabs),i=keys.indexOf(b.dataset.panel);let j;if(ev.key==='ArrowRight')j=(i+1)%keys.length;else if(ev.key==='ArrowLeft')j=(i+keys.length-1)%keys.length;else if(ev.key==='Home')j=0;else if(ev.key==='End')j=keys.length-1;else return;ev.preventDefault();panel(keys[j],true)}});
+ prompt.value=draftMessages.get(cid)||'';prompt.oninput=()=>draftMessages.set(cid,prompt.value);
+ content.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{prompt.value=b.dataset.prompt;draftMessages.set(cid,prompt.value);prompt.focus()});
+ on('openfiles',()=>{panel('files',true);if(matchMedia('(max-width: 1050px)').matches)$('#panel-files').scrollIntoView({block:'start',behavior:'smooth'})});
+ on('openreviews',()=>go('reviews'));on('openmeasurement',()=>go('measurement'));on('chatplans',()=>go('tasks'));
+ function draw(){
+  if(!valid())return;const rows=history[cid]||[];
+  el.innerHTML=rows.length?rows.map(x=>'<div class="message '+(x.role==='user'?'user':'bot')+'"><div class="msg-label">'+(x.role==='user'?'Tú':'Altamira AI')+'</div>'+(x.role==='assistant'?'<div class="answer-text">'+AltamiraView.chatText(x.content)+'</div>':esc(x.content))+referenceCards(x.references)+(x.turn_id?'<details><summary>Trazabilidad del turno</summary><button type="button" class="secondary" data-turn-id="'+esc(x.turn_id)+'">Ver fuentes y herramientas</button><div class="evidence-content"></div></details>':'')+'</div>').join(''):'<div class="chat-welcome"><div class="welcome-mark">A<span>.</span></div><h2>¿Qué quieres mejorar hoy?</h2><p>Consulta la cuenta, genera un plan o revisa los cambios de '+esc(c().name)+'.</p><p class="muted">Empieza con una de las consultas sugeridas o adjunta tu investigación.</p></div>';
+  wireEvidence(el,cid,mine);if(activeChats.has(cid))el.insertAdjacentHTML('beforeend','<div class="message bot pending" role="status">Consulta en curso · puedes cambiar de cliente sin repetirla.</div>');el.scrollTop=el.scrollHeight
+ }
+ function busy(){
+  if(!valid())return;const active=activeChats.has(cid);
+  send.disabled=active||!boot.ai||!historyReady||!recoveryChecked;send.textContent=active?'Analizando…':'Enviar ↗';$('#clearchat').disabled=active;
+  state.textContent=active?'Trabajo en segundo plano. Los resultados se recuperan desde el servidor.':!boot.ai?'Configura el modelo OpenRouter para empezar.':!historyReady?'No se ha recuperado el historial. Pulsa Actualizar contexto.':'';
+ }
+ async function refreshContext(){
+  try{
+   const ctx=await api('/api/context?client='+encodeURIComponent(cid));if(!valid())return;
+   const d=ctx.latest_diagnosis,m=d?.current||{},pending=ctx.pending_proposals.total;
+   $('#count-actions').textContent=pending?' '+pending:'';
+   $('#context-summary').innerHTML='<div class="mini-stats"><div><small>Propuestas pendientes</small><strong>'+esc(pending)+'</strong></div><div><small>Último diagnóstico</small><strong>'+esc(d?.period?.[1]||'—')+'</strong></div></div>'+(d?'<div class="source-period">Diagnóstico guardado · '+esc(d.period?.join(' → ')||'Sin periodo')+'</div><div class="mini-stats"><div><small>Clics</small><strong>'+esc(m.clicks??'—')+'</strong></div><div><small>Conversiones Ads</small><strong>'+esc(m.conversions??'—')+'</strong></div></div>':'<p class="muted">Sin diagnóstico guardado. Ejecuta uno para que el asistente disponga de evidencia.</p>');
+   $('#research-meta').textContent=ctx.research.available?ctx.research.rows+' filas normalizadas · '+(ctx.research.modified_at||'Fecha desconocida'):'Sin estudio importado.';
+   const host=$('#shared-context');
+   host.innerHTML='<h3>Evidencia guardada</h3><p class="muted">No representa el estado remoto actual ni autoriza acciones.</p>'+(ctx.legacy_excluded?'<p class="note">'+esc(ctx.legacy_excluded)+' registros heredados sin cuenta confirmada.</p><button type="button" class="secondary" id="context-legacy">Revisar registros sin cuenta</button><div id="legacy-records"></div>':'')+referenceCards(ctx.references)+onboardingPanel(ctx);
+   wireEvidence(host,cid,mine);host.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>b.dataset.step==='diagnose'?$('#chat-diagnose').click():b.dataset.step==='research'?panel('files'):go(b.dataset.step));on('context-legacy',ev=>run(ev.currentTarget,()=>showLegacyContext(cid,mine)));
+  }catch(e){if(valid())err($('#shared-context'),e)}
+ }
+ async function refreshHistory(){
+  try{const h=await api('/api/chat/history?client='+encodeURIComponent(cid));if(valid()){history[cid]=h;historyReady=true;draw();busy()}}catch(e){if(valid()){historyReady=false;err(el,e);busy()}}
+ }
+ async function refreshFollow(){
+  const host=$('#workspace-follow');
+  try{const r=await api('/api/reviews?client='+encodeURIComponent(cid));if(!valid())return;const latest=r.runs?.[0],mon=latest?.result?.monitor;
+   host.innerHTML='<h3>Revisiones programadas</h3><p class="muted">'+(r.schedule.enabled?'Activas · cada '+esc(r.schedule.interval_days)+' día(s)':'Desactivadas')+'</p><p>Próxima: '+esc(r.schedule.next_due||'—')+'</p>'+(latest?'<h3>Última revisión</h3><p>'+esc(latest.status)+' · '+esc(latest.started)+'</p>'+(mon?.flags||[]).map(f=>'<p class="warning">'+esc(f.message)+'</p>').join(''):'<p class="muted">Aún no hay resultados guardados.</p>')+'<p class="muted">El servidor local debe permanecer encendido.</p>';
+  }catch(e){if(valid())err(host,e)}
+ }
+ async function refreshPanels(){
+  if(!valid())return;
+  await Promise.allSettled([refreshContext(),chatApprovals(cid,mine),measurementCards($('#chat-measurement'),cid,mine,true),workspaceDocuments(cid,mine),refreshFollow()]);
+ }
+ on('workspace-refresh',ev=>run(ev.currentTarget,async()=>{await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid()){try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job));busy();notify('Contexto local actualizado')}catch(e){notify(e.message,true)}}}));
+ on('chat-diagnose',ev=>run(ev.currentTarget,async()=>{
+  const done=await api('/api/diagnose',{client:cid,days:Number($('#chat-diagnostic-days').value)});if(!valid())return;await refreshContext();if(!valid())return;
+  const b=[...$('#shared-context').querySelectorAll('[data-context-id]')].find(x=>x.dataset.contextId===done.id);if(b){b.parentElement.open=true;b.click()}notify('Diagnóstico guardado')
+ }));
+ $('#proposal-status').onchange=()=>chatApprovals(cid,mine);
+ on('chat-create',()=>proposalEditor($('#chat-editor'),cid,mine,async()=>{await chatApprovals(cid,mine);await refreshContext()}));
  on('chatimport',ev=>run(ev.currentTarget,async()=>{
   const files=[...$('#chatfile').files];if(!files.length)throw Error('Selecciona uno o varios estudios CSV, TSV o JSON.');
-  if(!window.confirm('¿Añadir estos archivos al estudio de '+c().name+'? El asistente podrá leer una muestra de sus datos. No adjuntes información personal ni credenciales.'))return;
-  let imported=0;
-  for(const f of files){if(mine!==seq)throw Error('Cliente cambiado.');if(f.size>400000)throw Error('Máximo 400 KB por archivo.');const bytes=await f.arrayBuffer();let raw=new TextDecoder('utf-8').decode(bytes);const b=new Uint8Array(bytes);if(b[0]===255&&b[1]===254)raw=new TextDecoder('utf-16le').decode(bytes);else if(b[0]===254&&b[1]===255)raw=new TextDecoder('utf-16be').decode(bytes);else if(raw.includes('�'))raw=new TextDecoder('windows-1252').decode(bytes);const result=await importResearch(cid,raw,f.name,true);imported=result.rows;}
-  if(mine===seq){$('#attachstatus').textContent=files.length+' archivo(s) incorporado(s) · '+imported+' filas en el estudio';$('#chatfile').value='';notify('Investigación disponible para el asistente');}
+  if(!window.confirm('¿Incorporar estos estudios a '+c().name+' para consulta por la IA? No adjuntes información personal ni credenciales.'))return;
+  let imported=0;for(const f of files){if(!valid())throw Error('Cliente cambiado.');const raw=await readStudyFile(f,400000);if(!valid())throw Error('Cliente cambiado.');const r=await importResearch(cid,raw,f.name,true);imported=r.rows;}
+  if(valid()){$('#attachstatus').textContent=files.length+' archivo(s) incorporado(s) · '+imported+' filas en el estudio';$('#chatfile').value='';await refreshContext();notify('Investigación disponible para el asistente')}
  }));
- try{const [h,ctx]=await Promise.all([api('/api/chat/history?client='+encodeURIComponent(cid)),api('/api/context?client='+encodeURIComponent(cid))]);if(mine!==seq)return;history[cid]=h;draw();$('#chatApprovals').parentElement.insertAdjacentHTML('beforebegin','<section class="card section" id="shared-context"><h2>Contexto compartido</h2><p class="muted">Evidencia local, no estado en vivo ni autorización. Propuestas pendientes: '+esc(ctx.pending_proposals.total)+'.</p>'+(ctx.legacy_excluded?'<p class="note">'+esc(ctx.legacy_excluded)+' registros heredados sin cuenta confirmada se conservan, pero no se incorporan al contexto automáticamente.</p><button type="button" class="secondary" id="context-legacy">Revisar registros sin cuenta</button><div id="legacy-records"></div>':'')+referenceCards(ctx.references)+onboardingPanel(ctx)+'</section>');wireEvidence($('#shared-context'),cid,mine);$('#shared-context').querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>b.dataset.step==='diagnose'?$('#chat-diagnose').click():go(b.dataset.step));on('context-legacy',ev=>run(ev.currentTarget,()=>showLegacyContext(cid,mine)))}catch(e){if(mine===seq)err($('#messages'),e)}
- document.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{$('#prompt').value=b.textContent;$('#prompt').focus()});
- // Recover an active job after reload without another model call.
- if(!busyChat)try{const pending=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(pending&&mine===seq&&cid===current){
-   busyChat=true;$('#send').disabled=true;$('#send').textContent='Analizando…';$('#messages').insertAdjacentHTML('beforeend','<div class="message bot pending">Trabajo en segundo plano · recuperando consulta…</div>');
-   waitChatJob(cid,pending).then(()=>{busyChat=false;if(current===cid&&page==='assistant')go('assistant')}).catch(e=>{if(current===cid)notify(e.message,true)}).finally(()=>{busyChat=false;if(current===cid&&page==='assistant'&&$('#send')){$('#send').disabled=false;$('#send').textContent='Enviar ↗'}});
- }}catch(e){if(mine===seq)notify(e.message,true)}
- on('chatplans',()=>go('tasks'));on('clearchat',ev=>{if(window.confirm('¿Borrar solo el historial del chat de este cliente?'))run(ev.currentTarget,async()=>{await api('/api/chat/clear',{client:cid});history[cid]=[];draw()})});
- $('#chatForm').onsubmit=async ev=>{ev.preventDefault();if(busyChat)return;const q=$('#prompt').value.trim();if(!q)return;const execute_validated=$('#chat-auto-run').checked;if(execute_validated&&!window.confirm('¿Autorizas ejecución real en Google Ads de las propuestas elegibles de esta petición?'))return;$('#chat-auto-run').checked=false;history[cid]??=[];history[cid].push({role:'user',content:q});$('#prompt').value='';draw();busyChat=true;const btn=$('#send');btn.disabled=true;btn.textContent='Analizando…';$('#messages').insertAdjacentHTML('beforeend','<div class="message bot pending">Consultando datos y preparando el plan…</div>');try{const job=await api('/api/chat/jobs',{client:cid,message:q,execute_validated});const r=await waitChatJob(cid,job);history[cid].push({role:'assistant',references:r.references||[],turn_id:r.turn_id,content:r.answer+(r.trace?.length?'\n\nHerramientas: '+r.trace.map(x=>x.tool+' ('+x.status+(x.detail?': '+x.detail:'')+')').join(', '):'')+(r.changes?.length?'\nConsulta el estado y resultado de las propuestas en este chat.':'')+(r.plans?.length?'\nConsulta el estado de la campaña en este chat.':'')+(r.model_info?.length?'\nModelo: '+r.model_info.map(x=>x.model+' · '+(x.finish_reason||'sin estado')).join(' / '):'')});count();if(mine===seq){await chatApprovals(cid,mine);await measurementCards(measureHost,cid,mine,true)}}catch(e){history[cid].push({role:'assistant',content:'No se completó: '+e.message})}finally{busyChat=false;if(current===cid&&page==='assistant'){if(mine===seq)draw();else{history[cid]=await api('/api/chat/history?client='+encodeURIComponent(cid));go('assistant')}const b=$('#send');if(b){b.disabled=false;b.textContent='Enviar ↗'}}}};
+ on('clearchat',ev=>{if(activeChats.has(cid))return;if(window.confirm('¿Borrar solo el historial del chat de este cliente? La evidencia se conserva.'))run(ev.currentTarget,async()=>{await api('/api/chat/clear',{client:cid});await refreshHistory()})});
+ // One task per client in the UI, with the persisted server job as authority.
+ // Do not append fabricated errors/results to the conversation. History is re-read after completion.
+ async function track(jobPromise){
+  if(activeChats.has(cid))return;const token={};activeChats.set(cid,token);busy();draw();
+  try{const job=await jobPromise;const result=await waitChatJob(cid,job);
+   if(result.changes?.length||result.plans?.length||result.measurement_changes?.length){selectedPanel.set(cid,'actions');if(valid())$('#proposal-status').value='';}
+  }catch(e){if(current===cid&&page==='assistant')notify(e.message,true)}
+  finally{
+   if(activeChats.get(cid)===token)activeChats.delete(cid);
+   if(current===cid&&page==='assistant'){if(valid()){busy();panel(selectedPanel.get(cid)||'context');await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid())busy()}else go('assistant')}
+  }
+ }
+ form.onsubmit=ev=>{
+  ev.preventDefault();if(!valid()||activeChats.has(cid)||!historyReady||!recoveryChecked)return;
+  const q=prompt.value.trim();if(!q)return;const execute_validated=$('#chat-auto-run').checked;
+  if(execute_validated&&!window.confirm('¿Autorizas ejecución real en Google Ads de las propuestas elegibles de esta petición?'))return;
+  $('#chat-auto-run').checked=false;draftMessages.delete(cid);prompt.value='';
+  history[cid]??=[];history[cid].push({role:'user',content:q});
+  track(api('/api/chat/jobs',{client:cid,message:q,execute_validated}));
+ };
+ await Promise.allSettled([refreshHistory(),refreshPanels()]);
+ if(!valid())return;
+ try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job))}catch(e){if(valid())notify(e.message,true)}
+ busy();
+}
+async function readStudyFile(file,max){
+ if(file.size>max)throw Error('Archivo demasiado grande. Máximo '+Math.round(max/1000)+' KB.');
+ const bytes=await file.arrayBuffer(),b=new Uint8Array(bytes);
+ let raw=new TextDecoder('utf-8').decode(bytes);
+ if(b[0]===255&&b[1]===254)raw=new TextDecoder('utf-16le').decode(bytes);
+ else if(b[0]===254&&b[1]===255)raw=new TextDecoder('utf-16be').decode(bytes);
+ else if(raw.includes('�'))raw=new TextDecoder('windows-1252').decode(bytes);
+ return raw
+}
+async function workspaceDocuments(cid,mine){
+ const host=$('#workspace-documents'),valid=()=>mine===seq&&cid===current&&host?.isConnected;if(!valid())return;
+ try{
+  const result=await api('/api/documents?client='+encodeURIComponent(cid));if(!valid())return;
+  $('#count-files').textContent=result.items.length?' '+result.items.length:'';
+  host.innerHTML='<h2>Documentos de trabajo</h2><p class="muted">Briefings, estrategia o notas de este cliente. Solo los documentos habilitados pueden consultarse por IA.</p><div id="doc-list">'+(result.items.length?result.items.map((d,i)=>'<details class="approval-card doc-card"><summary>'+esc(d.title)+' <span class="chip">'+(d.shared?'IA habilitada':'Solo local')+'</span></summary><p class="muted">'+esc(d.category)+' · '+esc(d.chars)+' caracteres · '+esc(d.created.slice(0,10))+'</p><button type="button" class="secondary doc-read" data-i="'+i+'">Leer documento</button><button type="button" class="secondary doc-share" data-i="'+i+'">'+(d.shared?'Retirar acceso IA':'Permitir acceso IA')+'</button><button type="button" class="secondary doc-ask" data-i="'+i+'" '+(!d.shared?'disabled':'')+'>Consultar en el chat</button><div class="doc-preview"></div></details>').join(''):'<p class="muted">Sin documentos de texto.</p>')+'</div><details class="section"><summary>Añadir referencia de texto</summary><form class="form" id="doc-form"><label>Título<input name="title" maxlength="120" required></label><label>Categoría<select name="category"><option value="briefing">Briefing</option><option value="strategy">Estrategia</option><option value="research">Investigación</option><option value="notes">Notas</option></select></label><label>Archivo opcional (.md, .txt)<input type="file" id="doc-file" accept=".md,.txt,text/plain,text/markdown"></label><label>Contenido<textarea name="content" required maxlength="40000" rows="5"></textarea></label><label class="checkline"><input type="checkbox" name="reviewed" required> He revisado que no contiene datos personales, clínicos ni claves.</label><label class="checkline"><input type="checkbox" name="shared"> Permitir lectura por la IA (OpenRouter)</label><button type="submit" class="primary">Guardar referencia</button></form></details>';
+  const f=$('#doc-form');$('#doc-file').onchange=async ev=>{try{const file=ev.target.files[0];if(!file)return;if(!/\.(md|txt)$/i.test(file.name))throw Error('Solo se admiten .md y .txt.');const raw=await readStudyFile(file,160000);if(!valid())return;if(raw.length>40000)throw Error('Divide el documento: máximo 40.000 caracteres.');f.elements.content.value=raw;if(!f.elements.title.value)f.elements.title.value=file.name.slice(0,120)}catch(e){if(valid())notify(e.message,true)}};
+  f.onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{const fields=f.elements;await api('/api/documents/add',{client:cid,title:fields.title.value,category:fields.category.value,content:fields.content.value,reviewed:fields.reviewed.checked,shared:fields.shared.checked});if(valid()){notify('Referencia guardada');await workspaceDocuments(cid,mine)}})};
+  host.querySelectorAll('.doc-read').forEach(b=>b.onclick=()=>run(b,async()=>{const d=result.items[Number(b.dataset.i)],target=b.closest('.doc-card').querySelector('.doc-preview');async function load(offset=0){const r=await api('/api/documents/get?'+new URLSearchParams({client:cid,id:d.id,offset}));if(!valid())return;target.innerHTML='<pre>'+esc(r.text)+'</pre><div class="row">'+(offset?'<button type="button" class="secondary doc-prev">Anterior</button>':'')+(r.next_cursor!==null?'<button type="button" class="secondary doc-next">Siguiente</button>':'')+'</div>';const prev=target.querySelector('.doc-prev'),next=target.querySelector('.doc-next');if(prev)prev.onclick=()=>run(prev,()=>load(Math.max(0,offset-4500)));if(next)next.onclick=()=>run(next,()=>load(r.next_cursor))}await load()}));
+  host.querySelectorAll('.doc-share').forEach(b=>b.onclick=()=>run(b,async()=>{const d=result.items[Number(b.dataset.i)];if(!d.shared&&!window.confirm('¿Confirmas que esta referencia no contiene datos personales, clínicos ni secretos y permites su lectura por IA?'))return;await api('/api/documents/share',{client:cid,id:d.id,shared:!d.shared,reviewed:!d.shared});if(valid())await workspaceDocuments(cid,mine)}));
+  host.querySelectorAll('.doc-ask').forEach(b=>b.onclick=()=>{if(!valid())return;const d=result.items[Number(b.dataset.i)],p=$('#prompt');p.value='Analiza la referencia «'+d.title+'» (ID '+d.id+') y contrástala con el contexto real del cliente. Propón un plan, sin ejecutar cambios.';draftMessages.set(cid,p.value);p.focus()});
+ }catch(e){if(valid())err(host,e)}
 }
 function template(){const domain=c().domain;return {name:'Search | '+c().services[0]+' | Madrid',monthly_budget:c().monthly_cap||100,max_cpc:1,landing:'https://'+domain+'/',geo_ids:c().geo_ids,negatives:[],groups:[{name:c().services[0],keywords:[{text:c().services[0].toLowerCase(),match:'PHRASE'}],headlines:['Solicita información','Atención profesional','Consulta disponibilidad'],descriptions:['Conoce nuestros servicios y contacta para consultar disponibilidad.','Infórmate de las opciones disponibles y solicita una cita.']}]}}
 async function drafts(){

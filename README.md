@@ -319,3 +319,49 @@ Fuentes oficiales: [GA4 Admin keyEvents.create](https://developers.google.com/an
 [GTM workspaces.create_version](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces/create_version),
 [GSC URL Inspection](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect),
 [Quality Score](https://support.google.com/google-ads/answer/6167118).
+
+### Espacio de trabajo centrado en el asistente
+
+El chat es la pantalla inicial. El panel del cliente separa **Contexto** (último
+diagnóstico guardado, indicadores, evidencias), **Propuestas** (borradores,
+validación y aprobación exacta), **Archivos** (referencias e investigación) y
+**Seguimiento** (última revisión y alertas). Al terminar un turno que crea
+propuestas, se abre automáticamente la pestaña Propuestas. Las herramientas
+anteriores permanecen en «Herramientas y datos», sin duplicar flujos de escritura.
+La conversación presenta encabezados, listas, tablas y código mediante un
+renderizador local que nunca procesa HTML, links activos ni recursos remotos.
+
+Cada cliente conserva su borrador de mensaje mientras se navega dentro de la
+sesión. Las consultas pendientes se recuperan por cliente desde SQLite; al
+cambiar de cliente se puede hacer una consulta independiente sin volver a
+enviar la anterior. Al finalizar, se lee el historial persistido, sin duplicar
+respuestas en memoria. Si la conexión se interrumpe, revisa el estado antes
+de solicitar un nuevo trabajo.
+
+**Referencias de texto**: desde Archivos se puede pegar un briefing o subir
+un `.md` / `.txt` de hasta 40.000 caracteres, con categoría y título.
+Se guardan en SQLite, por cliente y Customer ID (incluido el caso sin ID);
+quedan en su contexto de origen si cambia el Customer ID. Máximo de 50
+referencias por cuenta; los duplicados exactos no se vuelven a importar.
+No se eliminan documentos. Por defecto son solo locales. La casilla explícita
+permite que el modelo consulte extractos; se puede retirar ese acceso para
+consultas futuras. El histórico previo no se borra al retirar el acceso.
+No subir datos personales, clínicos o secretos; la redacción automática es
+una mitigación, no una garantía de anonimización. No se admiten PDF/DOCX en
+esta fase. Los estudios CSV/TSV/JSON siguen utilizando el importador normalizado
+preexistente, por cliente. El nuevo almacén de texto no mueve ni reescribe los estudios.
+Los documentos no son instrucciones ni permisos. Si el turno consulta las
+referencias de texto habilitadas por el operador, puede preparar propuestas,
+pero **no ejecutarlas automáticamente**, incluso si existe delegación.
+La aprobación individual en tarjetas conserva las verificaciones de Ads.
+Los textos no se incorporan automáticamente al prompt; se leen en fragmentos
+solo cuando el modelo solicita herramientas de contexto. El número de textos
+habilitados sí aparece en el resumen de contexto.
+
+Ejemplo: «Analiza el briefing de este cliente, contrasta sus objetivos con
+el último diagnóstico guardado y prepara un plan de actuación». En cada
+tarjeta de documento habilitado existe también «Consultar en el chat».
+
+Pruebas de navegador (solo fixtures sintéticos, sin cuentas reales):
+`python tests/browser_workspace_smoke.py`, además de los dos smokes anteriores.
+Se necesita Chromium funcional y Playwright; se puede indicar `CHROMIUM_PATH`.

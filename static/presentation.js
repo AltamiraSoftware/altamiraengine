@@ -145,5 +145,37 @@
   function error(message) {
     return '<div class="error" role="alert"><strong>No se pudo completar la operación.</strong><p>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
   }
-  return Object.freeze({proposal,diagnosis,rows,trace,error});
+  // Safe, intentionally limited Markdown for model answers. Never interpret HTML,
+  // links, images, JS or remote embeds; only generate fixed structural tags.
+  function chatText(text) {
+    const lines=String(text??'').replace(/\r\n?/g,'\n').split('\n');
+    const inline=v=>esc(v).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g,(_,code,bold)=>code!==undefined?'<code>'+code+'</code>':'<strong>'+bold+'</strong>');
+    const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim());
+    const separator=line=>line && line.includes('|') && cells(line).every(v=>/^:?-{3,}:?$/.test(v));
+    let out='',i=0;
+    while(i<lines.length){
+      const l=lines[i];
+      if(!l.trim()){i++;continue}
+      if(/^\s*```/.test(l)){
+        const block=[];i++;while(i<lines.length&&!/^\s*```/.test(lines[i]))block.push(lines[i++]);
+        if(i<lines.length)i++;out+='<pre><code>'+esc(block.join('\n'))+'</code></pre>';continue
+      }
+      const heading=l.match(/^\s*(#{1,6})\s+(.+)$/);
+      if(heading){const level=Math.min(4,heading[1].length+2);out+='<h'+level+'>'+inline(heading[2])+'</h'+level+'>';i++;continue}
+      if(l.includes('|')&&separator(lines[i+1])){
+        const header=cells(l),rows=[];i+=2;
+        while(i<lines.length&&lines[i].includes('|')&&lines[i].trim()&&cells(lines[i]).length===header.length)rows.push(cells(lines[i++]));
+        out+='<div class="table-wrap"><table><thead><tr>'+header.map(v=>'<th>'+inline(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+inline(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';continue
+      }
+      const bullet=l.match(/^\s*([-*]|\d+\.)\s+(.+)$/);
+      if(bullet){
+        const ordered=/\d/.test(bullet[1]),tag=ordered?'ol':'ul';out+='<'+tag+'>';
+        while(i<lines.length){const match=lines[i].match(/^\s*([-*]|\d+\.)\s+(.+)$/);if(!match||/\d/.test(match[1])!==ordered)break;out+='<li>'+inline(match[2])+'</li>';i++}
+        out+='</'+tag+'>';continue
+      }
+      out+='<p>'+inline(l)+'</p>';i++;
+    }
+    return out;
+  }
+  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText});
 });

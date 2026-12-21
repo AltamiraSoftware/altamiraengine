@@ -90,3 +90,25 @@ No sustituye certificación end-to-end de leads, Tag Assistant/Preview o
 revisión de políticas; no hay rastreo web ilimitado, escritura SEO ni
 publicación automática de GTM. Sigue pendiente sincronización documental
 automática y QA visual/API con credenciales reales del operador.
+
+## Sprint siguiente — espacio de trabajo conversacional
+
+Implementado sobre 13d5c53:
+- Panel del asistente con pestañas de contexto, propuestas, archivos y seguimiento;
+  navegación avanzada agrupada; filtros de estado y respuesta con Markdown acotado.
+- Chat con trabajos independientes por cliente, recuperación desde historial
+  persistido y borradores de mensaje por cliente durante la sesión.
+- Referencias de texto locales en SQLite, acotadas por cliente/Customer ID,
+  duplicados idempotentes, selección explícita de lectura IA, paginación y
+  revocación para consultas futuras. Markdown/TXT; estudios CSV existentes intactos.
+- Herramientas de chat para inventariar y leer fragmentos de documentos autorizados,
+  referencias clicables; propuestas basadas en estos textos siempre se revisan
+  individualmente, sin ejecución automática desde el turno.
+- Pruebas sintéticas de permisos, alcance, deduplicación, redacción, ejecución
+  bloqueada con documentos y trabajos independientes.
+
+Pendiente: memoria estratégica versionada y estructurada (objetivos e hipótesis),
+motor de oportunidades continuo, actualización documental oficial y validación
+visual/API con el entorno real. El nuevo almacén de referencias aún no versiona
+documentos ni interpreta PDF/DOCX. La revisión de una propuesta sigue siendo
+independiente de la conversación y de documentos externos.

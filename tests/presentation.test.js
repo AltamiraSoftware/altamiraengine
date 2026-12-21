@@ -102,3 +102,13 @@ test('trace follows turn_store tools and evidence IDs, JSON only in details', ()
   assert.match(html,/<details[^>]*>[\s\S]*<pre>/);
   assert.ok(!main(html).includes('<pre>'));
 });
+test('model answer formatting is readable and never interprets untrusted HTML or links', () => {
+  const html=view.chatText('## Estrategia\n\n**Prioridad**: `lead`\n- Revisar\n- Validar\n\n| Acción | Estado |\n| --- | --- |\n| Pausar | Pendiente |\n\n<script>alert(1)</script>\n[enlace](javascript:alert(1))\n```html\n<img src=x onerror=alert(1)>\n```');
+  assert.match(html,/<h4>Estrategia<\/h4>/);
+  assert.match(html,/<strong>Prioridad<\/strong>/);
+  assert.match(html,/<ul><li>Revisar<\/li><li>Validar<\/li><\/ul>/);
+  assert.match(html,/<th>Acción<\/th>/);
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(!/<script|<img|<a\b/.test(html));
+});
