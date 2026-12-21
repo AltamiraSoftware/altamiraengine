@@ -178,6 +178,9 @@ TOOLS = [
     e.tool('get_learning_evidence','Recupera evidencia de oportunidades o seguimiento del cambio por ID; permite paginar campañas.',
            {**_PAGE,'kind':{'type':'string','enum':['scans','changes']},'evidence_id':_ID,
             'dataset':{'type':'string','enum':['opportunities','current_campaigns','previous_campaigns','comparisons']}},['kind','evidence_id']),
+    e.tool('list_seo_scans','Historial SEO guardado de la propiedad GSC actual; no datos en vivo.',{**_PAGE},[]),
+    e.tool('get_seo_scan','Lee métricas por propiedad y páginas de evidencia SEO; términos limitados al vocabulario aprobado.',
+           {'scan_id':_ID,'dataset':{'type':'string','enum':['opportunities','pages','keywords','overlap']},**_PAGE},['scan_id']),
     e.tool('list_business_comparisons','Conciliaciones agregadas de cohortes comerciales y Ads; no atribución individual ni permiso.',{**_PAGE},[]),
     e.tool('get_business_comparison','Consulta una conciliación local por ID, con cobertura, embudos y cuenta Ads.',{'comparison_id':_ID},['comparison_id']),
     e.tool('list_business_days','Cohortes diarias agregadas declaradas por operador; no datos individuales.',{**_PAGE},[]),
@@ -387,6 +390,16 @@ class ContextService:
         if name == 'get_client_document':
             import client_documents as docs
             return docs.get(self.db,self.c,args['document_id'],args.get('offset',0),ai=True)
+        if name in ('list_seo_scans','get_seo_scan'):
+            import seo_monitor
+            if name=='list_seo_scans':
+                return _page(seo_monitor.history(self.db,self.c,100),args,'seo_scans')
+            record=seo_monitor.get(self.db,self.c,args['scan_id'])
+            out=seo_monitor.compact(record)
+            dataset=args.get('dataset','opportunities')
+            out['dataset']=dataset
+            out['rows']=_page(record['result'][dataset],args,'seo.'+dataset)
+            return out
         if name in ('list_business_comparisons','get_business_comparison','list_business_days'):
             import business
             if name=='get_business_comparison':return business.get(self.db,self.c,args['comparison_id'])
@@ -510,6 +523,8 @@ class ContextService:
         import strategic_memory as sm
         import learning
         import business
+        import seo_monitor
+        seo_summary=seo_monitor.summary(self.db,self.c)
         commercial_summary=business.summary(self.db,self.c)
         learning_summary=learning.summary(self.db,self.c,compact=True)
         shared_docs = docs.list_docs(self.db,self.c,ai=True)
@@ -520,9 +535,11 @@ class ContextService:
             references.append({k:learning_summary['latest'][k] for k in ('id','kind','status','created','period')})
         for change in learning_summary['recent_changes'][:3]:
             references.append({k:change[k] for k in ('id','kind','status','created')})
+        if seo_summary['latest']:
+            references.append({k:seo_summary['latest'][k] for k in ('id','kind','status','created','period')})
         if commercial_summary['latest']:
             references.append({k:commercial_summary['latest'][k] for k in ('id','kind','status','created')})
-        return sanitize({'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
+        return sanitize({'seo_monitor':seo_summary,'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
                          'references': references,
                          'client_context': self.query('get_client_context'),
                          'delegations': delegations,

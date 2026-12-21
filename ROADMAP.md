@@ -158,7 +158,7 @@ actualización versionada de documentación oficial e importación PDF/DOCX.
 | 2 | Oportunidades Ads, diario de cambios y seguimiento continuo | Implementado |
 | 3 | Verdad comercial: cohortes agregadas, conciliación y memoria | Implementado en este incremento |
 | 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Pendiente de integración de origen |
-| 5 | Monitor SEO/GSC histórico por página y consulta; priorización SEO local | Pendiente |
+| 5 | Monitor SEO/GSC histórico por página y términos de estudio autorizados; priorización SEO local | Implementado (validación real pendiente) |
 | 6 | Relación Ads/SEO/landings y plan CRO por servicio | Pendiente |
 | 7 | Diseño de experimentos controlados y análisis de resultados | Pendiente |
 | 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Pendiente |
@@ -170,3 +170,16 @@ revisiones programadas; lectura desde el asistente y referencias de memoria.
 No se almacenan registros individuales ni se suben conversiones offline.
 Métricas por periodo descriptivas, no atribución individual; datos reales y
 validación de interfaz siguen pendientes.
+
+
+## Sprint — monitor SEO persistente (sobre bb0a6bb)
+
+Paso 5: captura por propiedad y página, comparación de periodos finales de
+Search Console, vocabulario explícitamente autorizado, señales de cambios
+y posible solapamiento. Historial SQLite, panel Seguimiento, herramientas
+del chat y referencias de memoria, modo CLI SEO independiente y conexión
+con revisiones programadas existentes. Sin escritura en webs, ni nuevos
+permisos de Ads. Las muestras incompletas no se extrapolan. Las pruebas
+son sintéticas; falta validar GSC real y UI. Paso 4 sigue pendiente de
+integrar las fuentes reales de leads; próximo incremento de producto:
+paso 6, relacionar Ads, SEO, landings y CRO por servicio.

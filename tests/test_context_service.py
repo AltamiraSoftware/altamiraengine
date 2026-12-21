@@ -432,7 +432,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual({t['function']['name'] for t in TOOLS}, {
             'list_saved_diagnoses', 'get_diagnosis', 'list_proposals', 'get_proposal',
             'get_execution_result', 'list_delegations', 'get_client_context', 'search_research',
-            'list_review_runs', 'list_measurement_changes', 'list_client_documents', 'get_client_document', 'list_strategic_memory', 'get_strategic_memory', 'list_learning_evidence', 'get_learning_evidence', 'list_business_comparisons', 'get_business_comparison', 'list_business_days'})
+            'list_review_runs', 'list_measurement_changes', 'list_client_documents', 'get_client_document', 'list_strategic_memory', 'get_strategic_memory', 'list_learning_evidence', 'get_learning_evidence', 'list_business_comparisons', 'get_business_comparison', 'list_business_days', 'list_seo_scans', 'get_seo_scan'})
         for tool in TOOLS:
             self.assertEqual(tool['type'], 'function')
             self.assertFalse(tool['function']['parameters']['additionalProperties'])

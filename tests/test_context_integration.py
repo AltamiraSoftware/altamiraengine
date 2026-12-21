@@ -77,6 +77,32 @@ class ContextHTTP(unittest.TestCase):
         self.assertEqual(status,200)
         return data
 
+    def test_seo_http_and_chat_capture(self):
+        c=self.clients[0];c['gsc_site']='sc-domain:example.com'
+        self.assertEqual(self.req('/api/seo/monitor/keywords',{'terms':['estudio'],'reviewed':True},authorized=False)[0],400)
+        self.assertEqual(self.req('/api/seo/monitor/keywords',{'terms':['estudio'],'reviewed':False})[0],400)
+        self.assertEqual(self.req('/api/seo/monitor/keywords',{'terms':['estudio'],'reviewed':True})[0],200)
+        calls=[]
+        def remote(url,payload,*args,**kwargs):
+            if 'searchAnalytics/query' in url:
+                calls.append(payload)
+                return {'rows':[],'responseAggregationType':payload['aggregationType']}
+            if len(calls)==0:
+                return response('',[tool('capture_seo_scan',{'days':28})])
+            return response('He registrado el análisis SEO; no hay filas disponibles.')
+        with patch.object(e,'token',return_value='fixture'),patch.object(e,'request',side_effect=remote):
+            status,result=self.req('/api/chat',{'message':'Actualiza el análisis SEO.'})
+        self.assertEqual(status,200,result)
+        self.assertEqual(len(calls),6)
+        refs=[r for r in result['references'] if r['kind']=='seo_scan']
+        self.assertEqual(len(refs),1)
+        ident=refs[0]['id']
+        status,data=self.req('/api/seo/monitor?client=daniela')
+        self.assertEqual(status,200);self.assertEqual(data['latest']['id'],ident)
+        self.assertEqual(self.req('/api/seo/monitor/get?client=daniela&id='+ident)[0],200)
+        self.assertEqual(self.req('/api/seo/monitor/get?client=borja&id='+ident)[0],400)
+        self.assertEqual(self.req('/api/context/query',{'tool':'get_seo_scan','arguments':{'scan_id':ident}})[0],200)
+
     def test_tab_diagnosis_is_available_without_live_account_read(self):
         saved=self.save_diagnosis()
         with patch.object(e,'request',return_value=response()) as model,patch.object(o,'read') as read,patch.object(o,'diagnosis') as diagnosis:

@@ -15,6 +15,7 @@ import measurement_changes as mc
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import learning
+import seo_monitor
 import business
 import scheduler
 import client_documents as docs
@@ -516,6 +517,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/seo/monitor':
+                info=seo_monitor.summary(db,c)
+                return self.send({**info,'terms':seo_monitor.vocabulary(db,c) if info['configured'] else [],'history':seo_monitor.history(db,c)})
+            if u.path=='/api/seo/monitor/get':return self.send(seo_monitor.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/business':return self.send({'summary':business.summary(db,c),'days':business.daily(db,c),'comparisons':[business.compact(r) for r in business.comparisons(db,c)]})
             if u.path=='/api/business/get':return self.send(business.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/business/versions':return self.send({'items':business.versions(db,c,q.get('day',[''])[0])})
@@ -560,6 +565,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/seo/monitor/scan':return self.send(seo_monitor.scan(db,c,body.get('days',28)))
+            if path=='/api/seo/monitor/keywords':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    return self.send(seo_monitor.configure(db,c,body.get('terms'),body.get('reviewed')))
             if path=='/api/business/preview':return self.send(business.preview(db,c,{k:v for k,v in body.items() if k!='client'}))
             if path=='/api/business/commit':
                 with mutation_lock():
@@ -707,6 +717,11 @@ def continuous_monitor(c,days):
         scan=learning.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
         result['learning']={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups'],'business_comparison':scan.get('business_comparison')}
     except e.Problem as ex:result['learning']={'status':'ERROR','error':sanitize(str(ex))[:300]}
+    if seo_monitor.summary(db,c)['configured']:
+        try:
+            record=seo_monitor.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
+            result['seo_monitor']=seo_monitor.compact(record)
+        except e.Problem:result['seo_monitor']={'status':'ERROR','error':'Revisión GSC no disponible.'}
     return result
 
 if __name__=='__main__':

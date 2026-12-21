@@ -589,3 +589,46 @@ permisos publicitarios.
 Referencias: [objetivos de leads cualificados y convertidos](https://support.google.com/google-ads/answer/11459091),
 [buenas prácticas de captación de leads](https://support.google.com/google-ads/answer/13489421),
 [métricas Ads API](https://developers.google.com/google-ads/api/fields/v26/metrics).
+
+### Monitor SEO continuo (Search Console)
+
+En **Asistente → Seguimiento → SEO continuo**, configura la propiedad GSC en
+el perfil del cliente, elige 7, 14 o 28 días y pulsa **Analizar SEO**. También
+puedes pedir al chat «Actualiza el análisis SEO de 28 días y prioriza mejoras».
+El agente puede capturar una vez por turno, consultar el histórico y paginar
+evidencia; sus propuestas SEO no modifican las webs. La captura funciona
+sin cuenta Ads y sin modelo; solo necesita OAuth con permiso GSC de lectura.
+
+- Capturas SQLite separadas por cliente y propiedad, reutilizadas por día de
+  California, periodo y lista de términos. Las parciales se pueden repetir.
+  Incluidas en la copia de seguridad SQLite, independientes del proveedor IA.
+- Dos ventanas equivalentes y no solapadas, hasta el cuarto día anterior
+  (margen conservador para datos finales). Totales obtenidos por propiedad,
+  no sumando las páginas. Hasta 1.000 filas por informe de detalle; Google no
+  garantiza que devuelva todas las filas ni siquiera por debajo del límite.
+  Las ausencias son desconocidas, no ceros; cobertura y errores visibles.
+- Sin vocabulario realiza cuatro peticiones; con vocabulario, seis. En
+  «Palabras clave del estudio» pega hasta 40 términos autorizados, sin
+  información personal. El filtro RE2 pide solo coincidencias completas;
+  se descartan términos no autorizados aun si Google los devuelve.
+  Quitar términos los oculta de nuevas lecturas de evidencia, no elimina
+  capturas locales, memorias ni conversaciones anteriores.
+- Señales heurísticas: CTR inferior al 2% con ≥100 impresiones y posición
+  media 4–20; pérdidas de clics ≥30% con volumen mínimo, empeoramiento
+  de posición ≥3, crecimiento de clics ≥30%, solapamiento de términos
+  entre páginas. No son estándares universales ni prueba de canibalización;
+  contrasta estacionalidad, dispositivo, intención, SERP e indexación.
+- El asistente puede citar `seo_scan:ID` en la memoria estratégica (solo
+  capturas completas). El monitor se integra en revisiones programadas Ads
+  ya autorizadas; no activa programación ni modifica campañas.
+- Para un cron de SEO independiente y sin IA:
+
+```bash
+python3 review.py --client daniela --seo --days 28
+```
+
+Referencias oficiales: [Search Analytics API](https://developers.google.com/webmaster-tools/v1/searchanalytics/query),
+[analizar caídas de tráfico de búsqueda](https://developers.google.com/search/docs/monitor-debug/debugging-search-traffic-drops).
+Las pruebas automatizadas simulan las respuestas de Google; pendiente
+validar con OAuth/GSC reales, revisar las URLs de la propiedad para excluir
+rutas privadas y comprobar presentación en navegador.
