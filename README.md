@@ -277,3 +277,45 @@ Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas
 Pruebas: `python -m unittest discover -s tests -q`; `node --test tests/presentation.test.js`.
 Para QA real del navegador instala Playwright y Chromium o indica
 `CHROMIUM_PATH=/ruta/al/binario` al ejecutar los dos smokes.
+
+### Medición avanzada, SEO/SEM y revisiones programadas
+
+- **Medición**: inventario GA4/GTM, versiones existentes y workspaces. Prepara
+  un evento clave a partir de un evento genérico de éxito observado en GA4
+  durante 30 días. Requiere `analytics.edit`, `ALLOW_MEASUREMENT_WRITE=true`,
+  revisión manual de recepción, consentimiento y deduplicación, y confirmación
+  exacta en la tarjeta. Registrar un evento clave no certifica una conversión.
+- **GTM**: compara la versión publicada y una versión existente. Solo admite
+  altas/cambios de tipos limitados de etiquetas y disparadores; rechaza
+  eliminaciones, código personalizado, variables o cambios no soportados.
+  Revisa los parámetros reales y Preview en GTM antes de confirmar. Requiere
+  `tagmanager.publish` además de lectura y `ALLOW_GTM_PUBLISH=true`.
+  No crea versiones desde workspaces (Google elimina el workspace al versionar).
+  Las propuestas caducan a 30 minutos, se vuelven a comprobar antes de escribir
+  y se verifica el estado remoto después; no hay reintento de cambios inciertos.
+  Cualquier posible cambio invalida la certificación de medición previa.
+- **Investigación**: auditoría SEO avanzada con comparativa GSC por página,
+  inspección de estado indexado (no en vivo) y HTML de hasta ocho landings;
+  Quality Score por keyword; gasto mensual real de Ads y proyección orientativa,
+  con indicadores de variación del CPA y calidad de señal. Las alertas no
+  constituyen órdenes ni garantías de rentabilidad.
+- **Revisiones**: activa por cliente cada día o cada siete días; primera
+  revisión al vencer el intervalo desde la configuración. Solo funciona con
+  el servidor local encendido. No recupera en cadena intervalos perdidos.
+  Modo monitor (solo lectura), o IA (solicita consentimiento de uso de
+  OpenRouter). La delegación programada es una opción adicional explícita,
+  limitada por las delegaciones de Ads vigentes; las subidas de presupuesto
+  siempre requieren aprobación individual. Desactivar impide nuevas
+  ejecuciones delegadas, no cancela una petición remota ya enviada.
+- En el chat: «Audita CTR y posición de las landings y su indexación»,
+  «Revisa el Quality Score de Search»; «Revisa el resultado de la última
+  revisión programada»; «Prepara el evento clave generate_lead». Las
+  propuestas de medición aparecen en tarjetas, exclusivamente aprobables
+  por el operador. Los históricos de revisiones y medición son consultables
+  por el asistente, sin transferir consentimiento ni parámetros sensibles.
+
+Fuentes oficiales: [GA4 Admin keyEvents.create](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.keyEvents/create),
+[GTM versions.publish](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.versions/publish),
+[GTM workspaces.create_version](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces/create_version),
+[GSC URL Inspection](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect),
+[Quality Score](https://support.google.com/google-ads/answer/6167118).

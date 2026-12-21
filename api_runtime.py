@@ -35,16 +35,19 @@ def classify(status, message):
 def service(url):
     host=urlsplit(url).hostname
     if host=='tagmanager.googleapis.com':return 'gtm'
+    if host=='searchconsole.googleapis.com' and urlsplit(url).path.endswith('/urlInspection/index:inspect'):return 'url_inspection'
     if host=='googleads.googleapis.com' and urlsplit(url).path.endswith(':generateKeywordIdeas'):return 'keyword_planner'
     return None
 
-def is_read(url,data):
+def is_read(url,data,method=None):
     u=urlsplit(url)
+    if method and method.upper() not in ('GET','POST'):return False
+    if method=='POST' and data is None:return False
     return (u.hostname in ('googleads.googleapis.com','analyticsadmin.googleapis.com','analyticsdata.googleapis.com','tagmanager.googleapis.com','searchconsole.googleapis.com') and
             (data is None or u.path.endswith((':searchStream',':search',':generateKeywordIdeas',':runReport','/searchAnalytics/query','/urlInspection/index:inspect'))))
 
 # 24/100s with a margin for clock drift; local one-project budget.
-LIMITS={'gtm':(24,100,10000),'keyword_planner':(1,1.1,None)}
+LIMITS={'gtm':(24,100,10000),'keyword_planner':(1,1.1,None),'url_inspection':(10,60,500)}
 _lock=threading.Lock()
 
 def reserve(root, name, *, clock=time.time, sleep=time.sleep):

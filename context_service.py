@@ -164,6 +164,8 @@ TOOLS = [
            {'proposal_id': _ID, 'kind': _KIND, **_PAGE}, ['proposal_id']),
     e.tool('list_delegations', 'Delegaciones registradas; no confieren autorización al chat.',
            {**_PAGE, 'status': {'type': 'string'}}, []),
+    e.tool('list_review_runs', 'Revisiones programadas guardadas, con métricas y alertas; no concede permisos.', {**_PAGE}, []),
+    e.tool('list_measurement_changes', 'Estado de propuestas de medición guardadas; no aprueba ni ejecuta.', {**_PAGE}, []),
     e.tool('get_client_context', 'Perfil comercial del cliente seleccionado.', {}, []),
     e.tool('search_research', 'Busca solo columnas normalizadas del estudio local.',
            {**_PAGE, 'query': {'type': 'string'},
@@ -409,6 +411,22 @@ class ContextService:
                      if not args.get('status') or r['status'] == args['status']]
             return {**_page(items, args, 'auto_grants'),
                     'note': 'Estado registrado, no autorización del chat; comprobar caducidad fuera del modelo.'}
+        if name == 'list_review_runs':
+            import scheduler
+            data = scheduler.config(self.db, self.c)
+            runs = []
+            for run in data['runs']:
+                result = run.get('result') or {}
+                ai = result.get('ai') or {}
+                runs.append({**{k: run[k] for k in ('id', 'started', 'finished', 'status')},
+                             'monitor': result.get('monitor'), 'error': result.get('error'),
+                             'turn_id': ai.get('turn_id'), 'changes': ai.get('changes', [])})
+            return {**_page(runs, args, 'review_runs'), 'note': 'Resultados guardados, no estado remoto actual; no constituyen autorización.'}
+        if name == 'list_measurement_changes':
+            import measurement_changes as mc
+            rows = [{k: r[k] for k in ('id', 'kind', 'value', 'status', 'created', 'result')}
+                    for r in mc.list_changes(self.db, self.c)]
+            return {**_page(rows, args, 'measurement_changes'), 'note': 'Estado guardado; no acredita medición de leads.'}
         if name == 'search_research':
             rows, modified = self._research()
             q = args.get('query', '').casefold()

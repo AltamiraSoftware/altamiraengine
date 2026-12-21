@@ -9,6 +9,10 @@ import engine as e
 import optimization as o
 import assistant as ai
 import measurement as measurement_api
+import measurement_changes as mc
+import seo_intelligence as seo_intel
+import sem_intelligence as sem
+import scheduler
 import hashlib
 import jobs
 from context_service import ContextService, sanitize
@@ -74,7 +78,7 @@ def update_settings(c,body):
     geo=list(dict.fromkeys(str(x) for x in geo))
     domain=body.get('domain',c['domain'])
     if not isinstance(domain,str) or not re.fullmatch(r'[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',domain):raise e.Problem('Dominio inválido.')
-    with LOCK:
+    with mutation_lock():
         allc=e.clients()
         for item in allc:
             if item['id']==c['id']:item.update(monthly_cap=cap,geo_ids=geo,domain=domain.lower())
@@ -130,7 +134,7 @@ def save_profile(c,body):
     if bool(p['gtm_account'])!=bool(p['gtm_container']):raise e.Problem('Configura ambos IDs de GTM o deja ambos vacíos.')
     if any(p.get(key,'')!=c.get(key,'') for key in ('ga4_property','gtm_account','gtm_container')):p['verified_measurement']=False
     p['strategy_notes']=p.pop('notes')
-    with LOCK:
+    with mutation_lock():
         allc=e.clients()
         for item in allc:
             if item['id']==c['id']:item.update(p)
@@ -362,11 +366,12 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
     return execute_validated_record(c,'work',get_work(c,i),delegated=True)
 
-def auto_apply(c,ids):
+def auto_apply(c,ids,*,authorization_check=None):
     results=[]
     for i in ids:
         with mutation_lock():
             c=e.client(c['id']);rec=get_work(c,i)
+            if authorization_check and not authorization_check(c):break
             acts=rec['payload'].get('actions',[])
             if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1 or acts[0]['type'] not in ('enable_campaign','change_bidding'):continue
             if e.env('ALLOW_ADS_WRITE').lower()!='true':continue
@@ -385,7 +390,24 @@ def validate_from_chat(c,kind,ident):
         if turns.customer(c)!=account:raise e.Problem('Cuenta cambiada.')
         return validate_saved(c,kind,get_work(c,ident) if kind=='work' else get_plan(c,ident))
 
-def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False):
+def invalidate_measurement(c):
+    # Caller holds mutation lock; never inherit certification following a possible remote write.
+    allc=e.clients()
+    for item in allc:
+        if item['id']==c['id']:item['verified_measurement']=False
+    tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
+    audit(c['id'],'measurement.invalidate','Cambio de medición; verificar de nuevo.')
+
+def stage_measurement(c,kind,value):
+    expected=mc.scope(c)
+    with mutation_lock():
+        fresh=e.client(c['id'])
+        if mc.scope(fresh)!=expected:raise e.Problem('Configuración de medición cambió durante la petición.')
+        r=mc.stage(db,fresh,kind,value)
+        audit(c['id'],'measurement.propose',r['id'])
+        return r
+
+def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False,authorization_check=None):
     """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
     with chat_lock(c):
         account=turns.customer(c)
@@ -395,11 +417,11 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         turn_id=turns.start(db,c,message_id)
         result={};references=[];assistant_id=None;stage='model'
         try:
-            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             eligible=result.get('completion')=='model' or (not scheduled and result.get('completion')=='local')
-            result['autonomous']=auto_apply(c,result['changes']) if apply_authorized and eligible else []
+            result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check) if authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and result.get('completion') in ('model','local'):
                 result['autonomous']+=execute_chat_drafts(c,result)
             # Persist execution outcomes before formatting/rendering. A later error
@@ -472,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
+            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true','gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true'})
+            if u.path=='/api/reviews':return self.send(scheduler.config(db,c))
             if u.path=='/api/health':return self.send(measurement_api.health(c))
             if u.path=='/api/profile':return self.send(o.profile(c))
             if u.path=='/api/autonomy':return self.send(grants(c))
@@ -513,6 +537,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'ok':True})
             if path=='/api/health':return self.send(measurement_api.health(c,live=True))
             if path=='/api/measurement':return self.send(o.measurement_audit(c,body.get('days',30)))
+            if path=='/api/measurement/versions':return self.send(mc.gtm_versions(c))
+            if path=='/api/measurement/workspaces':return self.send(mc.gtm_workspaces(c))
+            if path=='/api/measurement/prepare':return self.send(stage_measurement(c,body.get('kind'),body.get('value')))
+            if path=='/api/measurement/approve':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
+                    audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
+                    return self.send(result)
+            if path=='/api/seo/inspect':return self.send(seo_intel.inspect(c,body.get('url')))
+            if path=='/api/seo/advanced':return self.send(seo_intel.audit(c,body.get('days',28),index_limit=body.get('index_limit',3)))
+            if path=='/api/sem/quality':return self.send(sem.quality(c))
+            if path=='/api/sem/monitor':return self.send(sem.monitor(c,body.get('days',7)))
+            if path=='/api/reviews/configure':
+                with mutation_lock():return self.send(scheduler.configure(db,e.client(c['id']),body))
+            if path=='/api/reviews/run':
+                record=scheduler.claim(db,c,manual=True)
+                if not record:raise e.Problem('Activa una revisión o espera a que termine la anterior.')
+                threading.Thread(target=scheduler.run_claim,args=(db,record,run_chat,sem.monitor),daemon=True).start()
+                return self.send({'id':record['id'],'status':'RUNNING'},202)
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))
             if path=='/api/autonomy/revoke':return self.send(revoke_grant(c,body.get('id')))
@@ -577,6 +621,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.send({'error':'Error local inesperado. Consulta la configuración o el historial.'},500)
 
 if __name__=='__main__':
+    server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     jobs.recover(db)
+    scheduler.start(db,run_chat,sem.monitor)
     print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
-    ThreadingHTTPServer(('127.0.0.1',PORT),Handler).serve_forever()
+    server.serve_forever()

@@ -4,6 +4,9 @@ import browser_audit as ba
 import engine as e
 import optimization as o
 import measurement as measurement_api
+import measurement_changes as mc
+import seo_intelligence as seo_intel
+import sem_intelligence as sem
 from context_service import TOOLS as CONTEXT_TOOLS, sanitize, outbound_messages
 
 ACTION_SCHEMA={'type':'object','properties':{'title':{'type':'string'},'objective':{'type':'string'},'evaluation':{'type':'string'},'actions':{'type':'array','items':{'type':'object','properties':{'type':{'type':'string','enum':['pause_campaign','enable_campaign','change_bidding','disable_partners','reduce_budget','increase_budget','add_negative','pause_keyword','add_keyword','add_rsa','pause_ad']},'target':{'type':'string'},'reason':{'type':'string'},'text':{'type':'string'},'match':{'type':'string','enum':['EXACT','PHRASE']},'daily_eur':{'type':'number'},'strategy':{'type':'string','enum':['MAXIMIZE_CONVERSIONS','TARGET_CPA']},'target_cpa':{'type':'number'},'landing':{'type':'string'},'headlines':{'type':'array','items':{'type':'string'}},'descriptions':{'type':'array','items':{'type':'string'}}},'required':['type','target','reason'],'additionalProperties':False}}},'required':['title','objective','evaluation','actions'],'additionalProperties':False}
@@ -19,11 +22,18 @@ TOOLS=e.TOOLS+[
  e.tool('read_ga4_admin','Consulta eventos clave registrados en GA4 Admin; no demuestra recepción.',{},[]),
  e.tool('read_gtm','Lee inventario de etiquetas y activadores de la versión GTM publicada, sin parámetros privados.',{},[]),
  e.tool('check_connections','Comprueba configuración de APIs sin escribir ni probar credenciales.',{},[]),
+ e.tool('inspect_index','Inspecciona la versión indexada de una URL del cliente en GSC; no prueba en vivo.',{'url':{'type':'string'}},['url']),
+ e.tool('seo_advanced','Audita landings configuradas, tendencias por página GSC e inspección indexada (máximo tres).',{'days':{'type':'integer','minimum':7,'maximum':90}},['days']),
+ e.tool('sem_quality','Revisa Quality Score y sus componentes; no es KPI ni señal directa de subasta.',{},[]),
+ e.tool('sem_monitor','Gasto mensual, ritmo, anomalías y comparación de rendimiento; no ejecuta cambios.',{'days':{'type':'integer','minimum':7,'maximum':90}},['days']),
+ e.tool('gtm_versions','Enumera versiones existentes del contenedor autorizado, sin parámetros ni código.',{},[]),
+ e.tool('gtm_workspaces','Enumera espacios de trabajo GTM, sin crear ni eliminar.',{},[]),
+ e.tool('prepare_measurement','Prepara una propuesta local para marcar evento de éxito observado o publicar versión GTM existente. Solo operador tras revisar diff exacto y Preview puede aprobar; nunca autoejecución.',{'kind':{'type':'string','enum':['ga4_key_event','gtm_publish']},'value':{'type':'string'}},['kind','value']),
  e.tool('read_gsc','Consulta datos agregados por página de Search Console si está configurada.',{'days':{'type':'integer','minimum':1,'maximum':90}},['days']),
  e.tool('validate_draft','Valida en Google Ads un borrador creado en esta petición sin mutar recursos. Devuelve errores de política/campo y el diff.',{'id':{'type':'string'},'kind':{'type':'string','enum':['work','plans']}},['id','kind']),
  e.tool('propose_changes','Guarda lote local de optimización Search con recursos exactos del inventario. No ejecuta operaciones. Nuevas keywords y RSA quedan pausados.',{'plan':ACTION_SCHEMA},['plan'])
 ]
-def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,context_service=None,record_tool=None):
+def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,context_service=None,record_tool=None,prepare_measurement=None):
     if not isinstance(messages,list) or not 1<=len(messages)<=30:raise e.Problem('Conversación inválida.')
     latest=messages[-1].get('content','') if isinstance(messages[-1],dict) else ''
     if not isinstance(latest,str) or not latest.strip():raise e.Problem('Mensaje inválido.')
@@ -60,7 +70,9 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
     for m in messages:
         if not isinstance(m,dict) or m.get('role') not in ('user','assistant') or not isinstance(m.get('content'),str) or not 1<=len(m['content'])<=22000:raise e.Problem('Mensaje inválido.')
         conv.append({'role':m['role'],'content':sanitize(m['content'])})
-    trace=[];plans=[];changes=[];audits=[];count=0;last_diagnosis=None;finish='';final_error=None; evidence={};saved=[];model_info=[];seen={};read_count=0;proposal_only=False;failed_sources=set()
+    trace=[];plans=[];changes=[];audits=[];measurement_changes=[];count=0;last_diagnosis=None;finish='';final_error=None; evidence={};saved=[];model_info=[];seen={};read_count=0;proposal_only=False;failed_sources=set()
+    system+='\nMedición: puedes preparar un cambio local con prepare_measurement cuando el operador lo solicite, nunca aprobar ni publicar. Distingue versión indexada GSC de estado HTTP en vivo; usa seo_advanced y sem_quality para auditorías profundas. Las alertas de gasto no autorizan cambios de presupuesto.'
+    conv[0]['content']=system
     def ask(payload,*,selected=None,context=None):
         data={'model':selected or model,'messages':outbound_messages(context if context is not None else conv),'max_tokens':8000,'reasoning':{'effort':'low'},'provider':{'data_collection':'deny','zdr':True},**payload}
         effort=e.env('OPENROUTER_REASONING_EFFORT') or 'low'
@@ -98,7 +110,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
         warnings=[x for x in trace if x['status']!='ok']
         if warnings:
             text+='\n\nFuentes no disponibles:\n'+'\n'.join('- '+x['tool']+': '+x.get('detail','No disponible') for x in warnings)
-        return {'answer':text,'trace':trace,'plans':plans,'changes':changes,'audits':audits,'completion':completion,'model_info':model_info,'references':references}
+        return {'answer':text,'trace':trace,'plans':plans,'changes':changes,'audits':audits,'completion':completion,'model_info':model_info,'references':references,'measurement_changes':measurement_changes}
     def fallback():
         lines=['Análisis parcial: el proveedor de IA no devolvió una conclusión textual. Los resultados guardados siguen disponibles.']
         if last_diagnosis:
@@ -164,8 +176,8 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
     for round_no in range(4):
         try:
             proposal_only=read_count>=5 or round_no==3
-            available=TOOLS+(CONTEXT_TOOLS if context_service else [])
-            allowed_tools=[t for t in available if t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft') or t['function']['name'] in context_names] if proposal_only else available
+            available=[t for t in TOOLS if t['function']['name']!='prepare_measurement' or prepare_measurement]+(CONTEXT_TOOLS if context_service else [])
+            allowed_tools=[t for t in available if t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft','prepare_measurement') or t['function']['name'] in context_names] if proposal_only else available
             result=ask({'tools':allowed_tools,'tool_choice':'auto'})
             choice=result['choices'][0];msg=choice['message'];calls=msg.get('tool_calls') or [];finish=choice.get('finish_reason','')
             if finish in ('length','content_filter','error'):calls=[]
@@ -191,7 +203,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
             try:
                 a=json.loads(call['function']['arguments'])
                 ident=name+':'+json.dumps(a,sort_keys=True,ensure_ascii=False)
-                is_write=name in ('prepare_campaign','propose_changes')
+                is_write=name in ('prepare_campaign','propose_changes','prepare_measurement')
                 if not isinstance(a,dict):raise e.Problem('Argumentos de herramienta inválidos.')
                 if ident in seen:
                     if record_tool:record_tool(name,'cached',seen[ident])
@@ -233,6 +245,18 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                 elif name=='read_ga4_admin':out=measurement_api.key_events(c)
                 elif name=='read_gtm':out=measurement_api.gtm_live(c)
                 elif name=='check_connections':out=measurement_api.health(c)
+                elif name=='inspect_index':out=seo_intel.inspect(c,a['url'])
+                elif name=='seo_advanced':out=seo_intel.audit(c,a['days'])
+                elif name=='sem_quality':out=sem.quality(c)
+                elif name=='sem_monitor':out=sem.monitor(c,a['days'])
+                elif name=='gtm_versions':out=mc.gtm_versions(c)
+                elif name=='gtm_workspaces':out=mc.gtm_workspaces(c)
+                elif name=='prepare_measurement':
+                    if not prepare_measurement:raise e.Problem('Propuestas de medición no disponibles en este turno.')
+                    r=prepare_measurement(c,a['kind'],a['value'])
+                    measurement_changes.append(r['id'])
+                    saved.append({'title':'Medición: '+r['value'],'actions':[]})
+                    out={k:v for k,v in r.items() if k not in ('confirmation','fingerprint')}
                 elif name=='read_gsc':
                     out=o.gsc(c,a['days'])
                     for row in out.get('rows',[]):
@@ -248,7 +272,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                 trace.append({'tool':name,'status':'ok'})
             except (e.Problem,ValueError,TypeError,KeyError,OSError,AttributeError) as ex:
                 out={'error':str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
-                if name in ('read_research','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm'):failed_sources.add(name)
+                if name in ('read_research','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces'):failed_sources.add(name)
             out=compact(sanitize(out));seen[ident if 'ident' in locals() else name]=out;evidence[name+':'+str(a.get('kind','') if isinstance(a,dict) else '')]=out
             if record_tool:record_tool(name,trace[-1]['status'],out)
             raw=json.dumps(out,ensure_ascii=False)

@@ -40,14 +40,14 @@ def customer(c):
     value=need(c['id'].upper()+'_ADS_CUSTOMER_ID').replace('-','')
     if not re.fullmatch(r'\d{10}',value):raise Problem('Customer ID debe tener 10 dígitos.')
     return value
-def request(url, data=None, headers=None, form=False, timeout=40):
+def request(url, data=None, headers=None, form=False, timeout=40, *, method=None):
     # Retries only for explicitly recognized reads. Provider 5xx from GA4 are
     # not retried automatically: they have their own property/project quota.
-    read=api_runtime.is_read(url,data)
+    read=api_runtime.is_read(url,data,method)
     for attempt in range(2 if read else 1):
         try:
             api_runtime.reserve(ROOT,api_runtime.service(url))
-            return _request_once(url,data,headers,form,timeout)
+            return _request_once(url,data,headers,form,timeout,method=method) if method else _request_once(url,data,headers,form,timeout)
         except api_runtime.ApiError as ex:
             raise APIProblem(ex.status,ex.reason,str(ex)) from None
         except APIProblem as ex:
@@ -56,14 +56,14 @@ def request(url, data=None, headers=None, form=False, timeout=40):
             if not retry or delay>10:raise
             time.sleep(max(2,delay))
 
-def _request_once(url, data=None, headers=None, form=False, timeout=40):
+def _request_once(url, data=None, headers=None, form=False, timeout=40, *, method=None):
     h={'Accept':'application/json', **(headers or {})}
     body=None
     if data is not None:
         h['Content-Type']='application/x-www-form-urlencoded' if form else 'application/json'
         body=(urllib.parse.urlencode(data) if form else json.dumps(data,ensure_ascii=False)).encode()
     try:
-        with urllib.request.urlopen(urllib.request.Request(url,body,h),timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(url,body,h,method=method),timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:

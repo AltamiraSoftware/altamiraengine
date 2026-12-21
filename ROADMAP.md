@@ -71,3 +71,22 @@ Pendiente de cierre:
 - Límite local no contempla otros consumidores Cloud; no es una cuota garantizada.
 - SQLite activo no tiene cifrado a nivel de aplicación. No subir datos clínicos ni
   credenciales; revisar también visibilidad del repositorio y documentos históricos.
+
+## Siguiente sprint — medición, SEO/SEM y revisiones persistentes
+
+Implementado sobre bfddb1a:
+- Lectura de versiones/workspaces GTM; propuestas independientes de medición
+  con fingerprint, caducidad, aprobación explícita, relectura y verificación.
+  GA4 alta de evento clave observado; GTM publicación de versión existente
+  con tipos admitidos y sin eliminación; no se crean versiones/workspaces.
+- SEO: GSC URL Inspection, tendencia de páginas, auditoría HTML combinada.
+  SEM: Quality Score, ritmo de gasto y alertas comparativas con desfase.
+- Programador local opt-in, histórico por cliente/cuenta, modo lectura o IA,
+  consentimiento de consumo y delegaciones independientes; no replay incierto.
+- Integración de herramientas de lectura y propuestas en chat, tarjetas
+  de aprobación y páginas de medición/revisiones.
+
+No sustituye certificación end-to-end de leads, Tag Assistant/Preview o
+revisión de políticas; no hay rastreo web ilimitado, escritura SEO ni
+publicación automática de GTM. Sigue pendiente sincronización documental
+automática y QA visual/API con credenciales reales del operador.

@@ -431,7 +431,8 @@ class ContextTests(unittest.TestCase):
     def test_tools_exact_names_and_schema(self):
         self.assertEqual({t['function']['name'] for t in TOOLS}, {
             'list_saved_diagnoses', 'get_diagnosis', 'list_proposals', 'get_proposal',
-            'get_execution_result', 'list_delegations', 'get_client_context', 'search_research'})
+            'get_execution_result', 'list_delegations', 'get_client_context', 'search_research',
+            'list_review_runs', 'list_measurement_changes'})
         for tool in TOOLS:
             self.assertEqual(tool['type'], 'function')
             self.assertFalse(tool['function']['parameters']['additionalProperties'])
