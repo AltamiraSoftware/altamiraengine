@@ -197,3 +197,28 @@ Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off
 - El motor sigue redirecciones HTTPS internas 301/302/303/307/308 en el dominio del cliente con IP pública fijada; comprueba el estado HTTP final antes de validar y crear campañas o añadir RSA. Los fallos de política se muestran con código de Google y ruta del campo cuando están disponibles. No hay evasión de políticas ni garantía de aprobación. Una operación incierta pasa a revisión sin reintentos automáticos.
 - El chat dispone de `measurement_audit` y `check_landing`. La auditoría consulta objetivos Ads, conversiones por acción, eventos agregados GA4 y registro de `form_name` si la propiedad está configurada. GSC no es requisito de medición Ads; no se envían valores arbitrarios de formularios. No sustituye una prueba real de recepción de lead ni modifica GA4/GTM.
 - Requiere `ALLOW_ADS_WRITE=true` para ejecutar. Reinicia el servidor tras actualizar. El historial y los borradores permanecen en la base SQLite local.
+
+## Fase 1 — contexto compartido y continuidad
+
+- `context_service.py` recupera evidencia existente por cliente y cuenta: diagnósticos, propuestas, resultados, delegaciones, perfil y estudios normalizados. Cada turno recibe el último diagnóstico y las propuestas pendientes, con fechas/periodos y advertencia de que son datos guardados, no estado vivo.
+- Las nuevas herramientas `list_saved_diagnoses`, `get_diagnosis`, `list_proposals`, `get_proposal`, `get_execution_result`, `list_delegations`, `get_client_context` y `search_research` son de lectura. Admiten los filtros declarados y páginas de hasta 25 filas con `next_cursor`; el asistente puede reducir una página para conservar el cursor dentro del límite de contexto.
+- `turn_store.py` añade tablas versionadas `context_schema`, `chat_turns` y `chat_tool_runs`, sin reemplazar las existentes. Guarda estado, llamadas y evidencia minimizada; las referencias se recuperan con el historial. Las tarjetas del chat abren evidencia y trazas locales, también tras recargar. Borrar la conversación no borra diagnósticos/propuestas ni convierte sus referencias en aprobaciones.
+- Endpoints locales: GET `/api/context?client=<id>`, GET `/api/chat/turn?client=<id>&id=<turn_id>` y POST `/api/context/query` con `{client, tool, arguments}`. Se mantienen los controles Host/Origin/token; cliente y cuenta no son argumentos de las herramientas del modelo.
+- Los nuevos planes y diagnósticos incluyen asociación de cuenta. Los registros heredados sin cuenta se conservan, pero se excluyen del contexto si hay una cuenta configurada: no se les atribuye automáticamente una cuenta posiblemente incorrecta. El panel del chat permite **Revisar registros sin cuenta** y confirmar individualmente `VINCULAR <id> A <cuenta>`, después de comprobar su procedencia. `context_legacy.py` lista metadatos paginados y registra la atribución local auditada; rechaza evidencia de otra cuenta, no reasigna registros ya vinculados y conserva los resultados anteriores. Un borrador VALIDATED vuelve a DRAFT para exigir nueva validación. Esta operación no concede permisos ni ejecuta Ads y no es una herramienta del modelo. Endpoints: GET `/api/context/legacy?client=<id>&cursor=0` y POST `/api/context/attribute` con `{client,id,kind,confirm}`.
+- Cambiar Customer ID no reasigna evidencia ni historial: las lecturas y los ejecutores rechazan propuestas vinculadas a otra cuenta. El historial de mensajes antiguo, sin turno/cuenta, se conserva en SQLite pero no se inyecta automáticamente cuando hay una cuenta configurada. La atribución individual anterior cubre diagnósticos y propuestas, no conversaciones antiguas.
+- HTTP y `review.py --ai` comparten `app.run_chat`: contexto, turnos y referencias persistentes. CLI sin `--apply-authorized` no invoca autonomía. Un fallo posterior al modelo cierra el turno en ERROR y conserva por separado los resultados de ejecución ya registrados; no reintenta mutaciones. Una caída de SQLite puede impedir ese registro de error y requiere inspección local.
+- No se envían términos crudos, campos desconocidos de estudios, fingerprints de aprobación ni detalles libres de auditoría por estas herramientas. La sanitización no garantiza anonimización médica: no introducir datos personales/clínicos en el chat ni en archivos de investigación.
+- OpenRouter y los controles financieros permanecen. La memoria no autoriza acciones ni acredita ejecución; DRAFT/VALIDATED no significan aplicado y APPLIED no significa verificado.
+
+Pruebas sin APIs reales:
+
+```bash
+ALLOW_ADS_WRITE=false python3 -m unittest discover -s tests -q
+node --check static/app.js
+# Opcional, con Playwright + Chromium instalados en un entorno de QA:
+ALLOW_ADS_WRITE=false python3 tests/browser_context_smoke.py
+```
+
+El smoke usa SQLite temporal, perfiles ficticios, Ads/modelo simulados y Chromium real; no usa `ALLOW_BROWSER` ni cuentas privadas. Verifica diagnóstico desde pestaña, recuperación en chat, clic en evidencia/trazas, reload, cambio de cliente con petición pendiente y atribución explícita de un diagnóstico heredado mediante clic y confirmación. La suite también verifica persistencia abriendo la base fixture desde otro proceso Python, recuperación desde CLI y fallos de presentación posteriores a una ejecución simulada.
+
+Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas legibles dentro del chat. Streaming, trabajos en segundo plano, versionado de propuestas y unificación de políticas de ejecución pertenecen a fases posteriores; el chat conserva por ahora su lock síncrono.

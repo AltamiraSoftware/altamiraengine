@@ -1,0 +1,414 @@
+"""Read-only, client/account-scoped evidence for the assistant (stdlib only).
+
+No network, mutations, audit free text, chat history or permission decisions.
+Every page refers to saved evidence, never to the current state of Google Ads.
+"""
+import csv
+import json
+import re
+from contextlib import closing
+from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
+
+import engine as e
+import optimization as o
+
+
+DATASETS = (
+    'account', 'campaign_config', 'campaign_performance', 'keyword_config',
+    'keyword_performance', 'ad_performance', 'conversions', 'goals',
+    'account_goals', 'ads', 'groups', 'negatives', 'locations', 'assets',
+    'device', 'landing', 'conversion_breakdown', 'daily',
+)
+RESEARCH_FIELDS = ('keyword', 'volume', 'cpc', 'kd', 'intent', 'landing',
+                   'cluster', 'decision', 'priority', 'source', 'date')
+PENDING = ('DRAFT', 'VALIDATED', 'VALIDATING', 'REVIEW_REQUIRED')
+_SECRET = ('password', 'passwd', 'secret', 'token', 'credential', 'apikey',
+           'authorization', 'cookie', 'privatekey', 'clientsecret',
+           'termperformance', 'searchtermview', 'searchterm', 'patient',
+           'paciente', 'email', 'phone', 'telefono', 'fingerprint')
+_EMAIL = re.compile(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b', re.I)
+_BEARER = re.compile(r'\bBearer\s+[^\s,;\"\'<>]+', re.I)
+_PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}[ .()-]*)?(?:\d[ .()-]*){8,14}\d(?!\w)')
+_KEY_VALUE = re.compile(
+    r'\b(password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token)'
+    r'\s*[:=]\s*[^\s,;]+', re.I)
+_NUMBER = r'[0-9]{1,32}'
+_RESOURCE_BODY = (
+    r'(?:customers/[0-9]{10}/)?(?:'
+    r'(?:campaigns|adGroups|conversionActions|actions|campaignBudgets|assets)/' + _NUMBER
+    + r'|(?:adGroupAds|adGroupCriteria|campaignCriteria)/' + _NUMBER + '~' + _NUMBER + r')')
+_RESOURCE = re.compile(r'(?<![\w/~])' + _RESOURCE_BODY + r'(?![\w/~])')
+_URL = re.compile(r'(?:[a-z][a-z0-9+.-]*://|//)[^\s<>\"\']+', re.I)
+
+
+def _safe_url(match):
+    """Minimize every embedded URL, independently of its enclosing field name."""
+    try:
+        parts = urlsplit(match.group())
+        if not parts.hostname:
+            return '[REDACTED_URL]'
+        return urlunsplit((parts.scheme, parts.netloc.rsplit('@', 1)[-1], parts.path, '', ''))
+    except ValueError:
+        return '[REDACTED_URL]'
+
+
+def _sanitize_text(value):
+    value = _URL.sub(_safe_url, value)
+    value = _BEARER.sub('Bearer [REDACTED]', value)
+    value = _KEY_VALUE.sub('[REDACTED_CREDENTIAL]', value)
+    value = _EMAIL.sub('[REDACTED_EMAIL]', value)
+    # Redact around validated resources, not via user-collidable placeholders.
+    pieces, end = [], 0
+    for match in _RESOURCE.finditer(value):
+        pieces.extend((_PHONE.sub('[REDACTED_PHONE]', value[end:match.start()]), match.group()))
+        end = match.end()
+    pieces.append(_PHONE.sub('[REDACTED_PHONE]', value[end:]))
+    return ''.join(pieces)
+
+
+def sanitize(value):
+    """Remove private fields and redact contacts/credentials in arbitrary evidence.
+
+    This is data minimization, not a medical de-identification guarantee. Audit
+    detail is never read, and research uses a separate strict column whitelist.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            normalized = re.sub(r'[^a-z0-9]', '', str(key).casefold())
+            if key == '_context_customer' or any(x in normalized for x in _SECRET):
+                continue
+            safe_key = _sanitize_text(str(key))
+            # Numeric identifiers are not contact text. Preserve tool references
+            # and Ads resource names so later precise lookups remain possible.
+            if (normalized in ('id', 'campaignid', 'groupid', 'adid',
+                               'ga4property', 'ga4propertyid')
+                    and isinstance(item, str) and re.fullmatch(_NUMBER, item)):
+                out[safe_key] = item
+            elif (normalized in ('customer', 'customerid', 'adscustomerid')
+                  and isinstance(item, str) and re.fullmatch(r'[0-9]{10}', item)):
+                out[safe_key] = item
+            elif (normalized in ('ga4property', 'ga4propertyid')
+                  and isinstance(item, str) and re.fullmatch(r'properties/' + _NUMBER, item)):
+                out[safe_key] = item
+            else:
+                out[safe_key] = sanitize(item)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [sanitize(item) for item in value]
+    if isinstance(value, str):
+        return _sanitize_text(value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return None
+
+
+_PAGE = {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25},
+         'cursor': {'type': 'integer', 'minimum': 0},
+         'offset': {'type': 'integer', 'minimum': 0}}
+_DATES = {'start': {'type': 'string', 'format': 'date'},
+          'end': {'type': 'string', 'format': 'date'}}
+_KIND = {'type': 'string', 'enum': ['plans', 'work', 'optimization']}
+_ID = {'type': 'string', 'minLength': 1}
+_FILTERS = {k: {'type': 'string'} for k in
+            ('campaign_id', 'group_id', 'ad_id', 'action')}
+TOOLS = [
+    e.tool('list_saved_diagnoses', 'Lista diagnósticos guardados, no datos en vivo.',
+           {**_PAGE, **_DATES}, []),
+    e.tool('get_diagnosis', 'Resumen guardado o página de un dataset permitido.',
+           {'diagnosis_id': _ID, 'dataset': {'type': 'string', 'enum': list(DATASETS)},
+            **_PAGE, **_FILTERS, **_DATES}, ['diagnosis_id']),
+    e.tool('list_proposals', 'Lista propuestas locales y su estado registrado.',
+           {**_PAGE, **_DATES, 'kind': _KIND, 'status': {'type': 'string'},
+            **_FILTERS}, []),
+    e.tool('get_proposal', 'Recupera una propuesta por ID sin aprobar ni ejecutar.',
+           {'proposal_id': _ID, 'kind': _KIND, **_PAGE}, ['proposal_id']),
+    e.tool('get_execution_result', 'Resultado registrado; validado no significa aplicado.',
+           {'proposal_id': _ID, 'kind': _KIND, **_PAGE}, ['proposal_id']),
+    e.tool('list_delegations', 'Delegaciones registradas; no confieren autorización al chat.',
+           {**_PAGE, 'status': {'type': 'string'}}, []),
+    e.tool('get_client_context', 'Perfil comercial del cliente seleccionado.', {}, []),
+    e.tool('search_research', 'Busca solo columnas normalizadas del estudio local.',
+           {**_PAGE, 'query': {'type': 'string'},
+            **{k: {'type': 'string'} for k in ('cluster', 'decision', 'priority')}}, []),
+]
+_SCHEMAS = {t['function']['name']: t['function']['parameters'] for t in TOOLS}
+
+
+def _json(value):
+    try:
+        parsed = json.loads(value) if value else None
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _page(items, args, source):
+    offset = args.get('cursor', args.get('offset', 0))
+    limit = args.get('limit', 10)
+    end = offset + limit
+    return {'items': items[offset:end], 'total': len(items), 'offset': offset,
+            'limit': limit, 'next_cursor': end if end < len(items) else None,
+            'source': source, 'freshness': 'saved_not_live'}
+
+
+def _date_match(value, args):
+    value = str(value or '')[:10]
+    return (not args.get('start') or value >= args['start']) and (
+        not args.get('end') or value <= args['end'])
+
+
+def _matches(row, args):
+    """Compare IDs before sanitization; match conversion action/resource exactly."""
+    if not isinstance(row, dict):
+        return False
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    campaign, group = obj(row.get('campaign')), obj(row.get('adGroup'))
+    ad, segments = obj(obj(row.get('adGroupAd')).get('ad')), obj(row.get('segments'))
+    values = {
+        'campaign_id': row.get('campaign_id', campaign.get('id')),
+        'group_id': row.get('group_id', group.get('id')),
+        'ad_id': row.get('ad_id', ad.get('id')),
+        'action': row.get('action', row.get('type', segments.get(
+            'conversionAction', obj(row.get('conversionAction')).get('resourceName')))),
+    }
+    target = row.get('target')
+    if isinstance(target, str) and re.fullmatch(_RESOURCE_BODY, target):
+        kind, ident = target.rsplit('/', 2)[-2:]
+        derived = {}
+        if kind == 'campaigns':
+            derived['campaign_id'] = ident
+        elif kind == 'adGroups':
+            derived['group_id'] = ident
+        elif kind == 'adGroupAds':
+            derived['group_id'], derived['ad_id'] = ident.split('~')
+        for key, value in derived.items():
+            if values[key] is None:
+                values[key] = value
+    for key in _FILTERS:
+        if key in args and (values.get(key) is None or str(values[key]) != str(args[key])):
+            return False
+    return _date_match(segments.get('date', row.get('date')), args)
+
+
+class ContextService:
+    def __init__(self, db, c):
+        self.db = db
+        self.c = dict(c)
+
+    @property
+    def customer(self):
+        # Do not call e.customer: no credentials required to read saved evidence.
+        return (e.env(self.c['id'].upper() + '_ADS_CUSTOMER_ID') or '').replace('-', '')
+
+    def _records(self, table):
+        if table not in ('plans', 'work_items', 'auto_grants'):
+            raise e.Problem('Fuente no autorizada.')
+        with closing(self.db()) as connection:
+            rows = connection.execute(
+                'SELECT * FROM ' + table + ' WHERE client=? ORDER BY created DESC, id DESC'
+                if table != 'auto_grants' else
+                'SELECT * FROM auto_grants WHERE client=? ORDER BY expires DESC, id DESC',
+                (self.c['id'],)).fetchall()
+        found, legacy = [], 0
+        customer = self.customer
+        for row in rows:
+            row = dict(row)
+            if table == 'auto_grants':
+                account = str(row.get('customer') or '').replace('-', '')
+            else:
+                payload = _json(row['payload'])
+                account = str(payload.get('_context_customer') or '').replace('-', '')
+                if customer and not account:
+                    legacy += 1
+                    continue
+                row['payload'] = payload
+                row['result'] = _json(row['result']) if row.get('result') else None
+            if account != customer:
+                continue
+            row['kind'] = 'plans' if table == 'plans' else row.get('kind', 'delegation')
+            found.append(row)
+        return found, legacy
+
+    @staticmethod
+    def _reference(row):
+        payload = row.get('payload', {})
+        return {'id': row['id'], 'kind': row['kind'], 'status': row['status'],
+                'created': row.get('created'), 'period': payload.get('period'),
+                'generated_at': payload.get('generated_at'),
+                'source': 'plans' if row['kind'] == 'plans' else 'work_items',
+                'freshness': 'saved_not_live'}
+
+    def _diagnoses(self):
+        rows, legacy = self._records('work_items')
+        return [r for r in rows if r['kind'] == 'diagnosis'], legacy
+
+    def _diagnosis_summary(self, row):
+        payload = row['payload']
+        out = self._reference(row)
+        for key in ('current', 'previous', 'previous_period', 'lag_days', 'term_summary'):
+            out[key] = payload.get(key)
+        out['flags'] = _page(payload.get('flags', []), {'limit': 5}, 'work_items.flags')
+        out['errors'] = sanitize(payload.get('errors', {}))
+        data = payload.get('data', {})
+        out['datasets'] = {k: len(v) for k, v in data.items()
+                           if k in DATASETS and isinstance(v, list)}
+        return out
+
+    def _proposals(self, args):
+        plans, lp = self._records('plans')
+        work, lw = self._records('work_items')
+        rows = plans + [r for r in work if r['kind'] == 'optimization']
+        kind = args.get('kind')
+        rows = [r for r in rows if (not kind or r['kind'] == (
+            'optimization' if kind == 'work' else kind))
+            and (not args.get('status') or r['status'] == args['status'])
+            and _date_match(r['created'], args)]
+        if any(k in args for k in _FILTERS):
+            rows = [r for r in rows if any(_matches(a, {k: v for k, v in args.items()
+                    if k in _FILTERS}) for a in r['payload'].get('actions', []))]
+        return sorted(rows, key=lambda r: (r['created'], r['id']), reverse=True), lp + lw
+
+    def _proposal(self, args):
+        rows, _ = self._proposals({'kind': args['kind']} if 'kind' in args else {})
+        matches = [r for r in rows if r['id'] == args['proposal_id']]
+        if len(matches) != 1:
+            raise e.Problem('Propuesta no encontrada o ID ambiguo para este contexto.')
+        return matches[0]
+
+    def _research(self):
+        # Read only already-normalized CSV, never unknown extra/original columns.
+        cid = self.c['id']
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', cid):
+            raise e.Problem('Cliente inválido.')
+        path = e.ROOT / 'research' / (cid + '.csv')
+        if not path.is_file():
+            return [], None
+        if path.stat().st_size > 5_000_000:
+            raise e.Problem('Estudio demasiado grande.')
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or 'keyword' not in reader.fieldnames:
+                return [], None
+            rows = [{k: (row.get(k) or '')[:500] for k in RESEARCH_FIELDS}
+                    for row in reader]
+        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+        return rows, modified
+
+    def query(self, name, args=None):
+        args = {} if args is None else args
+        if name not in _SCHEMAS or not isinstance(args, dict):
+            raise e.Problem('Consulta de contexto no autorizada.')
+        schema = _SCHEMAS[name]
+        if set(args) - set(schema['properties']) or any(k not in args for k in schema['required']):
+            raise e.Problem('Argumentos de contexto inválidos.')
+        for key, value in args.items():
+            spec = schema['properties'][key]
+            if spec['type'] == 'integer':
+                if type(value) is not int or value < spec.get('minimum', 0) or value > spec.get('maximum', 10**12):
+                    raise e.Problem('Paginación inválida; máximo 25 filas.')
+            elif not isinstance(value, str) or len(value) > 500:
+                raise e.Problem('Filtro inválido.')
+            if 'enum' in spec and value not in spec['enum']:
+                raise e.Problem('Filtro no autorizado.')
+            if spec.get('minLength') and not value:
+                raise e.Problem('ID obligatorio.')
+            if spec.get('format') == 'date':
+                try:
+                    datetime.strptime(value, '%Y-%m-%d')
+                except ValueError:
+                    raise e.Problem('Fecha inválida.') from None
+        if 'cursor' in args and 'offset' in args and args['cursor'] != args['offset']:
+            raise e.Problem('Cursor y offset incompatibles.')
+        if args.get('start', '') > args.get('end', '9999-12-31'):
+            raise e.Problem('Periodo inválido.')
+        return sanitize(self._query(name, args))
+
+    def _query(self, name, args):
+        if name == 'get_client_context':
+            return {'id': self.c['id'], 'source': 'client_config',
+                    'profile': o.profile(self.c),
+                    **{k: self.c.get(k) for k in
+                       ('name', 'domain', 'sector', 'monthly_cap', 'geo_ids')},
+                    'note': 'Perfil configurado; no acredita autorización ni vigencia.'}
+        if name == 'list_saved_diagnoses':
+            rows, legacy = self._diagnoses()
+            items = [self._diagnosis_summary(r) for r in rows if _date_match(r['created'], args)]
+            return {**_page(items, args, 'work_items'), 'legacy_excluded': legacy}
+        if name == 'get_diagnosis':
+            rows, _ = self._diagnoses()
+            row = next((r for r in rows if r['id'] == args['diagnosis_id']), None)
+            if row is None:
+                raise e.Problem('Diagnóstico no encontrado para este contexto.')
+            if 'dataset' not in args:
+                result = self._diagnosis_summary(row)
+                result['candidates'] = _page(row['payload'].get('candidates', []), args,
+                                             'work_items.candidates')
+                return result
+            data = row['payload'].get('data', {})
+            dataset = args['dataset']
+            present = isinstance(data.get(dataset), list)
+            items = [r for r in data.get(dataset, []) if _matches(r, args)] if present else []
+            return {**self._reference(row), 'dataset': dataset, 'available': present,
+                    'rows': _page(items, args, 'work_items.data.' + dataset)}
+        if name == 'list_proposals':
+            rows, legacy = self._proposals(args)
+            return {**_page([self._reference(r) for r in rows], args, 'plans+work_items'),
+                    'legacy_excluded': legacy}
+        if name in ('get_proposal', 'get_execution_result'):
+            row = self._proposal(args)
+            result = {**self._reference(row), 'result': self._bounded(row['result'], args),
+                      'execution_note': 'Estado y resultado guardados; DRAFT/VALIDATED no prueban aplicación. '
+                                        'APPLIED no equivale a verificación actual.'}
+            if name == 'get_proposal':
+                result['payload'] = self._bounded(row['payload'], args)
+            return result
+        if name == 'list_delegations':
+            rows, _ = self._records('auto_grants')
+            fields = ('id', 'target', 'action', 'max_daily', 'expires', 'status', 'used')
+            items = [{k: r.get(k) for k in fields} for r in rows
+                     if not args.get('status') or r['status'] == args['status']]
+            return {**_page(items, args, 'auto_grants'),
+                    'note': 'Estado registrado, no autorización del chat; comprobar caducidad fuera del modelo.'}
+        if name == 'search_research':
+            rows, modified = self._research()
+            q = args.get('query', '').casefold()
+            items = [r for r in rows if (not q or q in ' '.join(r.values()).casefold())
+                     and all(not args.get(k) or r[k].casefold() == args[k].casefold()
+                             for k in ('cluster', 'decision', 'priority'))]
+            return {**_page(items, args, 'research.normalized_csv'),
+                    'available': modified is not None, 'modified_at': modified,
+                    'note': 'Estudio local, no consultas crudas ni métricas actuales de Ads.'}
+        raise e.Problem('Consulta no autorizada.')
+
+    @staticmethod
+    def _bounded(value, args):
+        if isinstance(value, list):
+            return _page([ContextService._bounded(v, args) for v in value], args, 'saved_payload')
+        if isinstance(value, dict):
+            return {k: ContextService._bounded(v, args) for k, v in value.items()
+                    if k not in ('audit', 'detail', '_context_customer')}
+        return value
+
+    def summary(self):
+        diagnoses = self.query('list_saved_diagnoses', {'limit': 1})
+        proposals, legacy = self._proposals({})
+        pending = [self._reference(r) for r in proposals if r['status'] in PENDING]
+        latest = diagnoses['items'][0] if diagnoses['items'] else None
+        delegations = self.query('list_delegations', {'limit': 5})
+        _, modified = self._research()
+        pending_page = _page(pending, {'limit': 5}, 'plans+work_items')
+        references = ([{k: latest.get(k) for k in ('id', 'kind', 'status', 'created', 'period')}]
+                      if latest else []) + pending_page['items']
+        return sanitize({'latest_diagnosis': latest, 'pending_proposals': pending_page,
+                         'references': references,
+                         'client_context': self.query('get_client_context'),
+                         'delegations': delegations,
+                         'research': {'available': modified is not None, 'modified_at': modified,
+                                      'source': 'research.normalized_csv'},
+                         'legacy_excluded': max(legacy, diagnoses['legacy_excluded']),
+                         'note': 'Evidencia guardada, no vigencia ni autorización. Registros sin cuenta '
+                                 'excluidos cuando hay cuenta configurada.'})

@@ -8,6 +8,10 @@ from pathlib import Path
 import engine as e
 import optimization as o
 import assistant as ai
+from context_service import ContextService, sanitize
+import turn_store as turns
+import context_legacy as legacy
+from proposal_service import ProposalService
 ROOT=e.ROOT
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True,mode=0o700)
 DB=DATA/'marketing.sqlite3'
@@ -34,18 +38,27 @@ def row(r):
     return {'id':r['id'],'client':r['client'],'plan':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
 def save_plan(c,p):
     p=e.validate_plan(c,p); i=uuid.uuid4().hex
+    p={**p,'_context_customer':turns.customer(c)}
     with db() as d:d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(i,c['id'],json.dumps(p,ensure_ascii=False),'DRAFT',now()))
     audit(c['id'],'draft.create',i)
     return get_plan(c,i)
 def get_plan(c,i):
     with db() as d:r=d.execute('SELECT * FROM plans WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Borrador no encontrado en este cliente.')
-    return row(r)
+    rec=row(r);check_record_account(c,rec)
+    return rec
+def check_record_account(c,rec,*,require=False):
+    payload=rec.get('plan',rec.get('payload',{}))
+    account=payload.get('_context_customer')
+    if rec['client']!=c['id'] or (account and account!=turns.customer(c)):
+        raise e.Problem('El registro pertenece a otra cuenta; no se puede reutilizar en la cuenta actual.')
+    if require and not account:
+        raise e.Problem('Registro heredado sin cuenta confirmada: vincúlalo explícitamente antes de validar o aplicar.')
 def set_state(c,i,state,result=None):
     with db() as d:d.execute('UPDATE plans SET status=?,result=? WHERE client=? AND id=?',(state,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
     audit(c['id'],'draft.'+state.lower(),i)
 def list_plans(c):
-    with db() as d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC LIMIT 100',(c['id'],))]
+    with db() as d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
 def update_settings(c,body):
     if not isinstance(body,dict):raise e.Problem('Configuración inválida.')
     cap=body.get('monthly_cap')
@@ -68,20 +81,23 @@ def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
 def save_work(c,kind,payload,status='DRAFT'):
     i=uuid.uuid4().hex
+    payload={**payload,'_context_customer':turns.customer(c)}
     with db() as d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(i,c['id'],kind,json.dumps(payload,ensure_ascii=False),status,now()))
     audit(c['id'],kind+'.'+status.lower(),i)
     return get_work(c,i)
 def get_work(c,i):
     with db() as d:r=d.execute('SELECT * FROM work_items WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Elemento no encontrado.')
-    return work_row(r)
+    rec=work_row(r);check_record_account(c,rec)
+    return rec
 def work_state(c,i,status,result=None):
     with db() as d:d.execute('UPDATE work_items SET status=?,result=? WHERE client=? AND id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
     audit(c['id'],'optimization.'+status.lower(),i)
 def get_chat(c):
-    with db() as d:return [dict(r) for r in reversed(d.execute('SELECT role,content FROM chat_messages WHERE client=? ORDER BY id DESC LIMIT 30',(c['id'],)).fetchall())]
+    return turns.history(db,c)
 def add_chat(c,role,content):
-    with db() as d:d.execute('INSERT INTO chat_messages(client,role,content,created) VALUES(?,?,?,?)',(c['id'],role,content,now()))
+    with db() as d:
+        return d.execute('INSERT INTO chat_messages(client,role,content,created) VALUES(?,?,?,?)',(c['id'],role,content,now())).lastrowid
 def save_profile(c,body):
     p=o.profile(c)
     import re
@@ -147,6 +163,8 @@ def revoke_grant(c,i):
 
 def apply_work(c,rec,*,budget_consent=False):
     # Caller holds mutation lock and has checked human or delegated approval.
+    check_record_account(c,rec,require=True)
+    if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
     stamp=rec['result']['fingerprint']
     work_state(c,rec['id'],'APPLYING',rec['result'])
     for a in rec['payload']['actions']:
@@ -162,6 +180,7 @@ def apply_work(c,rec,*,budget_consent=False):
     return get_work(c,rec['id'])
 
 def validate_saved(c,kind,rec):
+    check_record_account(c,rec,require=True)
     if rec['status'] not in ('DRAFT','VALIDATED'):raise e.Problem('Estado no validable.')
     i=rec['id']
     if kind=='work' and rec['kind']!='optimization':raise e.Problem('No es una propuesta de optimización.')
@@ -180,6 +199,7 @@ def validate_saved(c,kind,rec):
     return get_work(c,i) if kind=='work' else get_plan(c,i)
 
 def apply_campaign(c,rec):
+    check_record_account(c,rec,require=True)
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     i=rec['id'];validation=rec.get('result') or {}
@@ -237,6 +257,7 @@ def execute_chat_drafts(c,result):
     return outcomes
 
 def apply_delegated(c,rec):
+    check_record_account(c,rec,require=True)
     i=rec['id'];acts=rec['payload'].get('actions',[])
     if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1:raise e.Problem('Estado no delegable.')
     a=acts[0]
@@ -273,6 +294,46 @@ def auto_apply(c,ids):
                 results.append({'id':i,'status':get_work(c,i)['status'],'message':str(ex)[:500]})
     return results
 
+def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False):
+    """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
+    with LOCK:
+        message_id=add_chat(c,'user',message)
+        turn_id=turns.start(db,c,message_id)
+        result={};references=[];assistant_id=None;stage='model'
+        try:
+            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=lambda c,k,i:validate_saved(c,k,get_work(c,i) if k=='work' else get_plan(c,i)),context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            stage='execution'
+            eligible=result.get('completion')=='model' or (not scheduled and result.get('completion')=='local')
+            result['autonomous']=auto_apply(c,result['changes']) if apply_authorized and eligible else []
+            if execute_validated and result.get('completion') in ('model','local'):
+                result['autonomous']+=execute_chat_drafts(c,result)
+            # Persist execution outcomes before formatting/rendering. A later error
+            # must not erase evidence or trigger a repeated mutation.
+            turns.event(db,c,turn_id,'execution_result','ok',{'autonomous':result['autonomous']})
+            stage='presentation'
+            if result['autonomous']:
+                result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
+            if scheduled:result['answer']='[Revisión programada] '+result['answer']
+            references=result.setdefault('references',[])
+            for kind,key in (('plans','plans'),('work','changes'),('diagnosis','audits')):
+                for ident in result.get(key,[]):
+                    rec=get_plan(c,ident) if kind=='plans' else get_work(c,ident)
+                    references.append({'id':ident,'kind':kind,'status':rec['status'],'created':rec['created'],'relation':'created'})
+            result['turn_id']=turn_id
+            assistant_id=add_chat(c,'assistant',result['answer'])
+            turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous']})
+            turns.finish(db,c,turn_id,result.get('completion','model').upper(),references,assistant_id)
+            audit(c['id'],'ai.chat',json.dumps({'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
+            return result
+        except Exception:
+            # Best effort if SQLite itself failed. Do not mask the original error,
+            # log raw exception text or retry the model/executor.
+            try:turns.event(db,c,turn_id,'turn_error','error',{'stage':stage,'references':references,'autonomous':result.get('autonomous',[])})
+            except Exception:pass
+            try:turns.finish(db,c,turn_id,'ERROR',references,assistant_id)
+            except Exception:pass
+            raise
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):pass
     def send(self,data,status=200,content_type='application/json; charset=utf-8'):
@@ -284,17 +345,35 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query)
-            if u.path in ('/','/style.css','/app.js'):
-                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js'}[u.path]
-                typ={'index.html':'text/html','style.css':'text/css','app.js':'text/javascript'}[file]
+            if u.path in ('/','/style.css','/app.js','/presentation.js','/tasks.js'):
+                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js'}[u.path]
+                typ='text/html' if file=='index.html' else 'text/css' if file=='style.css' else 'text/javascript'
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
             if u.path=='/api/bootstrap':
                 cs=e.clients()
                 return self.send({'clients':[dict(c,configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':bool(e.env('OPENROUTER_API_KEY') and e.env('OPENROUTER_MODEL')),'model':e.env('OPENROUTER_MODEL'),'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
             c=e.client(q.get('client',[''])[0])
+            if u.path=='/api/proposals':
+                args={k:v[0] for k,v in q.items() if k!='client'}
+                for key in ('cursor','offset','limit'):
+                    if key in args:
+                        try:args[key]=int(args[key])
+                        except ValueError:raise e.Problem('Paginación inválida.') from None
+                if 'include_legacy' in args:
+                    if args['include_legacy'] not in ('true','false'):raise e.Problem('Filtro histórico inválido.')
+                    args['include_legacy']=args['include_legacy']=='true'
+                return self.send(ProposalService(db,c).list(args))
+            if u.path=='/api/proposals/get':
+                return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/context':return self.send(ContextService(db,c).summary())
+            if u.path=='/api/context/legacy':
+                try:cursor=int(q.get('cursor',['0'])[0])
+                except ValueError:raise e.Problem('Cursor inválido.') from None
+                return self.send(legacy.list_unassigned(db,c,cursor))
+            if u.path=='/api/chat/turn':return self.send(turns.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/plans':return self.send(list_plans(c))
             if u.path=='/api/work':
-                with db() as d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC LIMIT 50',(c['id'],))]
+                with db() as d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
             if u.path=='/api/profile':return self.send(o.profile(c))
@@ -312,25 +391,26 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/context/query':return self.send(ContextService(db,c).query(body.get('tool'),body.get('arguments',{})))
+            if path=='/api/context/attribute':
+                with mutation_lock():
+                    result=legacy.attribute(db,e.client(c['id']),body)
+                return self.send(result)
             if path=='/api/chat':
                 message=body.get('message')
                 if message is None:
                     supplied=body.get('messages') or []
                     message=supplied[-1].get('content') if supplied else None
                 if not isinstance(message,str) or not 1<=len(message.strip())<=10000:raise e.Problem('Mensaje inválido.')
-                with LOCK:
-                    add_chat(c,'user',message)
-                    result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=lambda c,k,i:validate_saved(c,k,get_work(c,i) if k=='work' else get_plan(c,i)))
-                    result['autonomous']=auto_apply(c,result['changes']) if result.get('completion') in ('model','local') else []
-                    if body.get('execute_validated') is True and result.get('completion') in ('model','local'):
-                        result['autonomous']+=execute_chat_drafts(c,result)
-                    if result['autonomous']:
-                        result['answer']+='\n\nResultado del motor de autonomía (no generado por la IA): '+json.dumps(result['autonomous'],ensure_ascii=False)
-                    add_chat(c,'assistant',result['answer'])
-                    audit(c['id'],'ai.chat',json.dumps({'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
-                    return self.send(result)
+                return self.send(run_chat(c,message,execute_validated=body.get('execute_validated') is True))
             if path=='/api/chat/clear':
-                with db() as d:d.execute('DELETE FROM chat_messages WHERE client=?',(c['id'],))
+                # SQLite may reuse message rowids after DELETE. Keep audit turns,
+                # but detach message links so a new conversation cannot inherit them.
+                with LOCK:
+                    turns.ensure(db)
+                    with db() as d:
+                        d.execute('UPDATE chat_turns SET user_message=NULL,assistant_message=NULL WHERE client=?',(c['id'],))
+                        d.execute('DELETE FROM chat_messages WHERE client=?',(c['id'],))
                 return self.send({'ok':True})
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))

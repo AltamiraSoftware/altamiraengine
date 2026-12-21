@@ -1,0 +1,104 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const view = require('../static/presentation.js');
+const base = {id:0,kind:'work',title:'Propuesta profesional',status:'VALIDATED',created:'2026-12-20',payload:{objective:'Captar solicitudes',evaluation:'Evaluar conversiones',actions:[{type:'reduce_budget',daily_eur:'8',target:'customers/1/campaigns/2',reason:'Ajustar inversión'}]},result:{},confirmation:'  Título & exacto  '};
+const main = html => html.replace(/<details\b[\s\S]*?<\/details>/g,'');
+const button = (html,cls) => html.match(new RegExp('<(?:button|input)[^>]*class="[^"]*\\b'+cls+'\\b[^"]*"[^>]*>'))?.[0];
+test('Node and browser expose the same dependency-free API', () => {
+  const context = {};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/presentation.js'),'utf8'),context);
+  assert.deepEqual(Object.keys(context.AltamiraView),Object.keys(view));
+  assert.equal(typeof context.AltamiraView.proposal(base),'string');
+});
+test('all renderers escape external text including attributes and advanced JSON', () => {
+  const attack = '\"><img src=x onerror=alert(1)><script>bad()</script>&\'';
+  const samples = [view.proposal({...base,title:attack,id:attack,created:attack,status:attack,confirmation:attack,execution_note:attack,payload:{objective:attack,actions:[{type:attack,target:attack,headlines:[attack]}]},result:{diff:[{action:attack,before:attack,after:{[attack]:attack}}]}},{index:attack}),view.diagnosis({id:attack,current:{[attack]:attack},flags:{items:[{message:attack}]},datasets:{[attack]:1}}),view.rows({items:[{[attack]:attack}]}),view.trace({tools:[{tool:attack,status:attack,evidence:{id:attack}}]}),view.error(attack)];
+  for (const html of samples) {
+    assert.ok(!html.includes('<img'));
+    assert.ok(!html.includes('<script'));
+    assert.ok(html.includes('&lt;'));
+    const tags = (html.match(/<[^>]+>/g) || []).map(tag => tag.replace(/"[^"]*"|'[^']*'/g,'""')).join('');
+    assert.ok(!/\son\w+=/.test(tags));
+  }
+});
+test('draft and validated action matrix obeys strict write permission', () => {
+  for (const state of ['DRAFT','VALIDATED']) for (const write of [false,true]) {
+    const html = main(view.proposal({...base,status:state},{write,index:7}));
+    assert.match(button(html,'chat-validate'),/data-i="7"/);
+    assert.ok(!button(html,'chat-validate').includes('disabled'));
+    assert.equal(button(html,'chat-run').includes('disabled'),!write);
+    assert.equal(!!button(html,'chat-apply'),state==='VALIDATED');
+    if (state==='VALIDATED') {
+      assert.equal(button(html,'chat-apply').includes('disabled'),!write);
+      assert.equal(button(html,'chat-confirm').includes('disabled'),!write);
+      assert.ok(html.includes('<code>  Título &amp; exacto  </code>'));
+      assert.ok(!button(html,'chat-confirm').includes('value='));
+    }
+  }
+  assert.match(button(view.proposal(base,{write:'true'}),'chat-apply'),/disabled/);
+});
+test('legacy and terminal states offer no mutation controls', () => {
+  for (const status of ['APPLIED','VERIFIED','REVIEW_REQUIRED','FAILED','UNKNOWN']) {
+    assert.ok(!/class="[^\"]*chat-(validate|run|confirm|apply)/.test(main(view.proposal({...base,status},{write:true}))));
+  }
+  assert.ok(!main(view.proposal({...base,legacy:true},{write:true})).includes('chat-'));
+});
+test('budget increases never offer shortcut and require exact backend confirmation', () => {
+  for (const override of [{requires_budget_consent:true},{payload:{actions:[{type:'increase_budget'}]}},{result:{validated_diff:[{action:'increase_budget',before:1,after:2}]}}]) {
+    const html = main(view.proposal({...base,...override},{write:true}));
+    assert.ok(!button(html,'chat-run'));
+    assert.ok(button(html,'chat-confirm'));
+    assert.ok(button(html,'chat-apply'));
+    assert.match(html,/consentimiento humano explícito/);
+  }
+  assert.ok(!button(view.proposal({...base,confirmation:undefined},{write:true}),'chat-apply'));
+});
+test('real optimization diff and validated_diff preserve zero and falsy values', () => {
+  for (const key of ['diff','validated_diff']) {
+    const html = main(view.proposal({...base,result:{[key]:[{action:'disable_partners',campaign:'Search',target:'customers/1/campaigns/2',before:0,after:false,reason:''},{action:'add_keyword',before:null,after:{text:'consulta',matchType:'EXACT'}},{action:'add_rsa',before:'No existe',after:{responsiveSearchAd:{headlines:[{text:'Solicita información'}]}}}],exposure:{daily:'0',monthly_estimate:'0',cap:'100'}}}));
+    assert.match(html,/<td>0<\/td><td>No \(false\)<\/td><td><\/td>/);
+    assert.match(html,/Desactivar redes adicionales/);
+    assert.match(html,/Solicita información/);
+    assert.match(html,/Techo mensual/);
+    assert.ok(!html.includes('{"'));
+  }
+});
+test('plan groups keywords and RSA are readable before advanced details', () => {
+  const html = main(view.proposal({...base,kind:'plans',payload:{name:'Search',monthly_budget:100,groups:[{name:'Fisioterapia',keywords:[{text:'fisioterapia madrid',match:'PHRASE'}],headlines:['Consulta disponibilidad'],descriptions:['Solicita información']} ]}}));
+  for (const text of ['Fisioterapia','fisioterapia madrid','Consulta disponibilidad','Solicita información','Concordancia']) assert.ok(html.includes(text));
+});
+test('REVIEW_REQUIRED communicates uncertainty, not successful verification', () => {
+  const html = main(view.proposal({...base,status:'REVIEW_REQUIRED',execution_note:'APPLIED no equivale a verificación actual.'}));
+  assert.match(html,/Requiere revisión/);
+  assert.match(html,/REVIEW_REQUIRED/);
+  assert.match(html,/No se ha confirmado/);
+  assert.ok(!html.includes('Verificada según el registro'));
+});
+test('diagnosis renders saved KPI comparison, paged flags and all dataset counts', () => {
+  const html = main(view.diagnosis({id:3,created:'2026-12-20',generated_at:'2026-12-19',period:{from:'2026-11-01',to:'2026-11-30'},source:'work_items',current:{clicks:0,cost:10,cpa:null},previous:{clicks:4,cost:20},flags:{items:[{message:'Revisar medición'}],total:9,offset:0,limit:5,has_more:true},datasets:{campaign_performance:10,ads:0},candidates:{items:[],total:0,limit:5}}));
+  for (const text of ['work_items','2026-11-01','Periodo anterior','Revisar medición','Total: 9','Límite: 5','data-dataset="ads"','(0)','data-dataset="campaign_performance"','no representa el estado actual']) assert.ok(html.includes(text),text);
+  assert.match(html,/<td>Clics<\/td><td>0<\/td><td>4<\/td>/);
+});
+test('rows flatten heterogeneous dictionaries, convert micros using account currency and retain paging', () => {
+  const html = view.rows({dataset:'campaign_performance',currency_code:'USD',rows:{items:[{campaign:{name:'Search',status:'PAUSED'},metrics:{costMicros:'1250000',impressions:0,clicks:2}},{adGroup:{name:'Grupo'},metrics:{costMicros:'0',conversions:false}}],total:30,offset:10,limit:2,next_cursor:'opaque'}});
+  for (const text of ['Campaña · Nombre','Métricas · Coste','Impresiones','1,25','US$','Total: 30','offset): 10','Límite: 2','Hay más resultados','No (false)']) assert.ok(html.includes(text),text);
+  assert.ok(!html.includes('opaque'));
+  assert.ok(!html.includes('{"'));
+  assert.ok(!html.includes('<button'));
+  assert.match(view.rows({items:[],total:0,offset:0,limit:10}),/Sin filas/);
+  assert.match(view.rows({items:[{costMicros:1000000}]}),/moneda de la cuenta no indicada/);
+  assert.match(view.rows({available:false,rows:{items:[],total:0}}),/no disponible/);
+});
+test('trace follows turn_store tools and evidence IDs, JSON only in details', () => {
+  const html = view.trace({id:'turn-1',status:'COMPLETED',tools:[{tool:'get_diagnosis',status:'OK',created:'2026-12-20',evidence:{diagnosis_id:0,proposal_id:4,note:'not a current authorization'}}],references:[{kind:'plans',id:7}]});
+  assert.match(main(html),/get_diagnosis/);
+  assert.match(main(html),/diagnosis_id: 0/);
+  assert.match(main(html),/proposal_id: 4/);
+  assert.match(main(html),/id: 7/);
+  assert.ok(!main(html).includes('not a current authorization'));
+  assert.match(html,/<details[^>]*>[\s\S]*<pre>/);
+  assert.ok(!main(html).includes('<pre>'));
+});
