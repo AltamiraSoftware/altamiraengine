@@ -11,7 +11,7 @@ import engine as e
 CATEGORIES=('goal','decision','hypothesis','experiment','learning')
 METRICS=('confirmed_leads','ads_conversions','ads_cpa_eur','ads_cvr_pct','cost_eur','ctr_pct','organic_clicks','other')
 STATES=('DRAFT','CONFIRMED','SUPERSEDED','ARCHIVED','REJECTED')
-REFERENCE_KINDS=('diagnosis','work','plans','document','memory','review','learning_scan','learning_change','business_comparison','seo_scan')
+REFERENCE_KINDS=('diagnosis','work','plans','document','memory','review','learning_scan','learning_change','business_comparison','seo_scan','cro_scan')
 MAX_RECORDS=200
 SCHEMA="""CREATE TABLE IF NOT EXISTS strategic_memory(
  id TEXT PRIMARY KEY, client TEXT NOT NULL, customer TEXT NOT NULL,
@@ -91,6 +91,10 @@ def _reference(db,c,ref,assistant):
         from client_documents import get as doc_get
         doc_get(db,c,ident,ai=assistant)
     elif kind=='memory':get(db,c,ident,ai=True)
+    elif kind=='cro_scan':
+        import cro_intelligence as cro
+        evidence=cro.get(db,c,ident)
+        if evidence['status']!='COMPLETE':raise e.Problem('Análisis integrado parcial; no usar como evidencia numérica.')
     elif kind=='seo_scan':
         import seo_monitor
         evidence=seo_monitor.get(db,c,ident)

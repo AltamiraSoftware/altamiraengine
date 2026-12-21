@@ -632,3 +632,69 @@ Referencias oficiales: [Search Analytics API](https://developers.google.com/webm
 Las pruebas automatizadas simulan las respuestas de Google; pendiente
 validar con OAuth/GSC reales, revisar las URLs de la propiedad para excluir
 rutas privadas y comprobar presentación en navegador.
+
+### Captación integrada por servicio (SEO + SEM + CRO)
+
+En **Asistente → Seguimiento → Captación por servicio**, asigna hasta 20 URLs
+públicas existentes a servicios del cliente. No se asignan servicios por
+similitud ni se inventan rutas. Cada ruta de entrada pertenece a un único
+servicio. Confirma la propiedad GA4 exclusiva del dominio y, opcionalmente,
+el nombre de un evento de éxito específico (p. ej. `generate_lead` si
+realmente corresponde al envío confirmado). La tasa específica solo se
+solicita cuando la medición está confirmada en el perfil; la app no certifica
+esa medición ni convierte una interacción en un cliente.
+
+- Captura de 7, 14 o 28 días, con margen para datos finales de GSC y el
+  desfase de conversiones de Ads. Fechas etiquetadas iguales, pero zonas
+  horarias y modelos de atribución distintos. Todos los datos son observados,
+  no sumables entre fuentes. Ausencia de fila = desconocido.
+- Search Ads: métricas agregadas por URL final declarada y campaña,
+  cuenta EUR verificada; no incluye PMax y no elimina parámetros de URLs
+  para forzar un cruce. Las asociaciones campaña/grupo/RSA/keyword se
+  construyen conservadoramente: RSA habilitados con destino único, sin
+  discrepancias de URL móvil ni overrides de keyword. No prueban clics
+  atribuidos ni publicación efectiva.
+- GSC: páginas canónicas, búsqueda web, cobertura explícita; no se
+  identifican consultas individuales. GA4: rutas de primera página
+  (sin query string) y canales Organic Search, Paid Search y Cross-network,
+  sesiones, interacción, eventos clave y tasa de sesiones con evento
+  específico si disponible. Paid Search no equivale necesariamente a
+  Google Ads. Confirmar GA4 de dominio exclusivo es esencial porque
+  `landingPage` devuelve una ruta, no el hostname.
+- Resumen por servicio con número de páginas observadas, señales de
+  calidad de medición, CTR, interacción, posible desajuste entre demanda,
+  mensaje y página, RSA limitados, y diferencias entre canales. Son
+  hipótesis, no causalidad ni evidencia suficiente para pausar recursos.
+  La conciliación de cohortes comerciales se consulta aparte: no hay
+  atribución automática de leads/citas reales a una landing.
+- Opcionalmente verifica HTML estático de hasta cinco páginas aprobadas,
+  priorizando tráfico Ads observado. No envía formularios, no cambia webs,
+  no prueba funcionalidades JavaScript ni Core Web Vitals.
+- Capturas SQLite por cliente, conexión y mapa; caché por día/periodo/
+  opciones, reintento de capturas parciales; cambiar mapa o conexión
+  oculta los análisis de la configuración anterior, sin borrarlos.
+  El asistente puede recuperar evidencia por páginas, servicios, acciones,
+  grupos, keywords, RSA y campañas con filtros y paginación. Puede citar
+  `cro_scan:ID` en la memoria si la captura está completa.
+- Revisiones programadas existentes incluyen el cruce solo si hay mapa
+  configurado; si la captura CRO es parcial/error, no ejecutan cambios
+  Ads delegados en esa revisión. El operador puede lanzar una lectura
+  manual sin IA ni permisos de escritura:
+
+```bash
+python3 review.py --client daniela --cro --days 28
+python3 review.py --client daniela --cro --days 28 --audit-pages
+```
+
+En chat: «Actualiza el análisis de captación por servicio de 28 días y
+prioriza hipótesis de SEO, Search Ads y CRO. Contrasta los datos de
+medición y los resultados comerciales antes de proponer cambios».
+
+Documentación oficial contrastada:
+[Google Ads landing_page_view v26](https://developers.google.com/google-ads/api/fields/v26/landing_page_view),
+[GA4 Data API schema](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema),
+[metadatos y calidad del informe GA4](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/ResponseMetaData),
+[diagnóstico Quality Score](https://support.google.com/google-ads/answer/13738235).
+Las consultas, filtros y relaciones requieren validación contra cuentas
+reales antes de usar este módulo en producción; pruebas sintéticas no
+acreditan compatibilidad remota, recepción de leads ni aprobación de Ads.

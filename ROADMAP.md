@@ -159,7 +159,7 @@ actualización versionada de documentación oficial e importación PDF/DOCX.
 | 3 | Verdad comercial: cohortes agregadas, conciliación y memoria | Implementado en este incremento |
 | 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Pendiente de integración de origen |
 | 5 | Monitor SEO/GSC histórico por página y términos de estudio autorizados; priorización SEO local | Implementado (validación real pendiente) |
-| 6 | Relación Ads/SEO/landings y plan CRO por servicio | Pendiente |
+| 6 | Relación Ads/SEO/landings y plan CRO por servicio | Implementado (validación real pendiente) |
 | 7 | Diseño de experimentos controlados y análisis de resultados | Pendiente |
 | 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Pendiente |
 
@@ -183,3 +183,23 @@ permisos de Ads. Las muestras incompletas no se extrapolan. Las pruebas
 son sintéticas; falta validar GSC real y UI. Paso 4 sigue pendiente de
 integrar las fuentes reales de leads; próximo incremento de producto:
 paso 6, relacionar Ads, SEO, landings y CRO por servicio.
+
+
+## Sprint — inteligencia integrada por servicio (sobre ddc60ec)
+
+Paso 6: mapa explícito servicio/landing revisado por operador, informes de
+Search Ads, GSC y GA4 con campos y denominadores separados, asociaciones
+RSA/keyword prudentes, resumen por servicio y señales CRO interpretables.
+Captura guardada SQLite, evidencia paginada desde el asistente, referencia
+de memoria, comprobación HTML opcional, CLI y revisión programada. Una
+captura parcial bloquea cambios delegados en esa revisión. No crea ni
+modifica campañas ni sitios por sí misma. Pruebas sintéticas; pendiente
+validar contra cuentas reales y con UI.
+
+Siguiente: paso 7, experimentos controlados con hipótesis, métricas,
+ventanas y criterios de parada; paso 4 depende de fuentes reales de leads.
+Antes de fusionar main: revisar el diff completo, ejecutar pruebas y
+verificar un cliente piloto con OAuth/GSC/GA4/Ads reales en solo lectura,
+probar interfaz, respaldo/restauración SQLite y flujo de autorización
+de propuestas sin efectuar mutaciones reales. La integración con main
+es una decisión separada del desarrollo de esta rama.

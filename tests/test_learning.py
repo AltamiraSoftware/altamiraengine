@@ -217,4 +217,15 @@ class LearningHTTP(unittest.TestCase):
             self.assertFalse(chat.call_args.kwargs['apply_authorized'])
             self.assertFalse(chat.call_args.kwargs['authorization_check'](self.c))
 
+    def test_scheduler_partial_cro_prevents_delegation(self):
+        from unittest.mock import Mock
+        import os
+        with patch.dict(os.environ,{'AI_PROVIDER':'openrouter','AI_MODEL':'','AI_BASE_URL':'','OPENROUTER_MODEL':'fixture','OPENROUTER_API_KEY':'fixture'}):
+            scheduler.configure(app.db,self.c,{'enabled':True,'mode':'ai','confirm':'AUTORIZO REVISION IA','apply_authorized':True,'delegated_confirm':'AUTORIZO DELEGACIONES PROGRAMADAS'})
+            claim=scheduler.claim(app.db,self.c,manual=True)
+            chat=Mock(return_value={'answer':'Solo diagnóstico'})
+            scheduler.run_claim(app.db,claim,chat,lambda c,d:{'learning':{'status':'COMPLETE'},'cro_monitor':{'status':'PARTIAL'}})
+            self.assertFalse(chat.call_args.kwargs['apply_authorized'])
+            self.assertFalse(chat.call_args.kwargs['authorization_check'](self.c))
+
 if __name__=='__main__':unittest.main()

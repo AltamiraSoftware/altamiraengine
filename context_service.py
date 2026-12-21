@@ -178,6 +178,8 @@ TOOLS = [
     e.tool('get_learning_evidence','Recupera evidencia de oportunidades o seguimiento del cambio por ID; permite paginar campañas.',
            {**_PAGE,'kind':{'type':'string','enum':['scans','changes']},'evidence_id':_ID,
             'dataset':{'type':'string','enum':['opportunities','current_campaigns','previous_campaigns','comparisons']}},['kind','evidence_id']),
+    e.tool('list_cro_scans','Historial integrado SEO/SEM/CRO de servicios y URLs aprobados; no autorización.',{**_PAGE},[]),
+    e.tool('get_cro_scan','Lee evidencia integrada paginada: páginas, servicios, acciones, grupos, keywords, RSA y campañas; filtra por servicio, URL o grupo.',{'scan_id':_ID,**_PAGE,'service':{'type':'string'},'url':{'type':'string'},'group_id':{'type':'string'},'dataset':{'type':'string','enum':['pages','services','actions','groups','keywords','ads','campaigns']}},['scan_id']),
     e.tool('list_seo_scans','Historial SEO guardado de la propiedad GSC actual; no datos en vivo.',{**_PAGE},[]),
     e.tool('get_seo_scan','Lee métricas por propiedad y páginas de evidencia SEO; términos limitados al vocabulario aprobado.',
            {'scan_id':_ID,'dataset':{'type':'string','enum':['opportunities','pages','keywords','overlap']},**_PAGE},['scan_id']),
@@ -390,6 +392,39 @@ class ContextService:
         if name == 'get_client_document':
             import client_documents as docs
             return docs.get(self.db,self.c,args['document_id'],args.get('offset',0),ai=True)
+        if name in ('list_cro_scans','get_cro_scan'):
+            import cro_intelligence as cro
+            if name=='list_cro_scans':return _page(cro.history(self.db,self.c,100),args,'cro_scans')
+            record=cro.get(self.db,self.c,args['scan_id'])
+            out=cro.compact(record)
+            pages=record['result']['pages']
+            if 'service' in args:pages=[p for p in pages if p['service']==args['service']]
+            if 'url' in args:pages=[p for p in pages if p['url']==args['url']]
+            dataset=args.get('dataset','pages')
+            items=[]
+            if dataset=='services':
+                if 'url' in args or 'group_id' in args:raise e.Problem('Para resúmenes de servicio utiliza el filtro servicio.')
+                items=[p for p in record['result'].get('services',[]) if 'service' not in args or p['service']==args['service']]
+            elif dataset=='pages':
+                for p in pages:
+                    row={k:v for k,v in p.items() if k!='groups'}
+                    row['groups_total']=len(p['groups'])
+                    if p['ads']:row['ads']={'metrics':p['ads']['metrics'],'campaign_count':len(p['ads']['campaigns'])}
+                    items.append(row)
+            else:
+                for p in pages:
+                    base={'service':p['service'],'url':p['url']}
+                    if dataset=='actions':items.extend({**base,**a} for a in p['actions'])
+                    elif dataset=='campaigns':items.extend({**base,**a} for a in (p['ads'] or {}).get('campaigns',[]))
+                    else:
+                        for g in p['groups']:
+                            if 'group_id' in args and g['group_id']!=args['group_id']:continue
+                            source={**base,**{k:v for k,v in g.items() if k not in ('ads','keywords')}}
+                            if dataset=='groups':items.append({**source,'ads_total':len(g['ads']),'keywords_total':len(g['keywords'])})
+                            else:items.extend({**source,**item} for item in g[dataset])
+            out['dataset']=dataset
+            out['rows']=_page(items,args,'cro.'+dataset)
+            return out
         if name in ('list_seo_scans','get_seo_scan'):
             import seo_monitor
             if name=='list_seo_scans':
@@ -523,6 +558,8 @@ class ContextService:
         import strategic_memory as sm
         import learning
         import business
+        import cro_intelligence as cro
+        cro_summary=cro.summary(self.db,self.c)
         import seo_monitor
         seo_summary=seo_monitor.summary(self.db,self.c)
         commercial_summary=business.summary(self.db,self.c)
@@ -535,11 +572,13 @@ class ContextService:
             references.append({k:learning_summary['latest'][k] for k in ('id','kind','status','created','period')})
         for change in learning_summary['recent_changes'][:3]:
             references.append({k:change[k] for k in ('id','kind','status','created')})
+        if cro_summary['latest']:
+            references.append({k:cro_summary['latest'][k] for k in ('id','kind','status','created','period')})
         if seo_summary['latest']:
             references.append({k:seo_summary['latest'][k] for k in ('id','kind','status','created','period')})
         if commercial_summary['latest']:
             references.append({k:commercial_summary['latest'][k] for k in ('id','kind','status','created')})
-        return sanitize({'seo_monitor':seo_summary,'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
+        return sanitize({'cro_monitor':cro_summary,'seo_monitor':seo_summary,'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
                          'references': references,
                          'client_context': self.query('get_client_context'),
                          'delegations': delegations,

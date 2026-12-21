@@ -16,6 +16,7 @@ import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import learning
 import seo_monitor
+import cro_intelligence as cro
 import business
 import scheduler
 import client_documents as docs
@@ -517,6 +518,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/cro':
+                return self.send({**cro.summary(db,c),'config':cro.config(db,c),'history':cro.history(db,c),'services':c.get('services',[])})
+            if u.path=='/api/cro/get':return self.send(cro.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/seo/monitor':
                 info=seo_monitor.summary(db,c)
                 return self.send({**info,'terms':seo_monitor.vocabulary(db,c) if info['configured'] else [],'history':seo_monitor.history(db,c)})
@@ -565,6 +569,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/cro/config':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    return self.send(cro.configure(db,c,{k:v for k,v in body.items() if k!='client'}))
+            if path=='/api/cro/scan':return self.send(cro.scan(db,c,body.get('days',28),audit_pages=body.get('audit_pages',False)))
             if path=='/api/seo/monitor/scan':return self.send(seo_monitor.scan(db,c,body.get('days',28)))
             if path=='/api/seo/monitor/keywords':
                 with mutation_lock():
@@ -722,6 +731,9 @@ def continuous_monitor(c,days):
             record=seo_monitor.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
             result['seo_monitor']=seo_monitor.compact(record)
         except e.Problem:result['seo_monitor']={'status':'ERROR','error':'Revisión GSC no disponible.'}
+    if cro.summary(db,c)['configured']:
+        try:result['cro_monitor']=cro.compact(cro.scan(db,c,7 if days<=7 else 14 if days<=14 else 28))
+        except e.Problem:result['cro_monitor']={'status':'ERROR','error':'Revisión integrada no disponible.'}
     return result
 
 if __name__=='__main__':

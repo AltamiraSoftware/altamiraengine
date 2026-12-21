@@ -103,8 +103,9 @@ def run_claim(db,claim,run_chat,monitor):
             if claim.get('provider_binding')!=_binding():raise e.Problem('Proveedor cambiado; confirma otra vez la revisión programada.')
             msg=f"Revisión programada de {claim['lookback']} días. Analiza evidencia actual y guardada; propone cambios justificados, no inventes medición. No aumentes presupuesto ni publiques medición."
             learning_status=result['monitor'].get('learning',{}).get('status')
-            learning_ok=(learning_status is None or learning_status=='COMPLETE') and not result['monitor'].get('errors')
-            if not learning_ok:msg+=' El nuevo análisis de oportunidades está incompleto; no ejecutar cambios delegados en esta revisión.'
+            cro_status=result['monitor'].get('cro_monitor',{}).get('status')
+            learning_ok=(learning_status is None or learning_status=='COMPLETE') and (cro_status is None or cro_status=='COMPLETE') and not result['monitor'].get('errors')
+            if not learning_ok:msg+=' El nuevo análisis de oportunidades o de captación está incompleto; no ejecutar cambios delegados en esta revisión.'
             def authorized(fresh):
                 setting=config(db,fresh)['schedule']
                 return bool(learning_ok and setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])

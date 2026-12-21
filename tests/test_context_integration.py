@@ -77,6 +77,36 @@ class ContextHTTP(unittest.TestCase):
         self.assertEqual(status,200)
         return data
 
+    def test_cro_http_and_chat_capture_and_fallback(self):
+        c=self.clients[0];c['gsc_site']='sc-domain:example.com';c['ga4_property']='123'
+        url='https://example.com/service'
+        body={'pages':[{'service':c['services'][0],'url':url}],'reviewed':True,'ga4_domain_confirmed':True}
+        self.assertEqual(self.req('/api/cro/config',body,authorized=False)[0],400)
+        self.assertEqual(self.req('/api/cro/config',{**body,'reviewed':False})[0],400)
+        self.assertEqual(self.req('/api/cro/config',body)[0],200)
+        remote_count=[]
+        def fixture(url,payload,*args,**kwargs):
+            if 'analyticsdata.googleapis.com' in url:
+                remote_count.append(url)
+                return {'dimensionHeaders':[{'name':x['name']} for x in payload['dimensions']],
+                        'metricHeaders':[{'name':x['name']} for x in payload['metrics']],
+                        'rowCount':0,'metadata':{'timeZone':'Europe/Madrid'}}
+            if 'searchAnalytics/query' in url:
+                remote_count.append(url)
+                return {'responseAggregationType':'byPage','rows':[]}
+            if not remote_count:return response('',[tool('capture_cro_scan',{'days':28})])
+            return response('')
+        with patch.object(e,'token',return_value='fixture'),patch.object(e,'request',side_effect=fixture),patch.object(e,'report',return_value=[{'customer':{'id':'1111111111','currencyCode':'EUR','timeZone':'Europe/Madrid'}}]),patch.object(e,'query',return_value=[]):
+            status,result=self.req('/api/chat',{'message':'Actualiza el análisis integrado de captación.'})
+        self.assertEqual(status,200,result)
+        refs=[r for r in result['references'] if r['kind']=='cro_scan']
+        self.assertEqual(len(refs),1)
+        self.assertIn('Análisis de captación',result['answer'])
+        ident=refs[0]['id']
+        self.assertEqual(self.req('/api/cro/get?client=daniela&id='+ident)[0],200)
+        self.assertEqual(self.req('/api/cro/get?client=borja&id='+ident)[0],400)
+        self.assertEqual(self.req('/api/context/query',{'tool':'get_cro_scan','arguments':{'scan_id':ident,'dataset':'services'}})[0],200)
+
     def test_seo_http_and_chat_capture(self):
         c=self.clients[0];c['gsc_site']='sc-domain:example.com'
         self.assertEqual(self.req('/api/seo/monitor/keywords',{'terms':['estudio'],'reviewed':True},authorized=False)[0],400)
