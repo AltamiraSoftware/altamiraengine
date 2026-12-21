@@ -1,4 +1,4 @@
-"""Optional encrypted SQLite snapshot; no credentials or restore side effects.
+"""Optional encrypted SQLite snapshot; restore exclusively to a new file.
 
 Requires the 'cryptography' package. AES-256-GCM + scrypt, with a fresh salt and
 nonce for every snapshot. Password entered interactively, never stored.
@@ -41,7 +41,7 @@ def create(source,destination,password):
     fd=os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'wb') as f:f.write(encrypted);f.flush();os.fsync(f.fileno())
 
-def verify(source,password):
+def _decrypt(source,password):
     AESGCM,_=crypto()
     path=Path(source)
     if path.stat().st_size>MAX_BYTES+1024:raise ValueError('Copia demasiado grande.')
@@ -52,18 +52,37 @@ def verify(source,password):
     plain=AESGCM(key(password,salt)).decrypt(nonce,raw[n+28:],header)
     with closing(sqlite3.connect(':memory:')) as db:
         db.deserialize(plain)
-        return db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+        if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Integridad SQLite incorrecta.')
+    return plain
+
+def verify(source,password):
+    _decrypt(source,password)
+    return True
+
+def restore(source,destination,password):
+    plain=_decrypt(source,password)
+    fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    try:
+        with os.fdopen(fd,'wb') as f:f.write(plain);f.flush();os.fsync(f.fileno())
+    except BaseException:
+        os.unlink(destination);raise
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','verify']);parser.add_argument('file',type=Path)
+    parser.add_argument('action',choices=['create','verify','restore']);parser.add_argument('file',type=Path)
     parser.add_argument('--db',type=Path,default=Path(__file__).parent/'data/marketing.sqlite3')
-    args=parser.parse_args();password=getpass.getpass('Frase de contraseña de la copia: ')
+    parser.add_argument('--destination',type=Path)
+    args=parser.parse_args()
+    if args.action=='restore' and not args.destination:parser.error('restore requiere --destination nuevo.')
+    password=getpass.getpass('Frase de contraseña de la copia: ')
     try:
         if args.action=='create':
             if password!=getpass.getpass('Repite la frase: '):raise ValueError('Las frases no coinciden.')
             create(args.db,args.file,password)
             print('Copia cifrada creada. Verifícala antes de confiar en ella.')
+        elif args.action=='restore':
+            restore(args.file,args.destination,password)
+            print('Restauración verificada a un archivo nuevo; no se ha sustituido la base activa.')
         else:
             if not verify(args.file,password):raise ValueError('Integridad SQLite incorrecta.')
             print('Autenticación e integridad SQLite correctas.')

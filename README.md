@@ -698,3 +698,24 @@ Documentación oficial contrastada:
 Las consultas, filtros y relaciones requieren validación contra cuentas
 reales antes de usar este módulo en producción; pruebas sintéticas no
 acreditan compatibilidad remota, recepción de leads ni aprobación de Ads.
+
+### Cierre del sprint: experimentos, orígenes y documentación
+
+En Asistente > Seguimiento se centralizan: cohortes comerciales (CSV,
+manual, JSON mediante CLI o Supabase), aprendizaje, CRO/SEO, experimentos
+y catálogo oficial. Pregunta “Prepara un experimento para comparar un
+titular del RSA de la campaña ID …” para obtener un protocolo propuesto.
+Confirma en Experimentos controlados, vincula el ID de un experimento
+Search existente antes de iniciarlo y consulta el informe guardado.
+Los experimentos no crean ni detienen recursos remotos; archivar libera
+la protección local. Un resultado candidato requiere revisión humana.
+
+Documentos de trabajo admite TXT/MD y extracción local de DOCX/PDF con texto
+(PDF: `poppler-utils` y `util-linux`, máximo 3 MiB y 40.000 caracteres).
+Revisa texto y habilita acceso IA explícitamente. No OCR ni carga de originales.
+El catálogo oficial (lectura IA) necesita revisión al cambiar huella;
+`python3 knowledge_update.py --check all` puede ejecutarse manualmente.
+
+Antes de integrar: `bash scripts/verify.sh` y `python3 preflight.py`.
+Consulta [la puerta de validación](docs/PREFLIGHT.md) para fuentes comerciales,
+pruebas reales y restauración cifrada sin sobrescritura.

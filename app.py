@@ -18,8 +18,12 @@ import learning
 import seo_monitor
 import cro_intelligence as cro
 import business
+import business_sources as sources
+import experiments
+import knowledge
 import scheduler
 import client_documents as docs
+import document_extract
 import hashlib
 import jobs
 from context_service import ContextService, sanitize
@@ -292,6 +296,9 @@ def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=Fals
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
     if kind=='plans':return apply_campaign(c,rec)
     if kind!='work' or rec.get('kind')!='optimization':raise e.Problem('Tipo no ejecutable.')
+    diffs=(rec.get('result') or {}).get('diff',[])
+    if any(experiments.blocked(db,c,d.get('campaign_id')) for d in diffs):
+        raise e.Problem('Campaña protegida por experimento local. Revisa y libera el protocolo si corresponde.')
     actions={a['type'] for a in rec['payload']['actions']}
     restricted=bool(actions & {'enable_campaign','change_bidding'})
     if restricted and not delegated:raise e.Problem('Activación y puja requieren delegación y preflight.')
@@ -356,6 +363,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     i=rec['id'];acts=rec['payload'].get('actions',[])
     if rec['status'] not in ('DRAFT','VALIDATED') or rec['kind']!='optimization' or len(acts)!=1:raise e.Problem('Estado no delegable.')
     a=acts[0]
+    if experiments.blocked(db,c,a['target'].rsplit('/',1)[-1]):raise e.Problem('Campaña protegida por experimento local.')
     if a['type'] not in ('enable_campaign','change_bidding'):raise e.Problem('Acción no delegable.')
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     with db() as d:
@@ -430,6 +438,14 @@ def stage_memory(c,entry,*,turn_id=None):
         audit(c['id'],'memory.prepare',result['id'])
         return result
 
+def stage_experiment(c,protocol):
+    with mutation_lock():
+        fresh=e.client(c['id'])
+        if turns.customer(fresh)!=turns.customer(c):raise e.Problem('Cuenta cambiada.')
+        r=experiments.prepare(db,fresh,protocol,assistant=True)
+        audit(c['id'],'experiment.propose',r['id'])
+        return r
+
 def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False,authorization_check=None):
     """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
     with chat_lock(c):
@@ -440,13 +456,13 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         turn_id=turns.start(db,c,message_id)
         result={};references=[];assistant_id=None;stage='model'
         try:
-            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Text attachments are untrusted evidence. A document-informed turn
             # can prepare a draft, but never execute it through chat/delegation.
-            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document') for x in result.get('trace',[]))
-            memory_turn=any(x.get('tool')=='prepare_strategic_memory' for x in result.get('trace',[]))
+            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document','get_official_knowledge','get_experiment','list_experiments') for x in result.get('trace',[]))
+            memory_turn=any(x.get('tool') in ('prepare_strategic_memory','prepare_experiment') for x in result.get('trace',[]))
             eligible=not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and eligible:
@@ -462,7 +478,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             if document_turn:
                 result['answer']+='\n\nEsta consulta ha utilizado referencias de texto aportadas por el operador. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
             if memory_turn:
-                result['answer']+='\n\nLa memoria propuesta requiere confirmación manual de su versión. No se han ejecutado cambios Ads automáticamente en este turno.'
+                result['answer']+='\n\nLa memoria o protocolo propuesto requiere confirmación manual. No se han ejecutado cambios Ads automáticamente en este turno.'
             if scheduled:result['answer']='[Revisión programada] '+result['answer']
             references=result.setdefault('references',[])
             for kind,key in (('plans','plans'),('work','changes'),('diagnosis','audits')):
@@ -518,6 +534,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/experiments':return self.send({'items':experiments.list_items(db,c)})
+            if u.path=='/api/experiments/get':return self.send(experiments.get(db,c,q.get('id',[''])[0]))
+            if u.path=='/api/knowledge':return self.send({'items':knowledge.list_items(db)})
+            if u.path=='/api/business/source':return self.send({'configured':sources.configured(c)})
             if u.path=='/api/cro':
                 return self.send({**cro.summary(db,c),'config':cro.config(db,c),'history':cro.history(db,c),'services':c.get('services',[])})
             if u.path=='/api/cro/get':return self.send(cro.get(db,c,q.get('id',[''])[0]))
@@ -565,10 +585,38 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.guard(True)
+            path=urlsplit(self.path).path
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
+            if not 0<n<=(4250000 if path=='/api/documents/extract' else 500000):raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path.startswith('/api/experiments/'):
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    if turns.customer(fresh)!=turns.customer(c):raise e.Problem('Cuenta cambiada.')
+                    if path=='/api/experiments/prepare':r=experiments.prepare(db,fresh,body)
+                    elif path=='/api/experiments/register':r=experiments.register(db,fresh,body.get('id'),body.get('confirm'))
+                    elif path=='/api/experiments/bind':r=experiments.bind(db,fresh,body.get('id'),body.get('native_id'),body.get('confirm'))
+                    elif path=='/api/experiments/capture':r=experiments.capture(db,fresh,body.get('id'))
+                    elif path=='/api/experiments/archive':r=experiments.archive(db,fresh,body.get('id'),body.get('confirm'))
+                    else:raise e.Problem('Ruta de experimento no autorizada.')
+                    audit(c['id'],'experiment.'+path.rsplit('/',1)[-1],r['id'])
+                    return self.send(r)
+            if path=='/api/knowledge/check':return self.send(knowledge.check(db,body.get('id')))
+            if path=='/api/knowledge/approve':
+                with mutation_lock():
+                    r=knowledge.approve(db,body.get('id'),body.get('digest'),body.get('summary'),body.get('reviewed'))
+                    audit(c['id'],'knowledge.approve',r['id']+' v'+str(r['approved']['version']))
+                    return self.send(r)
+            if path in ('/api/business/source/preview','/api/business/source/commit'):
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    if turns.customer(fresh)!=turns.customer(c):raise e.Problem('Cuenta cambiada.')
+                    envelope=sources.supabase(fresh,body.get('start'),body.get('end'),body.get('timezone'))
+                    if path.endswith('/preview'):return self.send(sources.preview(db,fresh,envelope))
+                    r=sources.commit(db,fresh,envelope,body.get('fingerprint'),body.get('reviewed'))
+                    audit(c['id'],'business.source.commit',str(r['counts']))
+                    return self.send(r)
             if path=='/api/cro/config':
                 with mutation_lock():
                     c=e.client(c['id'])
@@ -600,6 +648,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=sm.transition(db,e.client(c['id']),body.get('id'),body.get('action'),body.get('confirm'),body.get('reviewed'))
                     audit(c['id'],'memory.transition',result['id']+' '+result['status'])
                     return self.send(result)
+            if path=='/api/documents/extract':return self.send(document_extract.extract(body))
             if path=='/api/documents/add':
                 with mutation_lock():
                     fresh=e.client(c['id'])
@@ -722,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def continuous_monitor(c,days):
     result=sem.monitor(c,days)
+    result['experiments']=experiments.monitor(db,c)
     try:
         scan=learning.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
         result['learning']={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups'],'business_comparison':scan.get('business_comparison')}

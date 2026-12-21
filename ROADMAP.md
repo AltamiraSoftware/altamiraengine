@@ -157,11 +157,11 @@ actualización versionada de documentación oficial e importación PDF/DOCX.
 | 1 | Memoria estratégica independiente de IA y proveedores locales | Implementado |
 | 2 | Oportunidades Ads, diario de cambios y seguimiento continuo | Implementado |
 | 3 | Verdad comercial: cohortes agregadas, conciliación y memoria | Implementado en este incremento |
-| 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Pendiente de integración de origen |
+| 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Adaptador y contrato implementados; origen real pendiente |
 | 5 | Monitor SEO/GSC histórico por página y términos de estudio autorizados; priorización SEO local | Implementado (validación real pendiente) |
 | 6 | Relación Ads/SEO/landings y plan CRO por servicio | Implementado (validación real pendiente) |
-| 7 | Diseño de experimentos controlados y análisis de resultados | Pendiente |
-| 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Pendiente |
+| 7 | Diseño de experimentos controlados y análisis de resultados | Implementado; validación real pendiente |
+| 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Implementado; puerta de validación real pendiente |
 
 Paso 3: importación CSV/registro manual por fecha de primera solicitud,
 versiones, confirmación de huella, validación de embudos, cobertura, zona
@@ -203,3 +203,24 @@ verificar un cliente piloto con OAuth/GSC/GA4/Ads reales en solo lectura,
 probar interfaz, respaldo/restauración SQLite y flujo de autorización
 de propuestas sin efectuar mutaciones reales. La integración con main
 es una decisión separada del desarrollo de esta rama.
+
+## Sprint — cierre funcional y puerta de validación (sobre 83d95f8)
+
+- Paso 4: contrato de exportación comercial agregado, adaptador de lectura Supabase
+  con usuario autenticado de mínimo privilegio y vista RLS, CLI JSON y flujo de
+  vista previa/diff/confirmación en Seguimiento. Orígenes de Daniela, Borja y Diana
+  pendientes de conectar y verificar: no se inventan tablas de leads.
+- Paso 7: protocolos Search controlados preregistrados y borradores desde chat,
+  vinculación explícita de experimento nativo, métricas por brazo, estimación,
+  p-valor, margen, muestra, desfase, interferencias y alerta de gasto. Protección
+  local por campaña, captura periódica, nunca mutación nativa ni promoción
+  autónoma. La evidencia no descarta cambios externos ni equivale a clientes.
+- Paso 8: catálogo oficial de seis fuentes, huellas de contenido, detección de
+  cambios/errores/antigüedad, versiones y revisión explícita, herramientas de IA
+  de lectura, CLI, sin actualización autónoma de reglas. Extracción local de
+  PDF textual y DOCX a referencia revisable (sin OCR, no almacena archivo).
+  Copia cifrada con restauración autenticada a ruta nueva, inventario offline
+  y suite de regresión. Guía de integración `docs/PREFLIGHT.md`.
+- Verificación real, audiovisual de UI, conexión de orígenes, credenciales,
+  GAQL, OAuth, eventos, documentación viva y decisión de fusión a main: **pendientes**.
+  Se mantiene la rama y PR borrador hasta completar puerta de validación.

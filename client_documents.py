@@ -18,7 +18,7 @@ def _exists(d):
 def _safe(text):
     from context_service import sanitize
     text=sanitize(text)
-    for k in ('AI_LOCAL_API_KEY','AI_API_KEY','OPENROUTER_API_KEY','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GOOGLE_ADS_DEVELOPER_TOKEN'):
+    for k in ('AI_LOCAL_API_KEY','AI_API_KEY','OPENROUTER_API_KEY','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GOOGLE_ADS_DEVELOPER_TOKEN')+tuple(prefix+'_BUSINESS_SUPABASE_'+k for prefix in ('DANIELA','BORJA','DIANA') for k in ('PUBLISHABLE_KEY','ACCESS_TOKEN')):
         value=e.env(k)
         if len(value)>=8:text=text.replace(value,'[REDACTED_CREDENTIAL]')
     return text

@@ -1,0 +1,8 @@
+[
+ {"id":"ads-experiments","url":"https://developers.google.com/google-ads/api/docs/experiments/reporting","reviewed":"2026-12-21","summary":"Consulta el recurso experiment directamente para estadísticas y comparación de brazos. Preregistra una hipótesis; no confundir comparación antes/después con experimento controlado."},
+ {"id":"ads-v26","url":"https://developers.google.com/google-ads/api/fields/v26/experiment","reviewed":"2026-12-21","summary":"Usa campos seleccionables del recurso experiment y comprueba la versión efectiva de la API. Estadísticas ausentes no demuestran éxito."},
+ {"id":"ads-access","url":"https://developers.google.com/google-ads/api/docs/api-policy/access-levels","reviewed":"2026-12-21","summary":"El nivel de acceso de Google Cloud condiciona operaciones y funcionalidades; confirmar acceso real y cuotas antes de ampliar automatización."},
+ {"id":"ga4-schema","url":"https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema","reviewed":"2026-12-21","summary":"Verifica nombres y compatibilidad de dimensiones y métricas GA4; eventos y sesiones no equivalen a clientes confirmados."},
+ {"id":"gsc","url":"https://developers.google.com/webmaster-tools/v1/searchanalytics/query","reviewed":"2026-12-21","summary":"Consulta ventanas de datos finales cuando estén disponibles; los informes de Search Console no garantizan todas las filas. No imputar consultas ausentes como cero."},
+ {"id":"seo","url":"https://developers.google.com/search/docs/fundamentals/seo-starter-guide","reviewed":"2026-12-21","summary":"Prioriza contenido útil, estructura comprensible, accesibilidad e indexación; no hay garantía de posicionamiento."}
+]
