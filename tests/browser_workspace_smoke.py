@@ -25,7 +25,7 @@ def main():
         return response('Respuesta B')
     try:
         with patch.object(e,'request',side_effect=model),sync_playwright() as pw:
-            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True,args=['--no-sandbox'])
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,headless=True,args=['--no-sandbox'])
             page=browser.new_page(viewport={'width':1440,'height':1000})
             errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fx.port}/')
@@ -61,6 +61,19 @@ def main():
             card=page.locator('.doc-card').filter(has_text='Briefing fixture')
             card.locator('summary').click();card.get_by_role('button',name='Retirar acceso IA').click()
             expect(card).to_contain_text('Solo local')
+            # Validate the new operator declaration UI and account isolation.
+            page.locator('[data-page="settings"]').click()
+            expect(page.locator('#measured')).not_to_be_checked()
+            page.locator('#lead-actions').fill('customers/1111111111/conversionActions/99')
+            page.locator('#measured').check()
+            page.locator('#strategyForm').get_by_role('button',name='Guardar perfil').click()
+            expect(page.locator('#toast')).to_contain_text('Perfil guardado')
+            page.locator('[data-page="assistant"]').click()
+            expect(page.locator('.workspace-status')).to_contain_text('Medición declarada para automatización')
+            page.locator('#client').select_option('borja')
+            expect(page.locator('.workspace-status')).to_contain_text('Medición pendiente')
+            page.locator('#client').select_option('daniela')
+            expect(page.locator('.workspace-status')).to_contain_text('Medición declarada para automatización')
             page.set_viewport_size({'width':390,'height':844})
             expect(page.locator('#prompt')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Horizontal overflow on mobile'

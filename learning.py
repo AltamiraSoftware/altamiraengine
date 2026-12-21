@@ -46,7 +46,7 @@ def ensure(d):
 
 def _profile(c):
     p=o.profile(c)
-    keys=('verified_measurement','conversion_lag_days','min_clicks','target_cpa','lead_goal','ga4_property','gtm_account','gtm_container')
+    keys=('verified_measurement','approved_lead_actions','conversion_lag_days','min_clicks','target_cpa','lead_goal','ga4_property','gtm_account','gtm_container')
     return hashlib.sha256(json.dumps({k:p[k] for k in keys},sort_keys=True,default=str).encode()).hexdigest()
 
 def _cid(value):

@@ -1,10 +1,11 @@
 import os,copy,unittest
 from unittest.mock import patch
-import engine as e,optimization as o,assistant as ai
+import engine as e,optimization as o,assistant as ai,measurement_gate as mg
 CID='1234567890';BASE='customers/'+CID
 C={'id':'borja','name':'Borja','sector':'Fisioterapia','domain':'example.com','location':'Madrid','services':['Fisio'],'geo_ids':['1'],'monthly_cap':100,'target_cpa':10,'min_clicks':30}
 CAM=BASE+'/campaigns/10';GROUP=BASE+'/adGroups/11';KW=BASE+'/adGroupCriteria/11~20';BUD=BASE+'/campaignBudgets/50'
 INV={'campaign_config':[{'campaign':{'id':'10','resourceName':CAM,'status':'ENABLED','advertisingChannelType':'SEARCH','name':'Search','networkSettings':{'targetSearchNetwork':True}},'campaignBudget':{'resourceName':BUD,'amountMicros':'10000000','explicitlyShared':False}}],'groups':[{'campaign':{'id':'10'},'adGroup':{'id':'11','resourceName':GROUP,'status':'ENABLED'}}],'keyword_config':[{'campaign':{'id':'10'},'adGroup':{'id':'11'},'adGroupCriterion':{'resourceName':KW,'status':'ENABLED','negative':False,'keyword':{'text':'fisioterapia madrid','matchType':'PHRASE'}}}],'negatives':[],'ads':[]}
+def certified(c):return {**c,**mg.declare(c,[BASE+'/conversionActions/99'],True)}
 def plan(*acts):return {'title':'Test','objective':'Test','evaluation':'Compare','actions':[dict(a,reason='Evidence') for a in acts]}
 class Tests(unittest.TestCase):
  def setUp(self):
@@ -29,28 +30,29 @@ class Tests(unittest.TestCase):
         ads.assert_not_called()
  def test_auto_activation_requires_ready_inventory(self):
     inv=copy.deepcopy(INV);inv['campaign_config'][0]['campaign']['status']='PAUSED'
-    c=dict(C,monthly_cap=400,verified_measurement=True)
+    c=certified(dict(C,monthly_cap=400))
     p=plan({'type':'enable_campaign','target':CAM})
     with self.assertRaises(e.Problem):o.build(c,p,inv)
     inv['ads']=[{'campaign':{'id':'10'},'adGroup':{'id':'11'},'adGroupAd':{'resourceName':BASE+'/adGroupAds/11~1','status':'ENABLED','policySummary':{'approvalStatus':'APPROVED'}}}]
     self.assertEqual(o.build(c,p,inv)['operations'][0]['campaignOperation']['update']['status'],'ENABLED')
  def test_bidding_requires_verified_measurement_and_cap(self):
     p=plan({'type':'change_bidding','target':CAM,'strategy':'TARGET_CPA','target_cpa':9})
-    c=dict(C,monthly_cap=400,verified_measurement=True)
+    c=certified(dict(C,monthly_cap=400))
     self.assertEqual(o.build(c,p,INV)['operations'][0]['campaignOperation']['update']['targetCpa']['targetCpaMicros'],'9000000')
     with self.assertRaises(e.Problem):o.build(dict(c,verified_measurement=False),p,INV)
  def test_autonomous_preflight_valid_activation_and_budget_block(self):
     inv=copy.deepcopy(INV)
     cam=inv['campaign_config'][0]['campaign']
     cam.update(status='PAUSED',networkSettings={'targetGoogleSearch':True},geoTargetTypeSetting={'positiveGeoTargetType':'PRESENCE'})
-    c=dict(C,monthly_cap=1000,verified_measurement=True)
+    c=certified(dict(C,monthly_cap=1000))
     p=plan({'type':'enable_campaign','target':CAM})
     grant={'action':'enable_campaign','target':CAM,'customer':CID,'max_daily':'10'}
     def report(_c,kind):
-        if kind=='account':return [{'customer':{'currencyCode':'EUR','timeZone':'Europe/Madrid'}}]
-        return [{'conversionAction':{'status':'ENABLED','primaryForGoal':True,'category':'SUBMIT_LEAD_FORM'}}]
+        if kind=='account':return [{'customer':{'id':CID,'currencyCode':'EUR','timeZone':'Europe/Madrid'}}]
+        return [{'conversionAction':{'status':'ENABLED','primaryForGoal':True,'category':'SUBMIT_LEAD_FORM','origin':'WEBSITE','resourceName':BASE+'/conversionActions/99'}}]
     def read(_c,kind,*args):
-        if kind=='goals':return [{'campaignConversionGoal':{'campaign':CAM,'category':'SUBMIT_LEAD_FORM','biddable':True}}]
+        if kind=='goal_config':return [{'conversionGoalCampaignConfig':{'campaign':CAM,'goalConfigLevel':'CAMPAIGN'}}]
+        if kind=='goals':return [{'campaignConversionGoal':{'campaign':CAM,'category':'SUBMIT_LEAD_FORM','origin':'WEBSITE','biddable':True}}]
         return [{'campaign':{'id':'10'},'campaignCriterion':{'location':{'geoTargetConstant':'geoTargetConstants/1'}}}]
     with patch.object(e,'report',side_effect=report),patch.object(e,'query',return_value=[{'metrics':{'costMicros':'1000000'}}]),patch.object(o,'read',side_effect=read):
         self.assertIn('projected',o.autonomous_preflight(c,p,grant,inv))

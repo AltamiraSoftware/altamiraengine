@@ -62,7 +62,7 @@ class Workflow(unittest.TestCase):
     with patch.object(e,'client',return_value=c),patch.object(o,'check_landing',return_value={'status':404}),patch.object(e,'validate_remote') as val,patch.object(e,'apply_remote') as apply:
       self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[0],400)
       val.assert_not_called();apply.assert_not_called()
-    with patch.object(e,'client',return_value=c),patch.object(o,'check_landing',return_value={'status':200}),patch.object(e,'validate_remote',return_value={}) as val,patch.object(e,'apply_remote',return_value={}) as apply,patch.object(e,'report',return_value=[{'campaign':{'name':PLAN['name'],'status':'PAUSED'}}]):
+    with patch.object(e,'client',return_value=c),patch.object(o,'check_landing',return_value={'status':200}),patch.object(e,'validate_remote',return_value={}) as val,patch.object(e,'apply_remote',return_value={'mutateOperationResponses':[{'campaignResult':{'resourceName':'customers/1234567890/campaigns/12'}}]}) as apply,patch.object(e,'report',return_value=[{'campaign':{'id':'12','name':PLAN['name'],'status':'PAUSED'}}]):
       self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[1]['status'],'VERIFIED_PAUSED')
       self.assertEqual(self.req('/api/plans/validate-apply',{'id':p['id'],'confirm':PLAN['name']})[0],400)
       val.assert_called_once();apply.assert_called_once()

@@ -5,6 +5,7 @@ from decimal import Decimal
 from html.parser import HTMLParser
 import engine as e
 import measurement as measurement_api
+import measurement_gate as mg
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -16,6 +17,7 @@ QUERY={
  'locations':"SELECT campaign.id, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type = LOCATION AND campaign_criterion.status != REMOVED LIMIT 500",
  'goals':"SELECT campaign_conversion_goal.campaign, campaign_conversion_goal.category, campaign_conversion_goal.origin, campaign_conversion_goal.biddable FROM campaign_conversion_goal LIMIT 500",
  'assets':"SELECT campaign.id, campaign_asset.field_type, campaign_asset.status, asset.id, asset.name FROM campaign_asset WHERE campaign_asset.status != REMOVED LIMIT 500",
+ 'goal_config':"SELECT conversion_goal_campaign_config.campaign, conversion_goal_campaign_config.goal_config_level, conversion_goal_campaign_config.custom_conversion_goal FROM conversion_goal_campaign_config LIMIT 500",
  'account_goals':"SELECT customer_conversion_goal.category, customer_conversion_goal.origin, customer_conversion_goal.biddable FROM customer_conversion_goal LIMIT 100",
 }
 
@@ -52,7 +54,7 @@ def profile(c):
       'fisioterapia':'Priorizar intención transaccional local; comprobar modalidad, precio, disponibilidad y zona de servicio.',
       'coaching':'Alinear intención, servicio y landing; distinguir solicitudes de clics de contacto. Evitar promesas garantizadas.'
     }
-    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':bool(c.get('verified_measurement',False)),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container','')}
+    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c),'approved_lead_actions':c.get('approved_lead_actions',[]),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container','')}
 
 def diagnosis(c,days=30):
     p=profile(c); lag=p['conversion_lag_days']; data={};errors={}
@@ -284,9 +286,9 @@ def autonomous_preflight(c,p,grant,inv):
     a=p['actions'][0];t=a['type']
     if t not in ('enable_campaign','change_bidding') or grant['action']!=t or grant['target']!=a['target']:raise e.Problem('Sin autorización autónoma específica.')
     if grant['customer']!=e.customer(c):raise e.Problem('Cuenta distinta a la autorizada.')
-    if not profile(c)['verified_measurement']:raise e.Problem('Medición no verificada.')
+    if not mg.ready(c):raise e.Problem('Medición no confirmada para automatización: revisa las acciones Ads de lead real en el perfil.')
     acc=e.report(c,'account')
-    if not acc or acc[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
+    if len(acc)!=1 or str(acc[0].get('customer',{}).get('id'))!=e.customer(c) or acc[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     row=next((x for x in inv['campaign_config'] if x['campaign']['resourceName']==a['target']),None)
     if not row:raise e.Problem('Campaña no encontrada.')
     if row['campaignBudget'].get('explicitlyShared') is not False:raise e.Problem('Presupuesto compartido o desconocido; autonomía bloqueada.')
@@ -304,15 +306,8 @@ def autonomous_preflight(c,p,grant,inv):
     spent=Decimal(cost[0].get('metrics',{}).get('costMicros',0) if cost else 0)/1000000
     projected=spent+Decimal(exposure['daily'])*Decimal((next_month-today).days+1)
     if projected>Decimal(exposure['cap']):raise e.Problem('Gasto acumulado más proyección conservadora supera techo mensual.')
-    primary=e.report(c,'conversions')
-    if len(primary)>=100 or not any(r.get('conversionAction',{}).get('status')=='ENABLED' and r['conversionAction'].get('primaryForGoal') for r in primary):raise e.Problem('Acción de conversión primaria no confirmada.')
-    # Check live location targeting rather than blindly resuming an old campaign.
     cid=str(row['campaign']['id'])
-    goals=read(c,'goals')
-    if len(goals)>=500:raise e.Problem('Objetivos de campaña posiblemente truncados.')
-    biddable={r['campaignConversionGoal'].get('category') for r in goals if r.get('campaignConversionGoal',{}).get('campaign')==a['target'] and r['campaignConversionGoal'].get('biddable')}
-    primary_categories={r['conversionAction'].get('category') for r in primary if r.get('conversionAction',{}).get('primaryForGoal') and r['conversionAction'].get('status')=='ENABLED'}
-    if not biddable or not biddable<=primary_categories:raise e.Problem('Objetivos pujables de campaña no confirmados contra conversiones primarias.')
+    measurement=mg.check(c,a['target'],read)
     if t=='enable_campaign':
         locations=read(c,'locations')
         actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if str(r['campaign']['id'])==cid and not r['campaignCriterion'].get('negative')}
@@ -327,12 +322,21 @@ def autonomous_preflight(c,p,grant,inv):
         rows=read(c,'campaign_performance',30,lag)
         if len(rows)>=500:raise e.Problem('Muestra de rendimiento truncada.')
         m=metrics([r for r in rows if str(r['campaign']['id'])==cid])
+        # Historical aggregates may include old page_view goals. Use only
+        # conversions attributed to currently verified biddable lead actions.
+        breakdown=read(c,'conversion_breakdown',30,lag)
+        if len(breakdown)>=500:raise e.Problem('Desglose de conversiones posiblemente truncado.')
+        verified=set(measurement['approved_actions'])
+        lead_count=sum(float(r.get('metrics',{}).get('conversions',0) or 0) for r in breakdown
+                       if str(r.get('campaign',{}).get('id'))==cid and r.get('segments',{}).get('conversionAction') in verified)
+        if not math.isfinite(lead_count) or lead_count<0:raise e.Problem('Recuento de leads inválido.')
+        m['conversions']=lead_count;m['cpa']=round(m['cost']/lead_count,2) if lead_count else None
         if m['conversions']<30 or m['clicks']<profile(c)['min_clicks'] or not m['cpa']:raise e.Problem('Muestra insuficiente para cambios autónomos de puja (regla local: 30 conversiones maduras).')
         if a['strategy']=='TARGET_CPA':
             target=Decimal(a['target_cpa']);actual=Decimal(str(m['cpa']))
             if not actual*Decimal('.8')<=target<=actual*Decimal('1.2'):raise e.Problem('CPA propuesto fuera de ±20% del CPA histórico.')
         if m['cpa']>float(c['target_cpa'])*1.2:raise e.Problem('CPA histórico demasiado alejado del objetivo; revisión humana.')
-    return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected)}
+    return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected),'measurement':measurement}
 
 def validate(c,p):
     for url in {x['landing'] for x in p.get('actions',[]) if x.get('type')=='add_rsa'}:
@@ -345,8 +349,10 @@ def execute(c,p,stamp,*,budget_consent=False):
     if any(x['type']=='increase_budget' for x in p.get('actions',[])) and budget_consent is not True:raise e.Problem('Aumento de presupuesto exige consentimiento explícito.')
     a=validate(c,p)
     if a['fingerprint']!=stamp:raise e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')
+    for action in p.get('actions',[]):
+        if action['type'] in ('enable_campaign','change_bidding'):mg.check(c,action['target'],read)
     account=e.report(c,'account')
-    if not account or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
+    if len(account)!=1 or str(account[0].get('customer',{}).get('id'))!=e.customer(c) or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     return e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':False,'responseContentType':'MUTABLE_RESOURCE'})
 
 def verify(c,p,response):
@@ -370,9 +376,16 @@ def verify(c,p,response):
         else:
             result=results[i] if i<len(results) else {};rn=next((v.get('resourceName') for v in result.values() if isinstance(v,dict) and v.get('resourceName')),None)
             item=indexed.get(rn,{})
-            if t in ('reduce_budget','increase_budget'):ok=bool(item) and Decimal(item.get('amountMicros','-1'))==Decimal(a['daily_eur'])*1000000
-            elif t=='add_rsa':ok=item.get('status')=='PAUSED' and a['landing'] in item.get('ad',{}).get('finalUrls',[])
-            else:ok=bool(item) and item.get('keyword',{}).get('text','').casefold()==a['text'].casefold() and item.get('keyword',{}).get('matchType')==a['match'] and (t=='add_negative' or item.get('status')=='PAUSED')
+            if t in ('reduce_budget','increase_budget'):
+                budget=next((r.get('campaignBudget',{}) for r in inv['campaign_config'] if r['campaign'].get('resourceName')==target),{})
+                ok=bool(item) and rn==budget.get('resourceName') and Decimal(item.get('amountMicros','-1'))==Decimal(a['daily_eur'])*1000000
+            elif t=='add_rsa':
+                ad=item.get('ad',{});rsa=ad.get('responsiveSearchAd',{})
+                group_prefix=target.replace('/adGroups/','/adGroupAds/')+'~'
+                ok=bool(rn and rn.startswith(group_prefix)) and item.get('status')=='PAUSED' and ad.get('finalUrls',[])==[a['landing']] and sorted(x.get('text','') for x in rsa.get('headlines',[]))==sorted(a['headlines']) and sorted(x.get('text','') for x in rsa.get('descriptions',[]))==sorted(a['descriptions'])
+            else:
+                prefix=target.replace('/campaigns/','/campaignCriteria/')+'~' if t=='add_negative' else target.replace('/adGroups/','/adGroupCriteria/')+'~'
+                ok=bool(item and rn and rn.startswith(prefix)) and item.get('keyword',{}).get('text','').casefold()==a['text'].casefold() and item.get('keyword',{}).get('matchType')==a['match'] and (t=='add_negative' or item.get('status')=='PAUSED')
         checks.append({'type':t,'target':target,'verified':bool(ok)})
     return {'checks':checks,'all_verified':all(x['verified'] for x in checks)}
 def ga4(c,days):

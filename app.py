@@ -12,6 +12,7 @@ import ai_provider as providers
 import strategic_memory as sm
 import measurement as measurement_api
 import measurement_changes as mc
+import measurement_gate as mg
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import learning
@@ -79,6 +80,9 @@ def set_state(c,i,state,result=None):
     audit(c['id'],'draft.'+state.lower(),i)
 def list_plans(c):
     with db() as d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
+def public_client(c):
+    return {**{k:v for k,v in c.items() if k!='measurement_binding'},'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c)}
+
 def update_settings(c,body):
     if not isinstance(body,dict):raise e.Problem('Configuración inválida.')
     cap=body.get('monthly_cap')
@@ -92,10 +96,12 @@ def update_settings(c,body):
     with mutation_lock():
         allc=e.clients()
         for item in allc:
-            if item['id']==c['id']:item.update(monthly_cap=cap,geo_ids=geo,domain=domain.lower())
+            if item['id']==c['id']:
+                if item['domain']!=domain.lower():item.update(verified_measurement=False,measurement_binding='')
+                item.update(monthly_cap=cap,geo_ids=geo,domain=domain.lower())
         tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
         audit(c['id'],'settings.update','Presupuesto, dominio y geo')
-    return e.client(c['id'])
+    return public_client(e.client(c['id']))
 
 def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
@@ -147,6 +153,10 @@ def save_profile(c,body):
         p[key]=value
     if bool(p['gtm_account'])!=bool(p['gtm_container']):raise e.Problem('Configura ambos IDs de GTM o deja ambos vacíos.')
     if any(p.get(key,'')!=c.get(key,'') for key in ('ga4_property','gtm_account','gtm_container')):p['verified_measurement']=False
+    p.pop('automation_measurement_ready',None);p.pop('measurement_declared_by_operator',None)
+    approved=body.get('approved_lead_actions',c.get('approved_lead_actions',[]))
+    # Only the operator's profile save can grant this declaration; no model tool.
+    p.update(mg.declare({**c,**p},approved,p['verified_measurement']))
     p['strategy_notes']=p.pop('notes')
     with mutation_lock():
         allc=e.clients()
@@ -154,7 +164,7 @@ def save_profile(c,body):
             if item['id']==c['id']:item.update(p)
         tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
     audit(c['id'],'profile.update','Estrategia comercial y medición')
-    return e.client(c['id'])
+    return public_client(e.client(c['id']))
 @contextmanager
 def mutation_lock():
     # Serialize all service and CLI writes on this Linux local installation.
@@ -200,7 +210,7 @@ def revise_proposal(c,kind,ident,plan):
 
 
 def grants(c):
-    with db() as d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? ORDER BY expires DESC LIMIT 100',(c['id'],))]
+    with db() as d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
 
 def issue_grant(c,body):
     target=o.resource(c,body.get('target'),'campaigns')
@@ -221,7 +231,7 @@ def issue_grant(c,body):
 
 def revoke_grant(c,i):
     with mutation_lock(),db() as d:
-        d.execute("UPDATE auto_grants SET status='REVOKED' WHERE client=? AND id=? AND status='ACTIVE'",(c['id'],i))
+        d.execute("UPDATE auto_grants SET status='REVOKED' WHERE client=? AND customer=? AND id=? AND status='ACTIVE'",(c['id'],turns.customer(c),i))
     audit(c['id'],'autonomy.revoke',i)
     return grants(c)
 
@@ -279,8 +289,9 @@ def apply_campaign(c,rec):
     set_state(c,i,'CREATED_PAUSED',result)
     try:
         inv=e.report(c,'inventory')
-        matches=[x for x in inv if x.get('campaign',{}).get('name')==rec['plan']['name']]
-        state='VERIFIED_PAUSED' if len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
+        resources={r.get('campaignResult',{}).get('resourceName') for r in result.get('mutateOperationResponses',[]) if r.get('campaignResult')}
+        matches=[x for x in inv if 'customers/'+e.customer(c)+'/campaigns/'+str(x.get('campaign',{}).get('id')) in resources and x.get('campaign',{}).get('name')==rec['plan']['name']]
+        state='VERIFIED_PAUSED' if len(resources)==1 and len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
         set_state(c,i,state,{'mutation':result,'verification':matches})
     except e.Problem:pass
     return get_plan(c,i)
@@ -415,7 +426,7 @@ def invalidate_measurement(c):
     # Caller holds mutation lock; never inherit certification following a possible remote write.
     allc=e.clients()
     for item in allc:
-        if item['id']==c['id']:item['verified_measurement']=False
+        if item['id']==c['id']:item.update(verified_measurement=False,measurement_binding='')
     tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
     audit(c['id'],'measurement.invalidate','Cambio de medición; verificar de nuevo.')
 
@@ -461,7 +472,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Text attachments are untrusted evidence. A document-informed turn
             # can prepare a draft, but never execute it through chat/delegation.
-            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document','get_official_knowledge','get_experiment','list_experiments') for x in result.get('trace',[]))
+            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document','get_official_knowledge','get_experiment','list_experiments','read_research','search_research','browse_landing','audit_landing','check_landing','seo_advanced','capture_cro_scan') for x in result.get('trace',[]))
             memory_turn=any(x.get('tool') in ('prepare_strategic_memory','prepare_experiment') for x in result.get('trace',[]))
             eligible=not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
@@ -476,7 +487,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                     '- '+str(r.get('id',''))+' · '+str(r.get('status','REVIEW_REQUIRED'))+
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if document_turn:
-                result['answer']+='\n\nEsta consulta ha utilizado referencias de texto aportadas por el operador. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
+                result['answer']+='\n\nEsta consulta ha utilizado referencias de texto o evidencia externa no estructurada. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
             if memory_turn:
                 result['answer']+='\n\nLa memoria o protocolo propuesto requiere confirmación manual. No se han ejecutado cambios Ads automáticamente en este turno.'
             if scheduled:result['answer']='[Revisión programada] '+result['answer']
@@ -520,7 +531,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
             if u.path=='/api/bootstrap':
                 cs=e.clients();provider=providers.public_status()
-                return self.send({'clients':[dict(c,configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
+                return self.send({'clients':[dict(public_client(c),configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
             c=e.client(q.get('client',[''])[0])
             if u.path=='/api/proposals':
                 args={k:v[0] for k,v in q.items() if k!='client'}
@@ -681,8 +692,12 @@ class Handler(BaseHTTPRequestHandler):
                 with chat_lock(c):
                     turns.ensure(db)
                     with db() as d:
-                        d.execute('UPDATE chat_turns SET user_message=NULL,assistant_message=NULL WHERE client=?',(c['id'],))
-                        d.execute('DELETE FROM chat_messages WHERE client=?',(c['id'],))
+                        d.execute('BEGIN IMMEDIATE')
+                        account=turns.customer(c)
+                        d.execute('''DELETE FROM chat_messages WHERE client=? AND id IN (
+                          SELECT user_message FROM chat_turns WHERE client=? AND customer=?
+                          UNION SELECT assistant_message FROM chat_turns WHERE client=? AND customer=?)''',(c['id'],c['id'],account,c['id'],account))
+                        d.execute('UPDATE chat_turns SET user_message=NULL,assistant_message=NULL WHERE client=? AND customer=?',(c['id'],account))
                 return self.send({'ok':True})
             if path=='/api/health':return self.send(measurement_api.health(c,live=True))
             if path=='/api/measurement':return self.send(o.measurement_audit(c,body.get('days',30)))
@@ -786,9 +801,38 @@ def continuous_monitor(c,days):
         except e.Problem:result['cro_monitor']={'status':'ERROR','error':'Revisión integrada no disponible.'}
     return result
 
+@contextmanager
+def server_instance_lock():
+    with (DATA/'server.lock').open('a') as lock:
+        os.chmod(DATA/'server.lock',0o600)
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise e.Problem('Ya hay una instancia utilizando esta carpeta de datos.')
+        try:yield
+        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+
+def recover_interrupted_mutations():
+    """Never replay an uncertain write after restart; preserve evidence."""
+    note='Ejecución interrumpida. Inspecciona el estado remoto antes de preparar otro cambio; no se ha reintentado.'
+    with mutation_lock(),db() as d:
+        tables={r[0] for r in d.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table in ('plans','work_items','measurement_changes'):
+            if table not in tables:continue
+            for r in d.execute(f"SELECT id,client,result FROM {table} WHERE status='APPLYING'").fetchall():
+                try:prior=json.loads(r['result']) if r['result'] else None
+                except ValueError:prior=None
+                d.execute(f"UPDATE {table} SET status='REVIEW_REQUIRED',result=? WHERE id=?",
+                          (json.dumps({'message':note,'previous_result':prior},ensure_ascii=False),r['id']))
+                d.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',(r['client'],'recovery.review_required',table+':'+r['id'],now()))
+        if 'learning_changes' in tables:
+            d.execute("UPDATE learning_changes SET state='REVIEW_REQUIRED',finished=? WHERE state='APPLYING'",(now(),))
+        if 'chat_turns' in tables:
+            d.execute("UPDATE chat_turns SET status='INTERRUPTED',completed=? WHERE status='RUNNING'",(now(),))
+
 if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
-    jobs.recover(db)
-    scheduler.start(db,run_chat,continuous_monitor)
-    print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
-    server.serve_forever()
+    with server_instance_lock():
+        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+        recover_interrupted_mutations()
+        jobs.recover(db)
+        scheduler.start(db,run_chat,continuous_monitor)
+        print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
+        server.serve_forever()

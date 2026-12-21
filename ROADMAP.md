@@ -224,3 +224,11 @@ es una decisión separada del desarrollo de esta rama.
 - Verificación real, audiovisual de UI, conexión de orígenes, credenciales,
   GAQL, OAuth, eventos, documentación viva y decisión de fusión a main: **pendientes**.
   Se mantiene la rama y PR borrador hasta completar puerta de validación.
+
+## Sprint — cierre QA y controles previos al piloto
+
+Refuerzo de medición por acción Ads de lead, objetivos por campaña y desglose
+histórico; aislamiento de cuenta, recuperación sin replay, verificación de
+recursos mutados y revisión individual de propuestas basadas en referencias
+externas. Guía reproducible: `docs/QA_RELEASE.md`. El piloto real y el smoke
+visual en Chromium siguen siendo puertas de aceptación antes del merge.

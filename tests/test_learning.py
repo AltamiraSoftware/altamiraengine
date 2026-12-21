@@ -9,6 +9,7 @@ import optimization as o
 import learning as l
 import scheduler
 import test_context_integration as integration
+import measurement_gate as mg
 
 AT=datetime(2026,12,21,12,tzinfo=timezone.utc)
 CID='1234567890'
@@ -21,7 +22,8 @@ class LearningHTTP(unittest.TestCase):
         self.fixture=integration.ContextHTTP();self.fixture.setUp();self.addCleanup(self.fixture.tearDown)
         self.req=self.fixture.req
         self.c=self.fixture.clients[0]
-        self.c.update(verified_measurement=True,target_cpa=10,min_clicks=30,conversion_lag_days=3)
+        self.c.update(target_cpa=10,min_clicks=30,conversion_lag_days=3)
+        self.c.update(mg.declare(self.c,['customers/1111111111/conversionActions/99'],True))
         self.report_patch=patch.object(e,'report',return_value=[{'customer':{'id':'1111111111','currencyCode':'EUR','timeZone':'Europe/Madrid'}}])
         self.report=self.report_patch.start();self.addCleanup(self.report_patch.stop)
         self.now_patch=patch.object(l,'now',return_value=AT)

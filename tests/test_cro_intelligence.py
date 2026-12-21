@@ -8,6 +8,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 from unittest.mock import patch
 import engine as e
+import measurement_gate as mg
 import optimization as o
 import cro_intelligence as cro
 from context_service import ContextService
@@ -27,6 +28,7 @@ class CROTests(unittest.TestCase):
         self.queries=[];self.remote=[]
         self.addCleanup(patch.stopall)
         patch.object(e,'env',side_effect=lambda k:self.accounts.get(k,'')).start()
+        self.c.update(mg.declare(self.c,['customers/1111111111/conversionActions/99'],True))
         patch.object(e,'client',side_effect=lambda c:self.c if c=='alpha' else {**self.c,'id':c}).start()
         patch.object(e,'report',return_value=[{'customer':{'id':'1111111111','currencyCode':'EUR','timeZone':'Europe/Madrid'}}]).start()
         self.query=patch.object(e,'query',side_effect=self.ads).start()

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 import app,business_sources as sources,experiments as exp,knowledge,backup,engine as e,learning
 import test_context_integration as integration
+import measurement_gate as mg
 from test_business import daily
 
 AT=datetime(2026,12,21,12,tzinfo=timezone.utc)
@@ -22,7 +23,8 @@ class FinalSprintHTTP(unittest.TestCase):
     def setUp(self):
         self.fixture=integration.ContextHTTP();self.fixture.setUp();self.addCleanup(self.fixture.tearDown)
         self.req=self.fixture.req;self.c=self.fixture.clients[0]
-        self.c.update(verified_measurement=True,conversion_lag_days=3)
+        self.c.update(conversion_lag_days=3)
+        self.c.update(mg.declare(self.c,['customers/1111111111/conversionActions/99'],True))
         p=patch.object(learning,'now',return_value=AT);self.clock=p.start();self.addCleanup(p.stop)
         p=patch.object(e,'report',return_value=[{'customer':{'id':'1111111111','currencyCode':'EUR','timeZone':'Europe/Madrid'}}]);p.start();self.addCleanup(p.stop)
     def test_chat_proposes_without_protection_until_human_registers(self):
