@@ -149,3 +149,24 @@ Implementado sobre 4712e89:
 Pendiente: validación con credenciales y navegador reales, experimentos
 controlados, conciliación con leads confirmados, seguimiento continuo SEO/GSC,
 actualización versionada de documentación oficial e importación PDF/DOCX.
+
+## Sprint — inteligencia comercial integrada (sobre 49dc521)
+
+| Paso | Objetivo | Estado |
+|---|---|---|
+| 1 | Memoria estratégica independiente de IA y proveedores locales | Implementado |
+| 2 | Oportunidades Ads, diario de cambios y seguimiento continuo | Implementado |
+| 3 | Verdad comercial: cohortes agregadas, conciliación y memoria | Implementado en este incremento |
+| 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Pendiente de integración de origen |
+| 5 | Monitor SEO/GSC histórico por página y consulta; priorización SEO local | Pendiente |
+| 6 | Relación Ads/SEO/landings y plan CRO por servicio | Pendiente |
+| 7 | Diseño de experimentos controlados y análisis de resultados | Pendiente |
+| 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Pendiente |
+
+Paso 3: importación CSV/registro manual por fecha de primera solicitud,
+versiones, confirmación de huella, validación de embudos, cobertura, zona
+horaria y atribución. Reconciliación con las ventanas de Ads existentes y
+revisiones programadas; lectura desde el asistente y referencias de memoria.
+No se almacenan registros individuales ni se suben conversiones offline.
+Métricas por periodo descriptivas, no atribución individual; datos reales y
+validación de interfaz siguen pendientes.

@@ -87,3 +87,10 @@
 #workspace-learning .approval-card h4{margin:8px 0 4px;overflow-wrap:anywhere}
 #workspace-learning .approval-card{margin:8px 0}
 #workspace-learning h3{margin-top:16px}
+.biz-funnel,.biz-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.biz-funnel>div{padding:10px;border:1px solid var(--border);border-radius:8px;display:grid;gap:4px;min-width:0}
+.biz-funnel small{color:var(--muted);overflow-wrap:anywhere}
+.biz-window{padding:12px 0;border-bottom:1px solid var(--border)}
+.biz-preview-list{max-height:300px;overflow:auto}
+.biz-preview-list details{padding:6px 0}
+.biz-entry [hidden]{display:none}

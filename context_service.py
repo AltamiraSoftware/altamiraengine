@@ -178,6 +178,9 @@ TOOLS = [
     e.tool('get_learning_evidence','Recupera evidencia de oportunidades o seguimiento del cambio por ID; permite paginar campañas.',
            {**_PAGE,'kind':{'type':'string','enum':['scans','changes']},'evidence_id':_ID,
             'dataset':{'type':'string','enum':['opportunities','current_campaigns','previous_campaigns','comparisons']}},['kind','evidence_id']),
+    e.tool('list_business_comparisons','Conciliaciones agregadas de cohortes comerciales y Ads; no atribución individual ni permiso.',{**_PAGE},[]),
+    e.tool('get_business_comparison','Consulta una conciliación local por ID, con cobertura, embudos y cuenta Ads.',{'comparison_id':_ID},['comparison_id']),
+    e.tool('list_business_days','Cohortes diarias agregadas declaradas por operador; no datos individuales.',{**_PAGE},[]),
     e.tool('get_client_context', 'Perfil comercial del cliente seleccionado.', {}, []),
     e.tool('search_research', 'Busca solo columnas normalizadas del estudio local.',
            {**_PAGE, 'query': {'type': 'string'},
@@ -384,6 +387,11 @@ class ContextService:
         if name == 'get_client_document':
             import client_documents as docs
             return docs.get(self.db,self.c,args['document_id'],args.get('offset',0),ai=True)
+        if name in ('list_business_comparisons','get_business_comparison','list_business_days'):
+            import business
+            if name=='get_business_comparison':return business.get(self.db,self.c,args['comparison_id'])
+            if name=='list_business_days':return _page(business.daily(self.db,self.c,100),args,'business_daily')
+            return _page([business.compact(r) for r in business.comparisons(self.db,self.c,100)],args,'business_comparisons')
         if name in ('list_learning_evidence','get_learning_evidence'):
             import learning
             kind=args['kind']
@@ -501,6 +509,8 @@ class ContextService:
         import client_documents as docs
         import strategic_memory as sm
         import learning
+        import business
+        commercial_summary=business.summary(self.db,self.c)
         learning_summary=learning.summary(self.db,self.c,compact=True)
         shared_docs = docs.list_docs(self.db,self.c,ai=True)
         pending_page = _page(pending, {'limit': 5}, 'plans+work_items')
@@ -510,7 +520,9 @@ class ContextService:
             references.append({k:learning_summary['latest'][k] for k in ('id','kind','status','created','period')})
         for change in learning_summary['recent_changes'][:3]:
             references.append({k:change[k] for k in ('id','kind','status','created')})
-        return sanitize({'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
+        if commercial_summary['latest']:
+            references.append({k:commercial_summary['latest'][k] for k in ('id','kind','status','created')})
+        return sanitize({'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
                          'references': references,
                          'client_context': self.query('get_client_context'),
                          'delegations': delegations,

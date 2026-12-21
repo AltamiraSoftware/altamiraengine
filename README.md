@@ -514,3 +514,78 @@ desde el panel. No se instala ningún cron automáticamente.
 Referencias oficiales: [informes de conversión Ads API](https://developers.google.com/google-ads/api/docs/conversions/reporting),
 [medición de Smart Bidding](https://support.google.com/google-ads/answer/6268633),
 [preguntas frecuentes de pujas y aprendizaje](https://support.google.com/google-ads/faq/10286469).
+
+## Resultados comerciales: conciliación con solicitudes reales
+
+En **Asistente → Seguimiento → Resultados comerciales** registra una cohorte
+diaria manual o importa un CSV UTF-8 con agregados. Se puede usar una
+exportación de CRM o un consolidado previo de formulario, WhatsApp, Doctoralia
+y otros canales; la consolidación y desduplicación deben hacerse en origen.
+No se importa un registro por paciente/persona: el sistema solo admite números,
+fechas y estados enumerados. Rechaza columnas desconocidas, datos individuales,
+filas duplicadas, fechas futuras y embudos incoherentes.
+
+Cada día es la fecha de la **primera solicitud**; las etapas posteriores
+son acumuladas de esa misma cohorte, aunque la cita o contratación ocurra días
+después. Actualiza la fecha original al conocer una nueva etapa. Completa
+significa que todos los canales están consolidados; cerrada significa que
+el operador ha cerrado el seguimiento de esa cohorte. Para los días completos
+sin solicitudes registra explícitamente los ceros. No registres hoy como día
+completo. Cada cliente y Customer ID mantienen sus versiones por separado.
+Confirma la zona horaria IANA de las fechas (la interfaz propone Europe/Madrid).
+
+Ejemplo ficticio de CSV, delimitado por punto y coma:
+```csv
+fecha;solicitudes;cualificadas;citas;nuevos clientes;solicitudes ads;cualificadas ads;citas ads;clientes ads;cobertura;atribucion;cohorte
+2026-12-01;4;3;2;1;2;2;1;1;completa;completa;cerrada
+2026-12-02;0;0;0;0;0;0;0;0;completa;completa;cerrada
+2026-12-03;3;1;0;0;;;;;completa;desconocida;abierta
+```
+Las cuatro columnas Ads representan un subconjunto del total, no conversiones
+de Google Ads. Solo marca atribución completa si sabes qué solicitudes de ese
+día corresponden a Google Ads; déjalas vacías si no se conocen. Los encabezados
+admiten alias en español/inglés, mayúsculas y acentos, y delimitadores coma,
+punto y coma o tabulador. La vista previa muestra nuevas filas, revisiones y
+duplicados sin guardar. La confirmación exacta incorpora una huella de la vista
+previa y las versiones actuales; cambios concurrentes obligan a previsualizar
+de nuevo. Las correcciones crean versiones y conservan el historial.
+
+### Automatización de importaciones
+
+Un exportador externo puede producir ese CSV agregado. El importador local
+no accede a pacientes, Google ni modelos de IA:
+```bash
+python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated
+# Tras revisar la salida, usa la huella exacta devuelta:
+python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated --commit HUELLA --reviewed
+```
+Las mismas operaciones de vista previa y confirmación están disponibles en
+`POST /api/business/preview` y `POST /api/business/commit` desde el panel
+local autenticado. No se conectan automáticamente CRM o proveedores externos
+hasta definir un exportador autorizado de agregados.
+
+### Comparación y contexto IA
+
+Selecciona una captura completa de oportunidades Ads y pulsa **Conciliar de
+nuevo**. También se reconcilian automáticamente las capturas completas
+programadas (o CLI de aprendizaje) si hay cohortes registradas. Se reutilizan
+los informes Ads existentes, sin nuevas operaciones de Google. Se guardan
+versiones de las cohortes referenciadas; si llegan correcciones se señala la
+conciliación anterior como desactualizada, sin sobrescribirla. Puedes crear
+una nueva conciliación contra la misma captura. El asistente tiene herramientas
+de lectura de cohortes y comparaciones, y la memoria puede citar una
+conciliación completa vigente. No se envían CSV originales a la IA.
+
+Solo con cobertura diaria completa, zona horaria coincidente y atribución
+conocida se muestran los costes orientativos por solicitud Ads. Las etapas
+posteriores requieren cohortes cerradas. Ausencia de filas Ads, recuento
+insuficiente o cobertura incompleta generan valores no disponibles, no cero.
+La división del gasto publicitario del periodo por solicitudes atribuidas
+del mismo intervalo es descriptiva; no enlaza clics con solicitudes y no
+certifica CPA ni medición (las conversiones Ads pueden usar fecha de interacción).
+El servicio no carga conversiones offline, no modifica objetivos ni concede
+permisos publicitarios.
+
+Referencias: [objetivos de leads cualificados y convertidos](https://support.google.com/google-ads/answer/11459091),
+[buenas prácticas de captación de leads](https://support.google.com/google-ads/answer/13489421),
+[métricas Ads API](https://developers.google.com/google-ads/api/fields/v26/metrics).

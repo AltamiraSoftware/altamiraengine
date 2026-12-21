@@ -336,6 +336,14 @@ def _evaluate(db,c,tz,today,cache,account,binding):
         result.append(outcome)
     return result
 
+def _attach_business(db,c,scan):
+    import business
+    try:
+        comp=business.capture_if_available(db,c,scan)
+        if comp:scan['business_comparison']={'id':comp['id'],'status':comp['status']}
+    except e.Problem as ex:scan['business_comparison']={'status':'ERROR','error':_safe(str(ex))[:300]}
+    return scan
+
 def scan(db,c,days=14,*,at=None):
     if type(days)!=int or days not in (7,14,28):raise e.Problem('Usa 7, 14 o 28 días de comparación.')
     account=scope(c);binding=_profile(c);p=o.profile(c)
@@ -347,7 +355,7 @@ def scan(db,c,days=14,*,at=None):
         with closing(db()) as d,d:
             ensure(d)
             existing=d.execute("SELECT * FROM learning_scans WHERE client=? AND customer=? AND day=? AND days=? AND profile=?",(*account,today.isoformat(),days,binding)).fetchone()
-        if existing and existing['status']=='COMPLETE':return _row(existing)
+        if existing and existing['status']=='COMPLETE':return _attach_business(db,c,_row(existing))
         errors={};a=b={};cache={}
         for name,period in (('current',current),('previous',previous)):
             try:cache[tuple(period)]=_report(c,period)
@@ -366,4 +374,4 @@ def scan(db,c,days=14,*,at=None):
             d.execute('INSERT INTO learning_scans VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(client,customer,day,days,profile) DO UPDATE SET created=excluded.created,status=excluded.status,result=excluded.result',
                       (ident,*account,now().isoformat(),today.isoformat(),days,binding,status,json.dumps(_safe(data),ensure_ascii=False)))
             row=d.execute("SELECT * FROM learning_scans WHERE client=? AND customer=? AND day=? AND days=? AND profile=?",(*account,today.isoformat(),days,binding)).fetchone()
-        return _row(row)
+        return _attach_business(db,c,_row(row))

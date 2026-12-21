@@ -15,6 +15,7 @@ import measurement_changes as mc
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import learning
+import business
 import scheduler
 import client_documents as docs
 import hashlib
@@ -515,6 +516,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(ProposalService(db,c).list(args))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
+            if u.path=='/api/business':return self.send({'summary':business.summary(db,c),'days':business.daily(db,c),'comparisons':[business.compact(r) for r in business.comparisons(db,c)]})
+            if u.path=='/api/business/get':return self.send(business.get(db,c,q.get('id',[''])[0]))
+            if u.path=='/api/business/versions':return self.send({'items':business.versions(db,c,q.get('day',[''])[0])})
             if u.path=='/api/learning':return self.send(learning.summary(db,c))
             if u.path=='/api/learning/history':return self.send({'items':[learning._summary(r,'scans') for r in learning.list_items(db,c,'scans',10)]})
             if u.path=='/api/learning/get':return self.send(learning.get(db,c,q.get('kind',[''])[0],q.get('id',[''])[0]))
@@ -556,6 +560,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=500000:raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
+            if path=='/api/business/preview':return self.send(business.preview(db,c,{k:v for k,v in body.items() if k!='client'}))
+            if path=='/api/business/commit':
+                with mutation_lock():
+                    c=e.client(c['id'])
+                    return self.send(business.commit(db,c,{k:v for k,v in body.items() if k!='client'}))
+            if path=='/api/business/reconcile':return self.send(business.reconcile(db,c,body.get('scan_id')))
             if path=='/api/learning/scan':return self.send(learning.scan(db,c,body.get('days',14)))
             if path=='/api/learning/review':
                 with mutation_lock():
@@ -695,7 +705,7 @@ def continuous_monitor(c,days):
     result=sem.monitor(c,days)
     try:
         scan=learning.scan(db,c,7 if days<=7 else 14 if days<=14 else 28)
-        result['learning']={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups']}
+        result['learning']={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups'],'business_comparison':scan.get('business_comparison')}
     except e.Problem as ex:result['learning']={'status':'ERROR','error':sanitize(str(ex))[:300]}
     return result
 

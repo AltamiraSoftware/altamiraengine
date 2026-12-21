@@ -17,7 +17,7 @@ def main():
             if args.learning or args.apply_authorized:
                 if not 1<=args.days<=90:raise e.Problem('Días entre 1 y 90.')
                 scan=app.learning.scan(app.db,c,7 if args.days<=7 else 14 if args.days<=14 else 28)
-                learning_result={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups']}
+                learning_result={'id':scan['id'],'status':scan['status'],'opportunities':len(scan['result']['opportunities']),'followups':scan['result']['followups'],'business_comparison':scan.get('business_comparison')}
                 if scan['status']!='COMPLETE':failed=True
                 if not args.ai:
                     print(json.dumps({'client':c['id'],'learning':learning_result},ensure_ascii=False))
