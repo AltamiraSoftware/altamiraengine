@@ -100,3 +100,28 @@ rendimiento y emite una conclusión en texto. No prepares ni apliques cambios».
   falta de aprendizaje histórico. GSC no certifica el seguimiento de Ads.
 - Las restricciones del backend y los permisos existentes no cambian.
   Verificar nuevamente con el proveedor real, en modo solo lectura.
+
+## Piloto — auditoría local independiente del proveedor (22/12/2026)
+
+- En una solicitud de auditoría exclusiva de una campaña, que pida keywords y
+  anuncios y diga explícitamente «No ejecutes cambios», el motor identifica
+  una sola campaña y consulta configuración, grupos, RSA, rendimiento de RSA,
+  criterios de keyword, negativas y moneda. Si el nombre/ID es ambiguo, se
+  detiene antes de consultar otros inventarios.
+- El motor calcula la cobertura, estados, concordancias, duplicidades de texto +
+  concordancia, coincidencias literales de negativas y presupuesto diario +
+  estimación a 30,4 días sobre las filas capturadas completas. El límite de Ads
+  sigue explícito; una coincidencia literal no demuestra bloqueo. Los informes de
+  rendimiento y configuración no se mezclan. No se simula la calidad de anuncios.
+- La interpretación de IA es opcional: una única síntesis sin herramientas con
+  resumen y muestras acotadas (modelo de respaldo configurado si existe). Si el
+  proveedor devuelve `length`, texto vacío o llamadas en texto, el informe local
+  sigue disponible en el chat y la traza. No prepara ni valida cambios, incluso
+  con escritura habilitada. El resto de flujos conserva los controles anteriores.
+- Para otras consultas, la síntesis de recuperación usa contexto más corto y
+  conserva los totales locales antes de las páginas de evidencia. No se cambia
+  la configuración del proveedor ni las credenciales.
+
+Prueba: «Audita exclusivamente Search_Psicologia_Terapia. Revisa todas las
+palabras clave y anuncios. Distingue keywords positivas y negativas, identifica
+duplicidades y calcula presupuesto diario y mensual. No ejecutes cambios».
