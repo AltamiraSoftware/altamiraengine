@@ -75,3 +75,28 @@ No se han consultado ni modificado cuentas Google reales en esta revisión.
 Repetir en modo solo lectura: «Consulta la configuración, grupos, anuncios RSA
 y palabras clave de la campaña Search seleccionada. Distingue configuración de
 rendimiento y emite una conclusión en texto. No prepares ni apliques cambios».
+
+## Incidencia del piloto — importes y cobertura de informes (22/12/2026)
+
+- Los valores Ads en micros se convierten en Python a unidades de moneda de
+  cuenta antes de enviarlos al modelo. Ejemplo sintético con la misma escala:
+  800.000 micros = 0,8 unidades; estimación local a 30,4 días = 24,32.
+  Los micros originales siguen en la traza. Los importes calculados por el
+  motor se muestran al final de las respuestas cuando existe evidencia de
+  presupuesto; no son gasto efectivo ni un límite de facturación de Google.
+  No se presupone EUR si la moneda de la cuenta no se ha comprobado.
+- `read_detail` admite `offset` y `limit` (1–25) sobre una captura de solo
+  lectura del mismo turno. `next_offset` permite avanzar sin otra petición a
+  Google, incluso al alcanzar el límite de nuevas lecturas. El total
+  capturado, las filas efectivamente mostradas, los huecos por tamaño y un
+  posible límite de origen se comunican por separado. Se conservan las
+  páginas/periodos separados para la síntesis. No se garantiza inventario
+  completo si la fuente alcanzó un límite, se omitió evidencia o no se
+  recorrieron todas las páginas.
+- La precaptura de anuncios identifica una campaña mencionada inequívocamente
+  en el inventario y restringe las consultas posteriores a su ID. La ubicación
+  declarada en perfil no demuestra segmentación efectiva; padre pausado e hijo
+  habilitado pueden coexistir. Cero conversiones de una ventana no demuestra
+  falta de aprendizaje histórico. GSC no certifica el seguimiento de Ads.
+- Las restricciones del backend y los permisos existentes no cambian.
+  Verificar nuevamente con el proveedor real, en modo solo lectura.
