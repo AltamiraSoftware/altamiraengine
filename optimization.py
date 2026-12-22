@@ -26,9 +26,29 @@ def date_window(days,offset=0):
     end=date.today()-timedelta(days=1+offset)
     return (end-timedelta(days=days-1)).isoformat(),end.isoformat()
 
-def read(c,kind,days=30,offset=0):
-    if kind in QUERY:return e.query(c,QUERY[kind],1000)
-    if kind in ('account','conversions','geo'):return e.report(c,kind,days)
+CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
+                       'negatives','ads','ad_performance','locations','goals','assets',
+                       'goal_config','device','daily','conversion_breakdown'}
+
+def _scope_campaign(c,kind,query,campaign_id):
+    """Filter at the API before LIMIT/order, never filter a truncated account sample."""
+    if campaign_id is None:return query
+    if not isinstance(campaign_id,str) or not re.fullmatch(r'[0-9]{1,20}',campaign_id):
+        raise e.Problem('campaign_id debe ser un ID numérico de campaña, sin prefijo ni otros caracteres.')
+    if kind not in CAMPAIGN_DETAIL_KINDS:raise e.Problem('Este informe no admite filtro por campaña.')
+    if kind in ('goals','goal_config'):
+        field='campaign_conversion_goal.campaign' if kind=='goals' else 'conversion_goal_campaign_config.campaign'
+        condition=field+" = 'customers/"+e.customer(c)+"/campaigns/"+campaign_id+"'"
+    else:condition='campaign.id = '+campaign_id
+    # All queries are fixed internal templates, never model-provided GAQL.
+    head,tail=re.split(r'(?= ORDER BY | LIMIT )',query,maxsplit=1)
+    return head+(' AND ' if ' WHERE ' in head else ' WHERE ')+condition+tail
+
+def read(c,kind,days=30,offset=0,*,campaign_id=None):
+    if kind in QUERY:return e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
+    if kind in ('account','conversions','geo'):
+        if campaign_id is not None:raise e.Problem('Este informe no admite filtro por campaña.')
+        return e.report(c,kind,days)
     a,b=date_window(days,offset); where=f"segments.date BETWEEN '{a}' AND '{b}'"
     specs={
       'campaign_performance':f"SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, {M} FROM campaign WHERE {where} AND campaign.status != REMOVED ORDER BY metrics.cost_micros DESC LIMIT 500",
@@ -41,7 +61,7 @@ def read(c,kind,days=30,offset=0):
       'conversion_breakdown':f"SELECT campaign.id, segments.conversion_action, metrics.conversions, metrics.all_conversions FROM campaign WHERE {where} LIMIT 500",
     }
     if kind not in specs:raise e.Problem('Informe no autorizado.')
-    return e.query(c,specs[kind],500)
+    return e.query(c,_scope_campaign(c,kind,specs[kind],campaign_id),500)
 
 def metrics(rows):
     vals=[sum(float(x.get('metrics',{}).get(k,0) or 0) for x in rows) for k in ('impressions','clicks','costMicros','conversions','allConversions')]

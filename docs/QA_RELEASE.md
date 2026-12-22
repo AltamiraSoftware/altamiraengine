@@ -51,3 +51,27 @@
    merge y, separadamente, autorización de piloto de escritura.
 
 No se han consultado ni modificado cuentas Google reales en esta revisión.
+
+## Incidencia del piloto — salida de herramientas como texto (22/12/2026)
+
+- No se interpretan marcadores internos (DSML, llamadas XML, etc.) como comandos.
+  Se descarta el mensaje ambiguo completo, se intenta una recuperación nativa
+  acotada y, si es necesario, una síntesis nueva sin herramientas. Si no hay
+  conclusión válida, se muestra un resumen local parcial de la evidencia.
+- La traza registra `provider_protocol` sin almacenar el texto interno defectuoso.
+  Una respuesta recuperada se etiqueta `RECOVERED` y no habilita ejecución
+  delegada ni ejecución automática desde ese turno; los borradores válidos
+  anteriores siguen disponibles para aprobación individual. El histórico no se borra.
+- `read_detail` admite `campaign_id` numérico opcional, con filtro GAQL antes de
+  los límites de muestra, `days` por defecto 30 y `keywords` como alias explícito
+  de `keyword_config`. El informe global `account_goals` no admite dicho filtro.
+  La síntesis conserva por separado las evidencias de diferentes campañas, en
+  JSON estructurado para no confundir sus IDs con números de teléfono.
+- El presupuesto por turno es acotado (hasta 9 lecturas, 6 rondas de herramientas
+  y 18 llamadas estructuradas, más síntesis); el motor sigue reutilizando
+  consultas duplicadas. Las pruebas utilizan respuestas sintéticas; aún debe
+  comprobarse el modelo real del operador.
+
+Repetir en modo solo lectura: «Consulta la configuración, grupos, anuncios RSA
+y palabras clave de la campaña Search seleccionada. Distingue configuración de
+rendimiento y emite una conclusión en texto. No prepares ni apliques cambios».
