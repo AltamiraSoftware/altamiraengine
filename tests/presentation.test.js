@@ -112,3 +112,8 @@ test('model answer formatting is readable and never interprets untrusted HTML or
   assert.ok(html.includes('&lt;img'));
   assert.ok(!/<script|<img|<a\b/.test(html));
 });
+test('integrated saved diagnosis distinguishes source coverage from measurement certification', () => {
+  const html = main(view.diagnosis({integrated:{sources:{ga4:'read_ok',gtm_live:'error',ga4_metadata:'not_available'},measurement_declared_at_capture:false,measurement_actions_received:10,ga4_period:['2026-11-22','2026-12-21'],ga4_coverage:{rows:5},gtm_counts:{tags:0}},datasets:{ga4_events:5,gtm_tags:0}}));
+  for (const t of ['Medición y cobertura multicanal','GA4 Data','Leído en la captura','Tag Manager publicado','Error de lectura','No disponible','no conexión en vivo','No (false)','data-dataset="ga4_events"','data-dataset="gtm_tags"']) assert.ok(html.includes(t),t);
+  assert.ok(!html.includes('<script'));
+});

@@ -474,7 +474,8 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             # can prepare a draft, but never execute it through chat/delegation.
             document_turn=any(x.get('tool') in ('list_client_documents','get_client_document','get_official_knowledge','get_experiment','list_experiments','read_research','search_research','browse_landing','audit_landing','check_landing','seo_advanced','capture_cro_scan') for x in result.get('trace',[]))
             memory_turn=any(x.get('tool') in ('prepare_strategic_memory','prepare_experiment') for x in result.get('trace',[]))
-            eligible=not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
+            read_only_turn=ai.integrated.read_only(message) or result.get('read_only') is True
+            eligible=not read_only_turn and not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and eligible:
                 result['autonomous']+=execute_chat_drafts(c,result)
@@ -488,6 +489,8 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if document_turn:
                 result['answer']+='\n\nEsta consulta ha utilizado referencias de texto o evidencia externa no estructurada. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
+            if read_only_turn and not result.get('read_only'):
+                result['answer']+='\n\nTu solicitud de solo lectura bloquea la ejecución automática de cualquier propuesta de este turno.'
             if memory_turn:
                 result['answer']+='\n\nLa memoria o protocolo propuesto requiere confirmación manual. No se han ejecutado cambios Ads automáticamente en este turno.'
             if scheduled:result['answer']='[Revisión programada] '+result['answer']
@@ -499,6 +502,13 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             for ident in result.get('memory_changes',[]):
                 rec=sm.get(db,c,ident)
                 references.append({'id':ident,'kind':'memory','status':rec['status'],'created':rec['created'],'relation':'created'})
+            # Collapse repeated references to the same saved record; keep
+            # metadata and relation=created when the turn saved it.
+            unique={}
+            for ref in references:
+                key=(ref.get('kind'),ref.get('id'))
+                if all(key):unique[key]={**unique.get(key,{}),**ref}
+            references[:]=list(unique.values())
             result['turn_id']=turn_id
             assistant_id=add_chat(c,'assistant',result['answer'])
             turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous']})

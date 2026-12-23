@@ -78,7 +78,7 @@ def profile(c):
 
 def diagnosis(c,days=30):
     p=profile(c); lag=p['conversion_lag_days']; data={};errors={}
-    for k in ('account','campaign_config','campaign_performance','keyword_performance','term_performance','conversions','goals','account_goals','ads','groups','negatives','locations','assets','device','landing','conversion_breakdown'):
+    for k in ('account','campaign_config','campaign_performance','keyword_config','keyword_performance','term_performance','conversions','goals','goal_config','account_goals','ads','groups','negatives','locations','assets','device','landing','conversion_breakdown'):
         try:data[k]=read(c,k,days,lag if 'performance' in k or k in ('device','landing','conversion_breakdown') else 0)
         except e.Problem as ex:errors[k]=str(ex)
     try:previous=metrics(read(c,'campaign_performance',days,days+lag))
@@ -149,7 +149,7 @@ def budget_check(c,inv,actions):
     return {'daily':str(daily),'monthly_estimate':str(monthly),'cap':str(cap)}
 
 def action_plan(c,p):
-    if not isinstance(p,dict):raise e.Problem('Plan inválido.')
+    if not isinstance(p,dict):raise e.Problem('Plan inválido: se requiere un objeto con title, objective, evaluation y actions (lista de operaciones).')
     actions=p.get('actions')
     if not isinstance(actions,list) or not 1<=len(actions)<=20:raise e.Problem('De 1 a 20 acciones por lote.')
     out=[]
@@ -413,9 +413,13 @@ def ga4(c,days):
     if not re.fullmatch(r'\d+',str(prop)):raise e.Problem('Configura GA4 Property ID.')
     a,b=date_window(days)
     return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100','returnPropertyQuota':True},{'Authorization':'Bearer '+e.token()})
-def measurement_audit(c,days):
+def measurement_audit(c,days,*,ads_diagnosis=None):
     data={};errors={}
-    for kind in ('conversions','goals','account_goals','conversion_breakdown'):
+    for kind in ('conversions','goals','goal_config','account_goals','conversion_breakdown'):
+        if ads_diagnosis is not None:
+            if kind in ads_diagnosis['data']:data[kind]=ads_diagnosis['data'][kind]
+            else:errors[kind]=ads_diagnosis.get('errors',{}).get(kind,'No disponible en la captura Ads.')
+            continue
         try:data[kind]=read(c,kind,days)
         except e.Problem as ex:errors[kind]=str(ex)
     try:data['ga4']=ga4(c,days)
@@ -442,7 +446,7 @@ def measurement_audit(c,days):
         a=row.get('conversionAction',{})
         key=a.get('resourceName') or 'customers/'+e.customer(c)+'/conversionActions/'+str(a.get('id'))
         actions.append({**a,'observed':totals.get(key)})
-    return {'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
+    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
 def gsc(c,days):
     site=profile(c)['gsc_site']
     if not site:raise e.Problem('Configura propiedad GSC.')

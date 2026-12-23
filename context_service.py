@@ -17,7 +17,8 @@ import optimization as o
 DATASETS = (
     'account', 'campaign_config', 'campaign_performance', 'keyword_config',
     'keyword_performance', 'ad_performance', 'conversions', 'goals',
-    'account_goals', 'ads', 'groups', 'negatives', 'locations', 'assets',
+    'account_goals', 'goal_config', 'ads', 'groups', 'negatives', 'locations', 'assets',
+    'measurement_actions', 'ga4_events', 'ga4_key_events', 'gtm_tags', 'gtm_triggers',
     'device', 'landing', 'conversion_breakdown', 'daily',
 )
 RESEARCH_FIELDS = ('keyword', 'volume', 'cpc', 'kd', 'intent', 'landing',
@@ -322,6 +323,19 @@ class ContextService:
         data = payload.get('data', {})
         out['datasets'] = {k: len(v) for k, v in data.items()
                            if k in DATASETS and isinstance(v, list)}
+        integrated=payload.get('integrated')
+        if isinstance(integrated,dict):
+            m=integrated.get('measurement',{})
+            out['integrated']={'freshness':'saved_not_live','sources':sanitize(m.get('sources',{})),
+                               'ads_period':m.get('ads_period'),'ga4_period':m.get('ga4_period'),
+                               'measurement_declared_at_capture':m.get('verified_measurement'),
+                               'measurement_actions_received':m.get('action_count'),
+                               'ga4_coverage':{k:v for k,v in (m.get('ga4') or {}).items() if k!='events'},
+                               'gtm_counts':(m.get('gtm') or {}).get('counts'),
+                               'errors':sanitize(integrated.get('errors',{})),
+                               'seo':{k:v for k,v in integrated.get('seo',{}).items() if k in ('id','status','created','period','site')},
+                               'cro':{k:v for k,v in integrated.get('cro',{}).items() if k in ('id','status','created','period','page_count')},
+                               'note':'Fuentes y muestras guardadas; no acredita vigencia. Recupera los datasets de medición paginados.'}
         return out
 
     def _proposals(self, args):

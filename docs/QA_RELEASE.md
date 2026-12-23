@@ -125,3 +125,24 @@ rendimiento y emite una conclusión en texto. No prepares ni apliques cambios».
 Prueba: «Audita exclusivamente Search_Psicologia_Terapia. Revisa todas las
 palabras clave y anuncios. Distingue keywords positivas y negativas, identifica
 duplicidades y calcula presupuesto diario y mensual. No ejecutes cambios».
+
+## Piloto — auditoría multicanal y propuestas (23/12/2026)
+
+- Una auditoría explícita en modo solo lectura que incluya Ads, GA4, GTM y GSC
+  reúne primero el diagnóstico Ads, medición, captura SEO fechada y CRO si el mapa
+  está configurado. No depende de que el modelo elija una fuente. La medición
+  reutiliza las lecturas Ads del diagnóstico; GA4 mantiene su propio periodo
+  indicado. Cada subconsulta registra cobertura y error independiente.
+- Distingue configuración actual de rendimiento histórico; una campaña pausada
+  conserva grupos habilitados y gasto de periodos anteriores. Un evento GA4 o
+  acción primaria no acredita recepción de un lead. El motor guarda evidencia
+  integrada y datasets agregados para recuperar después sin depender del proveedor.
+- La IA recibe evidencia acotada y, si se solicita una propuesta, únicamente la
+  herramienta de borrador. Se admite un objeto JSON serializado como string una
+  sola vez, nunca comandos escritos en prosa. Si el primer borrador es inválido
+  se permite una corrección. Se verifica el diff local contra inventario completo
+  antes de guardar. No equivale a validateOnly ni a aprobación.
+- Si no hay acción sustentada o falla el proveedor, queda la auditoría con su plan
+  de revisión local; no se fabrican mutaciones. La orden explícita de solo lectura
+  bloquea ejecución delegada o automática aun con opciones UI de ejecución
+  activadas. Se eliminan referencias repetidas, no registros.
