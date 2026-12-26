@@ -437,9 +437,13 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                     d=o.diagnosis(c,a['days']);last_diagnosis=d;r=save_diagnosis(c,d);audits.append(r['id']);out=o.model_audit(d)
                 elif name=='read_detail':
                     kind,days,scope=detail_key
+                    same_turn=not scope and kind in o.QUERY and last_diagnosis and kind in last_diagnosis.get('data',{})
                     if not cached_page:
-                        detail_cache[detail_key]=o.read(c,kind,days,campaign_id=scope) if scope else o.read(c,kind,days)
+                        detail_cache[detail_key]=last_diagnosis['data'][kind] if same_turn else o.read(c,kind,days,campaign_id=scope) if scope else o.read(c,kind,days)
                     out=ae.detail_page(detail_cache[detail_key],detail_key,page_offset,page_limit)
+                    if same_turn and detail_cache[detail_key] is last_diagnosis['data'][kind]:
+                        out['capture_origin']='diagnosis_same_turn'
+                        out['captured_at']=last_diagnosis.get('generated_at')
                 elif name=='read_ads' and a['kind'] in ('campaigns','keywords','conversions','account','inventory','geo'):
                     rows=e.report(c,a['kind'],a['days']);out={'rows':rows,'rows_received':len(rows),'note':'Muestra del informe devuelto por Ads; no extrapolar las filas no visibles.'}
                 elif name=='read_research':out=context_service.query('search_research',{'limit':25}) if context_service else {'rows':e.research(c)}
@@ -448,7 +452,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                     try:out=ba.audit(c,a['url'])
                     except Exception as ex:raise e.Problem('Navegación no completada: '+str(ex)[:300])
                 elif name=='check_landing':out=o.check_landing(c,a['url'])
-                elif name=='measurement_audit':out=integrated.measurement_summary(o.measurement_audit(c,a['days']))
+                elif name=='measurement_audit':out=integrated.measurement_summary(o.measurement_audit(c,a['days'],ads_config=last_diagnosis))
                 elif name=='audit_landing':out=o.seo(c)
                 elif name=='read_ga4':out=o.ga4(c,a['days'])
                 elif name=='read_ga4_admin':out=measurement_api.key_events(c)

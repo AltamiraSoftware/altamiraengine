@@ -98,6 +98,7 @@
     if (r.candidates) html += section('Candidatos guardados',rows(r.candidates));
     if (r.errors && Object.keys(r.errors).length) html += section('Incidencias de fuentes',value(r.errors));
     if (r.term_summary != null) html += section('Resumen de términos',value(r.term_summary));
+    if (r.term_retention?.stored_raw === false) html += '<p class="muted">Términos: '+esc(r.term_retention.rows_received)+' filas capturadas; solo se conservan métricas agregadas. Para revisar términos individuales, ejecuta una captura local nueva.</p>';
     return html+advanced(r)+'</article>';
   }
   function flatten(data, prefix = '', out = Object.create(null)) {

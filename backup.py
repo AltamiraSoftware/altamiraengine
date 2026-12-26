@@ -70,6 +70,21 @@ def verify(source,password):
 
 def restore(source,destination,password):
     plain=_decrypt(source,password)
+    # Revived grants and scheduled jobs must never execute from a recovered DB.
+    # Preserve the encrypted backup verbatim; quarantine only the new copy.
+    import runtime_control as control
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.deserialize(plain)
+        with db:
+            control.ensure_on(db)
+            db.execute('UPDATE runtime_control SET frozen=1,epoch=epoch+1,updated=? WHERE singleton=1',(control.stamp(),))
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'auto_grants' in tables:db.execute("UPDATE auto_grants SET status='REVOKED' WHERE status='ACTIVE'")
+            if 'review_schedules' in tables:db.execute('UPDATE review_schedules SET enabled=0,apply_authorized=0,updated=?',(control.stamp(),))
+            if 'audit' in tables:db.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',('__global__','backup.restore','Instancia recuperada; escritura congelada, delegaciones revocadas y revisiones desactivadas.',control.stamp()))
+        if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Integridad SQLite restaurada incorrecta.')
+        plain=db.serialize()
+        if len(plain)>MAX_BYTES:raise ValueError('Snapshot restaurado demasiado grande.')
     fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     try:
         with os.fdopen(fd,'wb') as f:f.write(plain);f.flush();os.fsync(f.fileno())
@@ -91,7 +106,7 @@ def main():
             print('Copia cifrada creada. Verifícala antes de confiar en ella.')
         elif args.action=='restore':
             restore(args.file,args.destination,password)
-            print('Restauración verificada a un archivo nuevo; no se ha sustituido la base activa.')
+            print('Restauración verificada a un archivo nuevo; escrituras congeladas, delegaciones revocadas y revisiones desactivadas. No se ha sustituido la base activa.')
         else:
             if not verify(args.file,password):raise ValueError('Integridad SQLite incorrecta.')
             print('Autenticación e integridad SQLite correctas.')

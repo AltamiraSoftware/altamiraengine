@@ -318,7 +318,7 @@ class ContextService:
     def _diagnosis_summary(self, row):
         payload = row['payload']
         out = self._reference(row)
-        for key in ('current', 'previous', 'previous_period', 'lag_days', 'term_summary'):
+        for key in ('current', 'previous', 'previous_period', 'lag_days', 'term_summary', 'term_retention'):
             out[key] = payload.get(key)
         out['flags'] = _page(payload.get('flags', []), {'limit': 5}, 'work_items.flags')
         out['errors'] = sanitize(payload.get('errors', {}))

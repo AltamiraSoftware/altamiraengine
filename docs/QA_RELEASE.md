@@ -299,3 +299,28 @@ solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
   smoke Playwright ampliado para navegador real. En este entorno el wrapper
   Chromium está instalado pero falta su ejecutable, por lo que dicho smoke
   queda pendiente del piloto.
+
+
+## Reducción de lecturas, privacidad y recuperación (H-10 / H-15 / H-23)
+
+- Fixture de las 20 operaciones Search: mismo fingerprint, operaciones,
+  diff y exposición con inventario completo y selectivo. Rechazo de
+  inventario de campañas truncado; interrupción del flujo si la campaña
+  cambió tras la validación. Una pausa (validar, ejecutar y verificar):
+  3 lecturas de configuración en vez de 15; 2 validateOnly y una mutación
+  simulada, más lectura de cuenta para moneda. No estima cuotas reales.
+- Borrador VALIDATED y atajo explícito: conserva huella aprobada, no
+  refresca el diff antes de comparar; relectura y verificación independientes.
+- Reutilización de configuración del mismo diagnóstico en auditoría de
+  medición; desglose de conversiones se consulta con su periodo original.
+- Captura manual: términos crudos presentes solo en respuesta local
+  inmediata; no aparecen en nuevo registro SQLite. Históricos intactos.
+- Copia de configuración cifrada: contraseña errónea y destino existente
+  bloquean; referencias tipadas, no claves ni texto libre; flags de escritura
+  y certificación de medición desactivados al restaurar.
+- Cifrado SQLite: restaurar a archivo nuevo congela ejecución, revoca grants
+  ACTIVE y desactiva schedules sin tocar la fuente ni alterar evidencia pasada.
+  Probar en una instancia distinta con credenciales de solo lectura.
+- Google Ads validateOnly (v26):
+  https://developers.google.com/google-ads/api/reference/rpc/v26/MutateGoogleAdsRequest
+  No acredita mutación exitosa ni sustituye lectura posterior.

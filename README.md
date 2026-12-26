@@ -269,7 +269,26 @@ Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas
   ```
 
   Copia SQLite consistente, AES-GCM y frase solicitada de forma interactiva.
-  No copia .env ni clientes locales, no restaura ni modifica la base activa.
+  No copia .env ni clientes locales. La restauración crea un archivo nuevo,
+  conserva evidencia histórica y congela escrituras, revoca delegaciones y
+  desactiva revisiones programadas; no modifica la base activa.
+
+  Para recuperar por separado la configuración tipada sin secretos:
+
+  ```bash
+  python config_backup.py create ~/altamira-config.enc
+  python config_backup.py verify ~/altamira-config.enc
+  python config_backup.py restore ~/altamira-config.enc --destination ~/altamira-config-revision
+  python backup.py restore ~/altamira-backup.enc --destination ~/altamira-restored.sqlite3
+  ```
+
+  El directorio nuevo contiene `clients.local.json` y `.env.restore.example`
+  con dominio, límites, geos, identificadores Ads/GA4/GTM/GSC, destinos
+  declarados y referencias de lead. Solo se conserva la identidad/copy de la
+  plantilla de clientes versionada; no incluye notas libres, claves, URLs
+  de proveedor, tokens, investigación ni .env original. Revisa y fusiona
+  manualmente en otra instancia, suministra credenciales por separado,
+  certifica medición nuevamente y rearma expresamente si procede.
   La base en uso sigue siendo SQLite sin cifrado propio: protege la máquina
   con cifrado de disco, permisos y copias externas seguras; no almacenes datos
   clínicos ni identificadores personales de pacientes.
@@ -808,3 +827,20 @@ su campaña siga pausada, con política revisada y restricciones explícitas.
 El motor no habilita automáticamente grupos/campañas que contengan RSA
 habilitados sin aprobación plena. Los recursos reutilizables y edición
 in-place siguen sujetos a un sprint posterior.
+
+### Eficiencia de consultas y retención
+
+Cada operación Search consulta únicamente sus datasets de configuración
+necesarios (sin recortar el inventario completo de campañas). Una validación
+previa no sustituye la captura y el validateOnly inmediatamente anteriores a
+ejecutar; si el diff cambió no se ejecuta. La verificación posterior consulta
+de nuevo. La auditoría de medición puede recuperar configuración capturada en
+el mismo turno, identificando su origen, pero vuelve a consultar métricas con
+su propio periodo. No es una caché persistente ni autoridad para escritura.
+
+Los diagnósticos **nuevos** conservan solo el agregado y cobertura de términos
+de búsqueda. La captura manual local puede mostrar términos individuales
+mientras se revisa esa respuesta; no se guardan automáticamente los crudos
+ni se envían a IA. Los históricos existentes no se borran, y la selección
+manual de una negativa sigue siendo una operación deliberada. Esta reducción
+no constituye anonimización ni elimina datos de copias anteriores.

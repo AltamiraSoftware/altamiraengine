@@ -144,6 +144,13 @@ def work_row(r):
 def save_work(c,kind,payload,status='DRAFT'):
     i=uuid.uuid4().hex
     payload={**payload,'_context_customer':turns.customer(c)}
+    if kind=='diagnosis' and isinstance(payload.get('data'),dict) and 'term_performance' in payload['data']:
+        # Raw queries may contain names, symptoms or other private text. Keep
+        # only their aggregate and coverage; the explicit local diagnosis
+        # endpoint can show the fresh rows in memory for manual review.
+        data=dict(payload['data']);terms=data.pop('term_performance')
+        payload['data']=data
+        payload['term_retention']={'stored_raw':False,'rows_received':len(terms),'source':'live diagnosis; aggregate only'}
     with closing(db()) as d,d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(i,c['id'],kind,json.dumps(payload,ensure_ascii=False),status,now()))
     audit(c['id'],kind+'.'+status.lower(),i)
     return get_work(c,i)
@@ -396,7 +403,10 @@ def validate_apply(c,kind,rec,*,explicit=False):
             if not explicit:raise e.Problem('Activación y puja requieren delegación específica.')
             # Caller already holds the process/file lock; use the same preflight as delegated execution.
             return apply_delegated(c,rec)
-    rec=validate_saved(c,kind,rec)
+    # A prior valid diff is the version approved by the operator. Execution
+    # still re-reads, revalidates and compares it; refreshing it here would
+    # both duplicate calls and silently replace an already approved diff.
+    if rec['status']=='DRAFT':rec=validate_saved(c,kind,rec)
     audit(c['id'],'chat.validate_apply',rec['id'])
     return execute_validated_record(c,kind,rec)
 
@@ -412,11 +422,11 @@ def execute_chat_drafts(c,result):
                 if rec['status'] not in ('DRAFT','VALIDATED'):continue
                 try:
                     if kind=='work' and any(a['type']=='increase_budget' for a in rec['payload']['actions']):
-                        done=validate_saved(c,kind,rec)
+                        done=validate_saved(c,kind,rec) if rec['status']=='DRAFT' else rec
                         outcomes.append({'id':i,'status':done['status'],'message':'Aumento validado, pendiente de consentimiento humano sobre el diff. No aplicado.'})
                         continue
                     if kind=='work' and any(a['type'] in sa.DIFF_REQUIRED for a in rec['payload']['actions']):
-                        done=validate_saved(c,kind,rec)
+                        done=validate_saved(c,kind,rec) if rec['status']=='DRAFT' else rec
                         outcomes.append({'id':i,'status':done['status'],'message':'Diff Search validado; requiere confirmación individual. No aplicado.'})
                         continue
                     done=validate_apply(c,kind,rec)
@@ -440,12 +450,13 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
         recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
     if not grant:raise e.Problem('Falta delegación específica para esta campaña y acción.')
     if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja.')
-    o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
-    validation=o.validate(c,rec['payload'])
+    # Reuse only the saved diff, never its inventory. The execution gate
+    # recaptures and revalidates it against the current remote state.
+    validation=o.validate(c,rec['payload']) if rec['status']=='DRAFT' else rec['result']
     if expected_fingerprint is not None and validation['fingerprint']!=expected_fingerprint:
         work_state(c,i,'DRAFT',{'validation_error':'Estado remoto cambió; valida y confirma de nuevo.'})
         raise e.Problem('Diff modificado; valida de nuevo.')
-    evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
+    evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c,rec['payload'],preflight=True))
     work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
     with closing(db()) as d,d:
         d.execute("BEGIN IMMEDIATE")
@@ -821,7 +832,12 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))
             if path=='/api/autonomy/revoke':return self.send(revoke_grant(c,body.get('id')))
-            if path=='/api/diagnose':return self.send(save_work(c,'diagnosis',o.diagnosis(c,body.get('days',30)),'COMPLETE'))
+            if path=='/api/diagnose':
+                diagnosis=o.diagnosis(c,body.get('days',30))
+                record=save_work(c,'diagnosis',diagnosis,'COMPLETE')
+                if 'term_performance' in diagnosis.get('data',{}):
+                    record['live_terms']=diagnosis['data']['term_performance']
+                return self.send(record)
             if path=='/api/detail':return self.send({'rows':o.read(c,body.get('kind'),body.get('days',30))})
             if path=='/api/keyword-ideas':return self.send(o.kwideas(c,body.get('seeds')))
             if path=='/api/seo':return self.send({'rows':o.seo(c)})

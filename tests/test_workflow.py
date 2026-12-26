@@ -43,6 +43,16 @@ class Workflow(unittest.TestCase):
       self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[1]['status'],'VERIFIED')
       self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[0],400)
       exe.assert_called_once()
+ def test_already_validated_shortcut_preserves_previous_diff(self):
+    p={'title':'Auto','objective':'Test','evaluation':'Test','actions':[{'type':'pause_campaign','target':'customers/1234567890/campaigns/12','reason':'Reviewed'}]}
+    i=self.req('/api/work/create',{'plan':p})[1]['id']
+    with patch.object(o,'validate',return_value={'fingerprint':'approved-version','diff':[],'operations':[]}):
+      self.assertEqual(self.req('/api/work/validate',{'id':i})[0],200)
+    with patch.object(o,'validate') as val,patch.object(o,'execute',side_effect=e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')) as exe:
+      self.assertEqual(self.req('/api/work/validate-apply',{'id':i,'confirm':'Auto'})[0],400)
+      val.assert_not_called()
+      self.assertEqual(exe.call_args.args[2],'approved-version')
+      self.assertEqual(app.get_work(e.client('borja'),i)['status'],'REVIEW_REQUIRED')
  def test_auto_increase_and_activation_blocked(self):
     c=e.client('borja')
     for typ,extra in [('increase_budget',{'daily_eur':2}),('enable_campaign',{})]:

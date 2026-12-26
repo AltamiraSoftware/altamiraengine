@@ -63,7 +63,7 @@ def measurement_summary(a):
     actions=[{k:x[k] for k in ('id','resourceName','name','status','category','origin','primaryForGoal','observed') if k in x} for x in acts[:30]]
     primary=[x for x in actions if x.get('primaryForGoal') is True and x.get('status')=='ENABLED']
     return sanitize({'sources':sources,'errors':errors,'ads_period':a.get('ads_period'),'ga4_period':a.get('ga4_period'),
-                     'verified_measurement':a.get('verified_measurement') is True,'actions':actions,'action_count':len(acts),
+                     'reused_config':a.get('reused_config',[]),'reused_config_generated_at':a.get('reused_config_generated_at'),'verified_measurement':a.get('verified_measurement') is True,'actions':actions,'action_count':len(acts),
                      'enabled_primary_count':len(primary),'goals':data.get('goals',[])[:30],'goal_config':data.get('goal_config',[])[:20],
                      'account_goals':data.get('account_goals',[])[:25],
                      'ga4':_ga4(data['ga4']) if 'ga4' in data else None,

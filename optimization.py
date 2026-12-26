@@ -221,9 +221,45 @@ def action_plan(c,p):
     if any(a['type']=='add_group_negative' for a in out) and len(out)!=1:raise e.Problem('Negativa de grupo requiere una propuesta independiente.')
     return {'title':e.txt(p.get('title'),120,'Título'),'objective':e.txt(p.get('objective'),800,'Objetivo'),'evaluation':e.txt(p.get('evaluation'),800,'Evaluación'),'actions':out}
 
-def inventory(c):
-    data={}
-    for k in ('campaign_config','groups','keyword_config','negatives','ads'):
+# Every action declares the full account datasets needed to derive its diff.
+# Keep campaign_config unfiltered: shared-budget and total-exposure guards
+# must continue to see the entire account. Never substitute saved evidence.
+INVENTORY_KINDS=('campaign_config','groups','keyword_config','negatives','ads')
+INVENTORY_DEPENDENCIES={
+    'pause_campaign':(), 'disable_partners':(), 'reduce_budget':(),
+    'increase_budget':(), 'change_bidding':(),
+    'enable_campaign':('groups','keyword_config','negatives','ads'),
+    'pause_keyword':('keyword_config',), 'pause_ad':('ads',),
+    'add_rsa':('groups','ads'), 'add_keyword':('groups','keyword_config','negatives'),
+    'add_negative':('keyword_config','negatives'),
+    'create_ad_group':('groups',), 'pause_ad_group':('groups',),
+    'enable_ad_group':('groups','keyword_config','negatives','ads'),
+    'enable_keyword':('groups','keyword_config','negatives'),
+    'enable_ad':('groups','ads'),
+    'set_group_cpc':('groups','keyword_config'),
+    'set_keyword_cpc':('groups','keyword_config'),
+    'set_manual_cpc':('groups','keyword_config'),
+    'add_group_negative':('groups','keyword_config','negatives'),
+}
+
+def inventory(c,p=None,*,preflight=False):
+    required=set(INVENTORY_KINDS)
+    if p is not None:
+        actions=action_plan(c,p)['actions']
+        required={'campaign_config'}
+        if not preflight:
+            for a in actions:
+                required.update(INVENTORY_DEPENDENCIES[a['type']])
+        elif len(actions)!=1 or actions[0]['type'] not in ('enable_campaign','change_bidding'):
+            raise e.Problem('Preflight de inventario no aplicable.')
+    elif preflight:
+        raise e.Problem('Preflight requiere una acción concreta.')
+    # The empty slots are deliberately unqueried, not evidence that no
+    # resources exist. Only internal build/verify for the same plan may use
+    # this dictionary; never expose it as a complete account snapshot.
+    data={k:[] for k in INVENTORY_KINDS}
+    for k in INVENTORY_KINDS:
+        if k not in required:continue
         rows=read(c,k)
         if len(rows)>=(1000 if k in ('keyword_config','negatives') else 500):raise e.Problem('Inventario posiblemente truncado; no se puede validar con seguridad.')
         data[k]=rows
@@ -397,9 +433,10 @@ def autonomous_preflight(c,p,grant,inv):
     return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected),'measurement':measurement}
 
 def validate(c,p):
+    p=action_plan(c,p)
     for url in {x['landing'] for x in p.get('actions',[]) if x.get('type')=='add_rsa'}:
         if check_landing(c,url)['status']!=200:raise e.Problem('Landing RSA final no disponible.')
-    inv=inventory(c)
+    inv=inventory(c,p)
     if any(x['type'] in sa.KEYWORD_TYPES for x in p.get('actions',[])):inv['shared_negatives']=kg.read_shared(c)
     a=build(c,p,inv)
     live_urls=set()
@@ -445,7 +482,8 @@ def execute(c,p,stamp,*,budget_consent=False,reviewed_diff=False):
     return e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':False,'responseContentType':'MUTABLE_RESOURCE'})
 
 def verify(c,p,response):
-    inv=inventory(c)
+    p=action_plan(c,p)
+    inv=inventory(c,p)
     indexed={}
     for k,obj in (('campaign_config','campaign'),('groups','adGroup'),('keyword_config','adGroupCriterion'),('negatives','campaignCriterion'),('ads','adGroupAd')):
         for row in inv[k]:
@@ -495,13 +533,18 @@ def ga4(c,days):
     if not re.fullmatch(r'\d+',str(prop)):raise e.Problem('Configura GA4 Property ID.')
     a,b=date_window(days)
     return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100','returnPropertyQuota':True},{'Authorization':'Bearer '+e.token()})
-def measurement_audit(c,days,*,ads_diagnosis=None):
-    data={};errors={}
+def measurement_audit(c,days,*,ads_diagnosis=None,ads_config=None):
+    data={};errors={};reused=[]
     for kind in ('conversions','goals','goal_config','account_goals','conversion_breakdown'):
         if ads_diagnosis is not None:
             if kind in ads_diagnosis['data']:data[kind]=ads_diagnosis['data'][kind]
             else:errors[kind]=ads_diagnosis.get('errors',{}).get(kind,'No disponible en la captura Ads.')
             continue
+        # Configuration is independent of the report period. A current-turn
+        # diagnosis can supply these four exact account-wide datasets. Do not
+        # reuse conversion_breakdown: diagnosis applies conversion lag.
+        if ads_config is not None and kind!='conversion_breakdown' and kind in ads_config.get('data',{}):
+            data[kind]=ads_config['data'][kind];reused.append(kind);continue
         try:data[kind]=read(c,kind,days)
         except e.Problem as ex:errors[kind]=str(ex)
     try:data['ga4']=ga4(c,days)
@@ -528,7 +571,7 @@ def measurement_audit(c,days,*,ads_diagnosis=None):
         a=row.get('conversionAction',{})
         key=a.get('resourceName') or 'customers/'+e.customer(c)+'/conversionActions/'+str(a.get('id'))
         actions.append({**a,'observed':totals.get(key)})
-    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
+    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'reused_config':reused,'reused_config_generated_at':ads_config.get('generated_at') if reused else None,'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
 def gsc(c,days):
     site=profile(c)['gsc_site']
     if not site:raise e.Problem('Configura propiedad GSC.')

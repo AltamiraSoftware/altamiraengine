@@ -68,17 +68,34 @@ a main antes de verificar.
   externa/MCC o se alcanza el límite de lectura. Sin mutaciones de listas
   compartidas. Negativas requieren aprobación individual del diff.
   Pendiente comprobar GAQL y cobertura efectiva en cuenta real.
-- H-10: evitar lecturas y validaciones duplicadas conservando recaptura
-  inmediatamente anterior a escritura, huella y verificación posterior.
+- H-10 (implementado y validado sintéticamente): inventarios por dependencia
+  de las 20 acciones Search, sin omitir campañas del inventario de cuenta;
+  una pausa tiene 3 lecturas de inventario en vez de 15 a lo largo de
+  validación, revalidación y verificación (no incluye llamadas mutate ni
+  cuenta). Huellas/operaciones idénticas a captura completa en fixtures.
+  Un borrador VALIDATED conserva diff original; ejecución siempre recaptura
+  y revalida. Preflight de delegación lee campañas completas una vez antes
+  de reclamar el permiso; comprobación final de huella y medición se mantiene.
+  El análisis puede reutilizar configuración del diagnóstico del mismo turno,
+  nunca conversiones con distinto desfase ni evidencia guardada de otro turno.
+  Pendiente medición de latencia y cuota real.
 - H-13 (implementado; pendiente smoke de navegador real): carga de pestañas
   a demanda con invalidación tras un turno/actualización, deduplicación de
   lecturas concurrentes, filtro Pendientes por cuenta y contador coherente
   de DRAFT/VALIDATED/VALIDATING/REVIEW_REQUIRED, formularios guiados para
   las nuevas acciones Search y URL por grupo; tras ejecución ver resultado
   guardado. Historial y datos no se eliminan.
-- H-15/H-23: minimizar retención de datos y respaldo de configuración local
-  sin secretos; antes de escalar, comprobar tratamiento de información
-  sanitaria y restauración en entorno separado.
+- H-15/H-23 (parcialmente implementado): nuevas capturas de diagnóstico
+  guardan solo métricas agregadas y número de términos; la respuesta de
+  diagnóstico manual muestra términos frescos en memoria de UI local,
+  nunca al proveedor IA. No se eliminan registros históricos. Copia de
+  configuración cifrada con lista cerrada de campos, sin .env completo
+  ni notas libres; restauración en directorio nuevo con medición sin
+  certificar y flags de escritura desactivados. Restauración SQLite
+  congela escritura, revoca delegaciones y desactiva revisiones.
+  Pruebas sintéticas de restauración y privacidad. Pendiente política
+  de retención histórica aprobada, revisión sanitaria y recuperación real
+  en entorno separado.
 
 ## Después del piloto
 

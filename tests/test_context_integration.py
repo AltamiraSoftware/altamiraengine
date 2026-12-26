@@ -77,6 +77,17 @@ class ContextHTTP(unittest.TestCase):
         self.assertEqual(status,200)
         return data
 
+    def test_new_diagnosis_shows_terms_only_in_explicit_live_response(self):
+        record=self.save_diagnosis()
+        self.assertIn('PRIVATE-TERM',json.dumps(record['live_terms']))
+        self.assertFalse(record['payload']['term_retention']['stored_raw'])
+        self.assertEqual(record['payload']['term_retention']['rows_received'],1)
+        self.assertNotIn('PRIVATE-TERM',json.dumps(record['payload']))
+        _,saved=self.req('/api/work?client=daniela')
+        self.assertNotIn('PRIVATE-TERM',json.dumps(saved))
+        self.assertIn('term_retention',record['payload'])
+        self.assertIn('term_performance',self.diag['data']) # input snapshot untouched
+
     def test_cro_http_and_chat_capture_and_fallback(self):
         c=self.clients[0];c['gsc_site']='sc-domain:example.com';c['ga4_property']='123'
         url='https://example.com/service'
