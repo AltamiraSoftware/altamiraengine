@@ -117,3 +117,8 @@ test('integrated saved diagnosis distinguishes source coverage from measurement 
   for (const t of ['Medición y cobertura multicanal','GA4 Data','Leído en la captura','Tag Manager publicado','Error de lectura','No disponible','no conexión en vivo','No (false)','data-dataset="ga4_events"','data-dataset="gtm_tags"']) assert.ok(html.includes(t),t);
   assert.ok(!html.includes('<script'));
 });
+test('measurement diagnosis labels its scope and keeps effective goal dataset accessible', () => {
+  const html = main(view.diagnosis({scope:'measurement',current:null,integrated:{sources:{ads_link:'read_ok',auto_tagging:'read_ok'},ads_link:{status:'direct_link_found'},auto_tagging:{enabled:false},effective_goals_coverage:[]},datasets:{effective_goals:2}}));
+  for(const text of ['Diagnóstico de medición guardado','Vinculación directa GA4–Ads','Etiquetado automático','direct_link_found','No (false)','Objetivos efectivos por campaña','data-dataset="effective_goals"']) assert.ok(html.includes(text),text);
+  assert.ok(!html.includes('Periodo guardado'));
+});

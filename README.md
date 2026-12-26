@@ -719,3 +719,25 @@ El catálogo oficial (lectura IA) necesita revisión al cambiar huella;
 Antes de integrar: `bash scripts/verify.sh` y `python3 preflight.py`.
 Consulta [la puerta de validación](docs/PREFLIGHT.md) para fuentes comerciales,
 pruebas reales y restauración cifrada sin sobrescritura.
+
+### Auditoría de medición enfocada (sin proveedor IA)
+
+En el chat: «Realiza una auditoría en vivo de la medición. Comprueba las
+acciones de conversión de Ads, los objetivos predeterminados y efectivos
+por campaña, la vinculación GA4 y el etiquetado automático. Guarda el
+diagnóstico y no ejecutes cambios».
+
+La petición explícita de auditoría de solo lectura ejecuta una captura nueva
+independiente del modelo: acciones primarias, pares categoría/origen con
+objetivos pujables, configuración CUSTOMER/CAMPAIGN, objetivos personalizados
+marcados para revisión, eventos clave y agregados GA4, inventario GTM publicado,
+vínculo directo GA4/Ads (sin exponer otras cuentas) y etiquetado automático.
+La ausencia de un vínculo directo no descarta uno a través de un administrador.
+El diagnóstico tiene alcance `measurement`, separado del último diagnóstico
+integral de rendimiento; se guarda para consulta paginada y trazabilidad. Los
+errores y resultados parciales no se convierten en ceros. No certifica leads,
+no cambia el perfil, no valida ni ejecuta mutaciones y no usa permisos de escritura.
+
+Referencias oficiales: [objetivos Ads](https://developers.google.com/google-ads/api/docs/conversions/goals/overview),
+[vínculos GA4](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list),
+[customer v26](https://developers.google.com/google-ads/api/fields/v26/customer).

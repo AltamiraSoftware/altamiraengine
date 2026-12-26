@@ -28,6 +28,33 @@ def key_events(c):
         seen.add(cursor)
     return {'rows':rows,'truncated':bool(cursor),'note':'Eventos clave registrados. No demuestra recepción ni calidad de leads.'}
 
+def ads_link(c):
+    """Only report the direct link to this client's Ads ID; never expose other accounts."""
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID');customer=e.customer(c)
+    base=ADMIN+'properties/'+prop+'/googleAdsLinks';cursor='';seen=set();matches=[]
+    for _ in range(10):
+        params={'pageSize':100}
+        if cursor:params['pageToken']=cursor
+        result=get(base+'?'+urllib.parse.urlencode(params))
+        for row in result.get('googleAdsLinks',[]):
+            if str(row.get('customerId','')).replace('-','')==customer:
+                matches.append({k:row[k] for k in ('adsPersonalizationEnabled','canManageClients') if k in row})
+        cursor=result.get('nextPageToken','')
+        if not cursor:break
+        if cursor in seen:raise e.Problem('Paginación de vínculos GA4 repetida.')
+        seen.add(cursor)
+    if len(matches)==1 and not cursor:return {'status':'direct_link_found',**matches[0]}
+    return {'status':'incomplete_or_ambiguous' if cursor or len(matches)>1 else 'no_direct_link_found'}
+
+
+def auto_tagging(c):
+    rows=e.query(c,'SELECT customer.id, customer.auto_tagging_enabled FROM customer LIMIT 1',1)
+    if len(rows)!=1 or str(rows[0].get('customer',{}).get('id'))!=e.customer(c):
+        raise e.Problem('Cuenta para etiquetado automático no verificable.')
+    value=rows[0]['customer'].get('autoTaggingEnabled')
+    return {'enabled':value if type(value)==bool else None}
+
+
 def gtm_live(c):
     account=numeric(c.get('gtm_account',''),'GTM Account ID numérico')
     container=numeric(c.get('gtm_container',''),'GTM Container ID numérico (no GTM-XXXX)')

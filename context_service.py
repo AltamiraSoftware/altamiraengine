@@ -18,7 +18,7 @@ DATASETS = (
     'account', 'campaign_config', 'campaign_performance', 'keyword_config',
     'keyword_performance', 'ad_performance', 'conversions', 'goals',
     'account_goals', 'goal_config', 'ads', 'groups', 'negatives', 'locations', 'assets',
-    'measurement_actions', 'ga4_events', 'ga4_key_events', 'gtm_tags', 'gtm_triggers',
+    'measurement_actions', 'effective_goals', 'ga4_events', 'ga4_key_events', 'gtm_tags', 'gtm_triggers',
     'device', 'landing', 'conversion_breakdown', 'daily',
 )
 RESEARCH_FIELDS = ('keyword', 'volume', 'cpc', 'kd', 'intent', 'landing',
@@ -306,6 +306,7 @@ class ContextService:
         return {'id': row['id'], 'kind': row['kind'], 'status': row['status'],
                 'created': row.get('created'), 'period': payload.get('period'),
                 'generated_at': payload.get('generated_at'),
+                **({'scope': payload['scope']} if payload.get('scope')=='measurement' else {}),
                 'source': 'plans' if row['kind'] == 'plans' else 'work_items',
                 'freshness': 'saved_not_live'}
 
@@ -332,6 +333,8 @@ class ContextService:
                                'measurement_actions_received':m.get('action_count'),
                                'ga4_coverage':{k:v for k,v in (m.get('ga4') or {}).items() if k!='events'},
                                'gtm_counts':(m.get('gtm') or {}).get('counts'),
+                               **({'ads_link':m.get('ads_link'),'auto_tagging':m.get('auto_tagging'),
+                                   'effective_goals_coverage':(m.get('effective_goals') or {}).get('incomplete_sources')} if payload.get('scope')=='measurement' else {}),
                                'errors':sanitize(integrated.get('errors',{})),
                                'seo':{k:v for k,v in integrated.get('seo',{}).items() if k in ('id','status','created','period','site')},
                                'cro':{k:v for k,v in integrated.get('cro',{}).items() if k in ('id','status','created','period','page_count')},
@@ -580,10 +583,13 @@ class ContextService:
         return value
 
     def summary(self):
-        diagnoses = self.query('list_saved_diagnoses', {'limit': 1})
+        diagnoses, legacy_diagnoses = self._diagnoses()
+        latest_general=next((r for r in diagnoses if r['payload'].get('scope')!='measurement'),None)
+        latest_measurement=next((r for r in diagnoses if r['payload'].get('scope')=='measurement'),None)
+        latest=self._diagnosis_summary(latest_general) if latest_general else None
+        measurement_latest=self._diagnosis_summary(latest_measurement) if latest_measurement else None
         proposals, legacy = self._proposals({})
         pending = [self._reference(r) for r in proposals if r['status'] in PENDING]
-        latest = diagnoses['items'][0] if diagnoses['items'] else None
         delegations = self.query('list_delegations', {'limit': 5})
         research_rows, modified = self._research()
         import client_documents as docs
@@ -600,6 +606,7 @@ class ContextService:
         pending_page = _page(pending, {'limit': 5}, 'plans+work_items')
         references = ([{k: latest.get(k) for k in ('id', 'kind', 'status', 'created', 'period')}]
                       if latest else []) + pending_page['items']
+        if measurement_latest:references.append({k:measurement_latest.get(k) for k in ('id','kind','status','created','period','scope')})
         if learning_summary['latest']:
             references.append({k:learning_summary['latest'][k] for k in ('id','kind','status','created','period')})
         for change in learning_summary['recent_changes'][:3]:
@@ -613,7 +620,7 @@ class ContextService:
         import experiments
         import knowledge
         exp=experiments.list_items(self.db,self.c)
-        return sanitize({'experiments':{'active_count':sum(x['status']=='BOUND' for x in exp),'draft_count':sum(x['status']=='DRAFT' for x in exp)},'official_knowledge':[{'id':r['id'],'status':r['status'],'reviewed':r['approved']['reviewed']} for r in knowledge.list_items(self.db)],'cro_monitor':cro_summary,'seo_monitor':seo_summary,'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'pending_proposals': pending_page,
+        return sanitize({'experiments':{'active_count':sum(x['status']=='BOUND' for x in exp),'draft_count':sum(x['status']=='DRAFT' for x in exp)},'official_knowledge':[{'id':r['id'],'status':r['status'],'reviewed':r['approved']['reviewed']} for r in knowledge.list_items(self.db)],'cro_monitor':cro_summary,'seo_monitor':seo_summary,'commercial_results':commercial_summary,'learning':learning_summary,'latest_diagnosis': latest, 'latest_measurement_diagnosis':measurement_latest,'pending_proposals': pending_page,
                          'references': references,
                          'client_context': self.query('get_client_context'),
                          'delegations': delegations,
@@ -621,6 +628,6 @@ class ContextService:
                          'strategic_memory':sm.brief(self.db,self.c),
                          'research': {'available': modified is not None, 'modified_at': modified, 'rows':len(research_rows),
                                       'source': 'research.normalized_csv'},
-                         'legacy_excluded': max(legacy, diagnoses['legacy_excluded']),
+                         'legacy_excluded': max(legacy, legacy_diagnoses),
                          'note': 'Evidencia guardada, no vigencia ni autorización. Registros sin cuenta '
                                  'excluidos cuando hay cuenta configurada.'})
