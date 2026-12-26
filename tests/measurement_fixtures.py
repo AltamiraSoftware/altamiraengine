@@ -1,0 +1,87 @@
+"""Synthetic Google responses for measurement QA. No real account or network."""
+import copy
+
+CID = '1111111111'
+ACCOUNT = '6000000001'
+CONTAINER = '7000000001'
+PROPERTY = '123456789'
+TEST_WORKSPACE = '9'
+
+CLIENT = {'id': 'daniela', 'name': 'Fixture Daniela', 'domain': 'example.com',
+          'ga4_property': PROPERTY, 'gtm_account': ACCOUNT, 'gtm_container': CONTAINER,
+          'gtm_test_workspace': TEST_WORKSPACE, 'services': ['Servicio'], 'monthly_cap': 100}
+
+PUBLISHED = {
+    'containerVersionId': '5', 'name': 'Versión publicada', 'path': 'accounts/%s/containers/%s/versions/5' % (ACCOUNT, CONTAINER),
+    'fingerprint': 'fp-live',
+    'tag': [
+        {'tagId': '10', 'name': 'GA4 - Config', 'type': 'googtag', 'firingTriggerId': ['1'],
+         'parameter': [{'type': 'TEMPLATE', 'key': 'measurementIdOverride', 'value': 'G-ABC123'}]},
+        {'tagId': '11', 'name': 'GA4 - page_view', 'type': 'gaawe', 'firingTriggerId': ['1'],
+         'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': 'page_view'}]},
+    ],
+    'trigger': [
+        {'triggerId': '1', 'name': 'Todas las páginas', 'type': 'pageview'},
+        {'triggerId': '2', 'name': 'lead_form_success', 'type': 'customEvent',
+         'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': 'lead_form_success'}]},
+    ],
+    'variable': [
+        {'variableId': '20', 'name': 'DLV - form_key', 'type': 'v',
+         'parameter': [{'type': 'TEMPLATE', 'key': 'name', 'value': 'PRIVATE-DL-KEY'}]},
+        {'variableId': '21', 'name': 'GA4 - Measurement ID', 'type': 'c',
+         'parameter': [{'type': 'TEMPLATE', 'key': 'value', 'value': 'G-ABC123'}]},
+    ],
+}
+
+WORKSPACES = {'workspace': [{'workspaceId': TEST_WORKSPACE, 'name': 'Prueba medición'}]}
+
+EMPTY_WORKSPACE = {'workspaceId': TEST_WORKSPACE, 'name': 'Prueba medición', 'tag': [], 'trigger': [], 'variable': []}
+
+GA4_OBSERVED = {
+    'dimensionHeaders': [{'name': 'eventName'}],
+    'metricHeaders': [{'name': 'eventCount'}, {'name': 'keyEvents'}],
+    'rowCount': 3,
+    'rows': [
+        {'dimensionValues': [{'value': 'page_view'}], 'metricValues': [{'value': '120'}, {'value': '0'}]},
+        {'dimensionValues': [{'value': 'lead_form_success'}], 'metricValues': [{'value': '7'}, {'value': '0'}]},
+        {'dimensionValues': [{'value': 'false'}], 'metricValues': [{'value': '3'}, {'value': '0'}]},
+    ],
+}
+
+GA4_KEY_EVENTS = {'keyEvents': [{'name': 'properties/%s/keyEvents/1' % PROPERTY, 'eventName': 'form_submit',
+                                 'countingMethod': 'ONCE_PER_EVENT', 'custom': False}]}
+
+ADS_ACTIONS = [
+    {'conversionAction': {'resourceName': 'customers/%s/conversionActions/99' % CID, 'name': 'form_submit',
+                          'status': 'ENABLED', 'primaryForGoal': True, 'category': 'SUBMIT_LEAD_FORM', 'origin': 'WEBSITE'}},
+    {'conversionAction': {'resourceName': 'customers/%s/conversionActions/98' % CID, 'name': 'page_view',
+                          'status': 'ENABLED', 'primaryForGoal': False, 'category': 'PAGE_VIEW', 'origin': 'WEBSITE'}},
+]
+
+
+def published(event_name='lead_form_success'):
+    """Published version; optionally already containing a GA4 event tag for event_name."""
+    out = copy.deepcopy(PUBLISHED)
+    if event_name:
+        out['tag'].append({'tagId': '12', 'name': 'GA4 - ' + event_name, 'type': 'gaawe', 'firingTriggerId': ['2'],
+                           'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': event_name}]})
+    return out
+
+
+def gtm_get(url, *, published_version=None, workspaces=None, workspace=None):
+    """Dispatch a GET on the GTM/GA4-Admin base URLs to a synthetic response."""
+    if 'analyticsadmin.googleapis.com' in url and 'keyEvents' in url:
+        return copy.deepcopy(GA4_KEY_EVENTS)
+    if url.endswith('/versions:live'):
+        return copy.deepcopy(published_version if published_version is not None else PUBLISHED)
+    if url.endswith('/workspaces'):
+        return copy.deepcopy(workspaces if workspaces is not None else WORKSPACES)
+    if '/workspaces/' in url:
+        return copy.deepcopy(workspace if workspace is not None else EMPTY_WORKSPACE)
+    raise AssertionError('Unexpected GET ' + url)
+
+
+def ga4_request(url, data=None, headers=None, **kwargs):
+    if 'runReport' in url:
+        return copy.deepcopy(GA4_OBSERVED)
+    raise AssertionError('Unexpected request ' + url)

@@ -13,6 +13,8 @@ import strategic_memory as sm
 import measurement as measurement_api
 import measurement_changes as mc
 import measurement_gate as mg
+import measurement_inventory as mi
+import measurement_workspace as mw
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 import learning
@@ -682,6 +684,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
             if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
+            if u.path=='/api/measurement/gtm/workspace':return self.send(mi.gtm_workspace_contents(c,q.get('workspace_id',[''])[0]))
+            if u.path=='/api/measurement/workspace/authorization':return self.send(mw.authorization(c))
+            if u.path=='/api/measurement/candidate':return self.send(mc.ga4_candidate(c,q.get('event',[''])[0]))
             if u.path=='/api/reviews':return self.send(scheduler.config(db,c))
             if u.path=='/api/health':return self.send(measurement_api.health(c))
             if u.path=='/api/profile':return self.send(o.profile(c))
@@ -817,6 +823,22 @@ class Handler(BaseHTTPRequestHandler):
                     c=e.client(c['id'])
                     result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
+                    return self.send(result)
+            if path=='/api/measurement/workspace/draft':return self.send(mw.draft(c,{k:v for k,v in body.items() if k!='client'}))
+            if path=='/api/measurement/workspace/preview':return self.send(mw.preview(c,body.get('workspace_id')))
+            if path=='/api/measurement/workspace/create':
+                with mutation_lock():
+                    control.require(db)
+                    fresh=e.client(c['id'])
+                    result=mw.create(fresh,{k:v for k,v in body.items() if k in ('kind','workspace_id','tag_name','event_name','trigger_name','authorized')},
+                                     fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                    audit(c['id'],'measurement.workspace.create',result['status']+' '+result['workspace_id'])
+                    return self.send(result)
+            if path=='/api/measurement/workspace/version':
+                with mutation_lock():
+                    control.require(db)
+                    result=mw.create_version(e.client(c['id']),body.get('workspace_id'),name=body.get('name'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                    audit(c['id'],'measurement.workspace.version',result['version_id'])
                     return self.send(result)
             if path=='/api/seo/inspect':return self.send(seo_intel.inspect(c,body.get('url')))
             if path=='/api/seo/advanced':return self.send(seo_intel.audit(c,body.get('days',28),index_limit=body.get('index_limit',3)))

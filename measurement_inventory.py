@@ -1,0 +1,317 @@
+"""Read-only measurement inventory: what is installed, observed and proposed.
+
+Provider-independent (never needs the AI model). Strictly read-only: no Google
+write, no custom tag code, no parameter values, no form/clinical/personal data.
+Only metadata, relations and allowlisted measurement identifiers are returned.
+
+States are kept explicit: ``published`` (live container version), ``workspace``
+(unpublished GTM workspaces) and ``local_draft`` (changes staged locally only).
+The inventory by itself never certifies a signal reaches a received lead.
+"""
+import re
+from datetime import datetime, timezone
+
+import engine as e
+import measurement as m
+import measurement_changes as mc
+
+# Parameter keys whose *value* is a bounded measurement identifier, safe to read
+# for relations. Everything else is never surfaced, only counted.
+_EVENT_NAME = re.compile(r'^[a-z][a-z0-9_]{1,40}$')
+_VARIABLE_TOKEN = re.compile(r'\{\{\s*([^{}]{1,80}?)\s*\}\}')
+_MAX = 250
+
+TAG_TYPE_LABELS = {'gaawe': 'Etiqueta de evento GA4', 'googtag': 'Etiqueta de Google',
+                   'gaawc': 'Configuración GA4', 'html': 'HTML personalizado (no editable aquí)'}
+TRIGGER_TYPE_LABELS = {'customEvent': 'Evento personalizado', 'pageview': 'Vista de página',
+                       'domReady': 'DOM listo', 'windowLoaded': 'Ventana cargada'}
+VARIABLE_TYPE_LABELS = {'v': 'Variable de capa de datos', 'c': 'Constante', 'k': 'Cookie',
+                        'u': 'Variable de URL'}
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _label(table, kind):
+    return table.get(kind, str(kind or 'tipo no informado'))
+
+
+def _param_value(entity, key):
+    """Return one allowlisted scalar parameter value, never the whole parameter set."""
+    for item in entity.get('parameter', []) or []:
+        if not isinstance(item, dict) or item.get('key') != key:
+            continue
+        for field in ('value', 'defaultValue'):
+            value = item.get(field)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def _referenced_variables(entity, known):
+    """Names of existing variables referenced by template tokens, names only.
+
+    The raw parameter text is never returned; only tokens that exactly match a
+    variable already defined in the same container are surfaced.
+    """
+    found = set()
+
+    def walk(node):
+        if isinstance(node, str):
+            for name in _VARIABLE_TOKEN.findall(node):
+                if name in known:
+                    found.add(name)
+        elif isinstance(node, dict):
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(entity.get('parameter', []))
+    return sorted(found)[:25]
+
+
+def _tag_meta(entity, variables):
+    return {'tagId': str(entity.get('tagId', '')),
+            'name': str(entity.get('name', ''))[:120],
+            'type': str(entity.get('type', '')),
+            'type_label': _label(TAG_TYPE_LABELS, entity.get('type')),
+            'paused': entity.get('paused') is True,
+            'firingTriggerId': [str(x) for x in entity.get('firingTriggerId', []) or []][:25],
+            'blockingTriggerId': [str(x) for x in entity.get('blockingTriggerId', []) or []][:25],
+            'event_name': (lambda v: v if isinstance(v, str) and _EVENT_NAME.fullmatch(v) else None)(_param_value(entity, 'eventName')),
+            'referenced_variables': _referenced_variables(entity, variables)}
+
+
+def _trigger_meta(entity):
+    return {'triggerId': str(entity.get('triggerId', '')),
+            'name': str(entity.get('name', ''))[:120],
+            'type': str(entity.get('type', '')),
+            'type_label': _label(TRIGGER_TYPE_LABELS, entity.get('type')),
+            'event_name': (lambda v: v if isinstance(v, str) and _EVENT_NAME.fullmatch(v) else None)(_param_value(entity, 'eventName'))}
+
+
+def _variable_meta(entity):
+    return {'variableId': str(entity.get('variableId', '')),
+            'name': str(entity.get('name', ''))[:120],
+            'type': str(entity.get('type', '')),
+            'type_label': _label(VARIABLE_TYPE_LABELS, entity.get('type'))}
+
+
+def _view(raw):
+    """Allowlisted inventory for one container snapshot (published or workspace)."""
+    tags = [x for x in raw.get('tag', []) if isinstance(x, dict)]
+    triggers = [x for x in raw.get('trigger', []) if isinstance(x, dict)]
+    variables = [x for x in raw.get('variable', []) if isinstance(x, dict)]
+    names = {str(x.get('name', '')) for x in variables}
+    return {'counts': {'tags': len(tags), 'triggers': len(triggers), 'variables': len(variables)},
+            'tags': [_tag_meta(x, names) for x in tags[:_MAX]],
+            'triggers': [_trigger_meta(x) for x in triggers[:_MAX]],
+            'variables': [_variable_meta(x) for x in variables[:_MAX]],
+            'truncated': any(len(x) > _MAX for x in (tags, triggers, variables))}
+
+
+def gtm_published(c):
+    raw = m.gtm_live(c)
+    live = m.get(m.GTM + mc.parent(c) + '/versions:live')
+    view = _view(live)
+    return {'state': 'published', 'version': str(raw.get('version', '')),
+            'name': str(raw.get('name', ''))[:120], **view,
+            'note': 'Versión publicada. Inventario sin código ni parámetros; no prueba disparo, consentimiento ni recepción.'}
+
+
+def gtm_workspace_contents(c, workspace_id):
+    """Metadata of one workspace (unpublished). Never custom code or values."""
+    ident = m.numeric(workspace_id, 'ID de workspace GTM')
+    raw = m.get(m.GTM + mc.parent(c) + '/workspaces/' + ident)
+    if not isinstance(raw, dict) or str(raw.get('workspaceId', '')) != ident:
+        raise e.Problem('Workspace GTM no verificable.')
+    view = _view(raw)
+    return {'state': 'workspace', 'workspace_id': ident, 'name': str(raw.get('name', ''))[:120], **view,
+            'note': 'Workspace sin publicar. Inventario sin código ni parámetros; no acredita disparo ni recepción.'}
+
+
+def gtm_workspaces(c):
+    listing = mc.gtm_workspaces(c)
+    rows = []
+    for row in listing['rows']:
+        try:
+            rows.append(gtm_workspace_contents(c, row['workspaceId']))
+        except e.Problem as ex:
+            rows.append({'state': 'workspace', 'workspace_id': str(row.get('workspaceId', '')),
+                         'name': str(row.get('name', ''))[:120], 'error': str(ex)[:200]})
+    return {'state': 'workspace', 'rows': rows, 'truncated': listing.get('truncated', False),
+            'note': listing.get('note', 'Solo inventario de workspaces sin publicar.')}
+
+
+def _ga4_observed(c, days):
+    prop = m.numeric(c.get('ga4_property', ''), 'GA4 Property ID')
+    raw = e.request('https://analyticsdata.googleapis.com/v1beta/properties/' + prop + ':runReport',
+                    {'dateRanges': [{'startDate': str(days) + 'daysAgo', 'endDate': 'yesterday'}],
+                     'dimensions': [{'name': 'eventName'}],
+                     'metrics': [{'name': 'eventCount'}, {'name': 'keyEvents'}],
+                     'limit': '200', 'returnPropertyQuota': True},
+                    {'Authorization': 'Bearer ' + e.token()})
+    rows = raw.get('rows', []) or []
+    dh = [x.get('name') for x in raw.get('dimensionHeaders', [])]
+    mh = [x.get('name') for x in raw.get('metricHeaders', [])]
+    if 'eventName' not in dh or not {'eventCount', 'keyEvents'} <= set(mh):
+        return {'status': 'error', 'rows': [], 'detail': 'Esquema GA4 no verificable.', 'read_at': _now()}
+    events = []
+    for row in rows:
+        try:
+            name = row['dimensionValues'][dh.index('eventName')]['value']
+            count = int(row['metricValues'][mh.index('eventCount')]['value'])
+            key = int(row['metricValues'][mh.index('keyEvents')]['value'])
+        except (ValueError, TypeError, KeyError, IndexError):
+            continue
+        events.append({'event': str(name)[:80], 'eventCount': count, 'keyEvents': key})
+    events.sort(key=lambda x: (-x['eventCount'], x['event']))
+    status = 'rows' if events else 'no_rows'
+    if events and all(x['eventCount'] == 0 for x in events):
+        status = 'zero'
+    return {'status': status, 'rows': events[:60], 'read_at': _now(),
+            'row_count': raw.get('rowCount'),
+            'possibly_truncated': bool(raw.get('rowCount') and raw['rowCount'] > len(rows)) or len(rows) >= 200,
+            'note': 'Eventos agregados por nombre; no son solicitudes únicas ni certifican leads.'}
+
+
+def ga4_observed(c, days):
+    try:
+        return _ga4_observed(c, days)
+    except e.APIProblem as ex:
+        return {'status': 'error', 'rows': [], 'detail': ex.reason, 'read_at': _now()}
+    except e.Problem as ex:
+        return {'status': 'error', 'rows': [], 'detail': str(ex)[:200], 'read_at': _now()}
+
+
+def ga4_key_events(c):
+    try:
+        out = m.key_events(c)
+        rows = [{'eventName': str(r.get('eventName', ''))[:80],
+                 'countingMethod': str(r.get('countingMethod', '')),
+                 'custom': r.get('custom') is True} for r in out['rows']]
+        return {'status': 'rows' if rows else 'no_rows', 'rows': rows, 'truncated': out.get('truncated', False),
+                'read_at': _now(), 'note': 'Eventos clave registrados. No demuestra recepción ni calidad de leads.'}
+    except e.APIProblem as ex:
+        return {'status': 'error', 'rows': [], 'detail': ex.reason, 'read_at': _now()}
+    except e.Problem as ex:
+        return {'status': 'error', 'rows': [], 'detail': str(ex)[:200], 'read_at': _now()}
+
+
+def ads_conversion_actions(c):
+    try:
+        rows = e.report(c, 'conversions')
+    except e.APIProblem as ex:
+        return {'status': 'error', 'rows': [], 'detail': ex.reason, 'read_at': _now()}
+    except e.Problem as ex:
+        return {'status': 'error', 'rows': [], 'detail': str(ex)[:200], 'read_at': _now()}
+    actions = []
+    for row in rows[:100]:
+        a = row.get('conversionAction', {})
+        actions.append({'resourceName': str(a.get('resourceName', ''))[:200],
+                        'name': str(a.get('name', ''))[:120],
+                        'category': str(a.get('category', '')),
+                        'origin': str(a.get('origin', '')),
+                        'status': str(a.get('status', '')),
+                        'primaryForGoal': a.get('primaryForGoal') is True})
+    return {'status': 'rows' if actions else 'no_rows', 'rows': actions, 'read_at': _now(),
+            'note': 'Acciones de conversión Ads leídas. No acreditan recepción de leads.'}
+
+
+def _step(key, name, state, detail):
+    assert state in ('comprobado', 'pendiente', 'conflicto')
+    return {'key': key, 'name': name, 'state': state, 'detail': detail}
+
+
+def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destination_event='generate_lead'):
+    """Chain signal -> trigger -> tag -> destination -> observed -> key -> Ads.
+
+    Each step is comprobado / pendiente / conflicto with a reason. The inventory
+    alone never certifies the full path; this only reports what the reads show.
+    """
+    published = gtm.get('published') or {}
+    workspaces = (gtm.get('workspaces') or {}).get('rows', []) or []
+    snapshots = [published] + workspaces
+    triggers = [t for s in snapshots for t in s.get('triggers', [])]
+    tags = [t for s in snapshots for t in s.get('tags', [])]
+    match_trigger = next((t for t in triggers if t.get('type') == 'customEvent' and t.get('event_name') == event_name), None)
+    fired_tags = [t for t in tags if t.get('type') == 'gaawe' and match_trigger and match_trigger['triggerId'] in t.get('firingTriggerId', [])]
+    observed = ga4.get('observed') or {}
+    observed_rows = {r['event']: r for r in observed.get('rows', [])}
+    key_names = {r['eventName'] for r in (ga4.get('key_events') or {}).get('rows', [])}
+    ads_rows = (ads or {}).get('rows', []) or []
+
+    chain = []
+    chain.append(_step('web_signal', 'Señal web (capa de datos)', 'pendiente',
+                       'La capa de datos de la web no es observable desde la API; requiere comprobación manual en la página.'))
+    chain.append(_step('trigger', 'Activador GTM', 'comprobado' if match_trigger else 'pendiente',
+                       ('Activador de evento personalizado con coincidencia exacta ' + event_name + '.') if match_trigger
+                       else 'No se encontró un activador de evento personalizado con coincidencia exacta ' + event_name + '.'))
+    chain.append(_step('tag', 'Etiqueta GTM', 'comprobado' if fired_tags else 'pendiente',
+                       ('Etiqueta GA4 de evento disparada por el activador: ' + fired_tags[0].get('name', '')) if fired_tags
+                       else 'Ninguna etiqueta de evento GA4 dispara por ese activador en lo leído.'))
+    destination_ok = bool(fired_tags) and bool(fired_tags[0].get('referenced_variables'))
+    chain.append(_step('destination', 'Destino GA4', 'comprobado' if destination_ok else 'pendiente',
+                       ('Etiqueta vinculada a la medición mediante variable: ' + ', '.join(fired_tags[0].get('referenced_variables', []))) if destination_ok
+                       else 'No se pudo confirmar el destino de medición de la etiqueta (puede ser un ID fijo o una variable no reconocida).'))
+    if observed.get('status') == 'error':
+        chain.append(_step('observed', 'Evento observado en GA4', 'pendiente', 'Fallo de consulta GA4: ' + str(observed.get('detail', ''))[:120]))
+    elif observed.get('status') == 'no_rows':
+        chain.append(_step('observed', 'Evento observado en GA4', 'pendiente', 'Sin filas de eventos en el periodo; no equivale a cero.'))
+    elif destination_event in observed_rows and observed_rows[destination_event]['eventCount'] > 0:
+        chain.append(_step('observed', 'Evento observado en GA4', 'comprobado',
+                           destination_event + ': ' + str(observed_rows[destination_event]['eventCount']) + ' eventos en el periodo.'))
+    else:
+        chain.append(_step('observed', 'Evento observado en GA4', 'conflicto',
+                           'No se observó el evento ' + destination_event + ' en el periodo leído.'))
+    chain.append(_step('key_event', 'Evento clave GA4', 'comprobado' if destination_event in key_names else 'pendiente',
+                       (destination_event + ' registrado como evento clave.') if destination_event in key_names
+                       else destination_event + ' no figura entre los eventos clave registrados.'))
+    lead_primary = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
+    chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado' if lead_primary else 'pendiente',
+                       ('Primaria habilitada: ' + lead_primary[0].get('name', '')) if lead_primary
+                       else 'Sin acción primaria habilitada legible; la atribución pagada queda pendiente.'))
+    return {'event_name': event_name, 'destination_event': destination_event, 'steps': chain,
+            'note': 'La cadena no certifica por sí sola la recepción de un lead; cada paso debe comprobarse.'}
+
+
+def _local_drafts(drafts):
+    rows = []
+    for item in drafts or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append({'id': str(item.get('id', '')), 'kind': str(item.get('kind', '')),
+                     'value': str(item.get('value', '')), 'status': str(item.get('status', '')),
+                     'created': str(item.get('created', ''))})
+    return rows
+
+
+def inventory(c, days=30, *, drafts=None):
+    """Compose the read-only inventory. Never writes; never needs the AI provider."""
+    gtm = {'account': str(c.get('gtm_account', '')), 'container': str(c.get('gtm_container', '')),
+           'published': None, 'workspaces': None, 'errors': {}}
+    if c.get('gtm_account') and c.get('gtm_container'):
+        try:
+            gtm['published'] = gtm_published(c)
+        except e.Problem as ex:
+            gtm['errors']['published'] = str(ex)[:200]
+        try:
+            gtm['workspaces'] = gtm_workspaces(c)
+        except e.Problem as ex:
+            gtm['errors']['workspaces'] = str(ex)[:200]
+    else:
+        gtm['errors']['config'] = 'Configura GTM Account ID y Container ID numérico.'
+    ga4 = {'property': str(c.get('ga4_property', '')), 'observed': ga4_observed(c, days) if c.get('ga4_property') else {'status': 'error', 'rows': [], 'detail': 'Configura GA4 Property ID.', 'read_at': _now()},
+           'key_events': ga4_key_events(c) if c.get('ga4_property') else {'status': 'error', 'rows': [], 'detail': 'Configura GA4 Property ID.', 'read_at': _now()}}
+    ads = ads_conversion_actions(c)
+    chain = diagnostic_chain(gtm, ga4, ads)
+    drafts_rows = _local_drafts(drafts)
+    return {'generated_at': _now(), 'period_days': days,
+            'gtm': gtm, 'ga4': ga4, 'ads': ads, 'diagnostic_chain': chain,
+            'local_drafts': drafts_rows,
+            'states': {'published': 'Versión publicada', 'workspace': 'Workspace sin publicar', 'local_draft': 'Borrador local'},
+            'note': ('Inventario de solo lectura. Distingue publicado, workspace y borrador local; '
+                     'no vuelca código personalizado, parámetros ni datos personales, y no certifica el recorrido completo.')}

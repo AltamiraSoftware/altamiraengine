@@ -263,3 +263,38 @@ test('guided asset editor parses Spanish pricing and exposes the draft terms for
   assert.match(html,/45\.5/);
   assert.doesNotMatch(html,/chat-run/);
 });
+test('measurement inventory renders states and chain, and escapes external text', () => {
+  const attack = '"><img src=x onerror=alert(1)>&';
+  const data = {
+    generated_at:'2026-12-26T00:00:00+00:00', period_days:30,
+    gtm:{account:'6000000001',container:'7000000001',
+      published:{state:'published',version:'5',name:attack,counts:{tags:1,triggers:1,variables:1},
+        tags:[{name:attack,type:'gaawe',type_label:'Etiqueta de evento GA4',paused:false,firingTriggerId:['2'],referenced_variables:['GA4 - Measurement ID']}],
+        triggers:[{name:'lead_form_success',type:'customEvent',type_label:'Evento personalizado',event_name:'lead_form_success'}],
+        variables:[{name:'GA4 - Measurement ID',type:'c',type_label:'Constante'}],truncated:false},
+      workspaces:{rows:[{state:'workspace',workspace_id:'9',name:attack,counts:{tags:0,triggers:0,variables:0},tags:[],triggers:[],variables:[],truncated:false}],truncated:false},
+      errors:{}},
+    ga4:{property:'123456789',observed:{status:'rows',read_at:'x',rows:[{event:'generate_lead',eventCount:9,keyEvents:0}]},
+      key_events:{status:'rows',rows:[{eventName:'form_submit',countingMethod:'ONCE_PER_EVENT'}]}},
+    ads:{rows:[{name:'form_submit',resourceName:'customers/1/conversionActions/99',category:'SUBMIT_LEAD_FORM',status:'ENABLED',primaryForGoal:true}]},
+    diagnostic_chain:{event_name:'lead_form_success',destination_event:'generate_lead',steps:[
+      {key:'web_signal',name:'Señal web',state:'pendiente',detail:attack},
+      {key:'observed',name:'Evento observado',state:'comprobado',detail:'ok'},
+      {key:'key_event',name:'Evento clave',state:'conflicto',detail:'no'}]},
+    local_drafts:[{kind:'ga4_key_event',value:'generate_lead',status:'VALIDATED'}],
+    note:attack, states:{published:'Versión publicada'}
+  };
+  const html = view.measurementInventory(data);
+  assert.ok(html.includes('Inventario de medición'));
+  assert.ok(!html.includes('<img'));
+  assert.ok(!html.includes('<script'));
+  const tags = (html.match(/<[^>]+>/g) || []).map(tag => tag.replace(/"[^"]*"|'[^']*'/g,'""')).join('');
+  assert.ok(!/\son\w+=/.test(tags));
+  assert.match(html,/Comprobado/);
+  assert.match(html,/En conflicto/);
+  assert.match(html,/Pendiente/);
+  assert.match(html,/lead_form_success/);
+  assert.match(html,/GA4 - Measurement ID/);
+  assert.match(html,/Versión publicada/);
+  assert.match(html,/generate_lead/);
+});

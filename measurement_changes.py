@@ -118,6 +118,53 @@ def key_preview(c,event):
             'inventory_digest':digest(sorted(current['rows'],key=lambda x:x.get('name',''))),
             'note':'El recuento no certifica que sea un lead. Comprueba éxito real, deduplicación, consentimiento y ausencia de datos personales antes de aprobar.'}
 
+SCOPE_REQUIREMENTS = {
+    'inventory': ('tagmanager.readonly', 'analytics.readonly'),
+    'gtm_workspace_edit': ('tagmanager.edit.containers',),
+    'gtm_preview_version': ('tagmanager.edit.containerversions',),
+    'gtm_publish': ('tagmanager.publish',),
+    'ga4_key_event': ('analytics.edit',),
+}
+
+# Creating an event rule, receiving the event from the web, marking it as key and
+# importing it into Ads are four different operations. A granted OAuth scope does
+# not by itself demonstrate effective permission over the resource.
+OPERATIONS = (
+    ('ga4_event_rule', 'Crear o ajustar una regla de evento en GA4', 'analytics.edit', 'Revisión separada; no incluida en el primer incremento.'),
+    ('web_delivery', 'Recibir el evento desde la web', 'Despliegue en la web', 'Requiere comprobar recepción real; un disparo no la demuestra.'),
+    ('ga4_key_event', 'Marcar el evento como clave', 'analytics.edit', 'Reutiliza ga4_key_event y ALLOW_MEASUREMENT_WRITE.'),
+    ('ads_import', 'Importar la conversión en Ads', 'ads.edit', 'Fuera de alcance en esta rama; no se cambian objetivos de Ads.'),
+)
+
+
+def ga4_candidate(c,event):
+    """Observed event -> candidate. Structured, non-raising, strictly read-only.
+
+    Returns the state, the observed count and the minimal scope needed, so the
+    operator can decide whether to prepare a ``ga4_key_event`` change.
+    """
+    base={'event':event,'already_key':False,'observed_count':None,
+          'required_scope':list(SCOPE_REQUIREMENTS['ga4_key_event']),
+          'operations':[{'key':k,'name':n,'requirement':r,'note':d} for k,n,r,d in OPERATIONS]}
+    if event not in SUCCESS_EVENTS:
+        return {**base,'state':'not_eligible',
+                'reason':'Solo nombres genéricos de éxito de lead; clics, page_view y datos clínicos no son conversiones certificables.'}
+    try:
+        prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+        current=m.key_events(c)
+    except e.Problem as ex:
+        return {**base,'state':'pending_evidence','reason':str(ex)[:200]}
+    if any(x.get('eventName')==event for x in current['rows']):
+        return {**base,'already_key':True,'state':'already_key',
+                'reason':'El evento ya está marcado como clave; no se duplica.'}
+    try:
+        detail=key_preview(c,event)
+    except e.Problem as ex:
+        return {**base,'state':'pending_evidence','reason':str(ex)[:200]}
+    return {**base,'state':'candidate','observed_count':detail['observed_count'],'period':detail['period'],
+            'note':'Candidato verificado en lectura. Marcar como clave es una operación distinta de recibir el evento o importarlo en Ads.'}
+
+
 def preview(c,kind,value):
     if kind=='ga4_key_event':
         detail=key_preview(c,value)

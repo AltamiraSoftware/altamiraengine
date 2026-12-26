@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture de medición — contrato de lead</title></head>
+<body>
+<p>Fixture sintético. No envía datos a ningún sitio.</p>
+<form id="lead" novalidate>
+  <label>Nombre<input id="name" name="name" required></label>
+  <label>Teléfono<input id="phone" name="phone" required></label>
+  <label>Email<input id="email" name="email" type="email"></label>
+  <label>Síntomas<textarea id="symptoms" name="symptoms"></textarea></label>
+  <button id="submit" type="submit">Enviar</button>
+</form>
+<div id="status" role="status"></div>
+<script>
+// Synthetic implementation of the measurement contract. It records every
+// dataLayer push in window.__signals so a test can assert the contract:
+// form_submit_attempt never counts as a lead; lead_form_success is pushed only
+// after a confirmed submit; generate_lead is pushed once per successful request;
+// payloads never carry form field values.
+window.dataLayer = window.dataLayer || [];
+window.__signals = [];
+window.__config = {failServer:false, consent:{analytics:true}, destination:{ga4:'G-TEST123', event:'generate_lead'}};
+function push(obj){ window.dataLayer.push(obj); window.__signals.push(obj); }
+const form = document.getElementById('lead'), status = document.getElementById('status');
+let sent = false;
+form.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (sent) return; // one lead signal per successful request, even on double click/reload
+  const name = document.getElementById('name').value.trim();
+  const phone = document.getElementById('phone').value.trim();
+  if (!name || !phone) { status.textContent = 'Revisa los campos obligatorios'; push({event:'form_submit_attempt', form_id:'lead', valid:false}); return; }
+  if (window.__config.consent.analytics === false) { status.textContent = 'Sin consentimiento de analítica'; push({event:'form_submit_attempt', form_id:'lead', consent:false}); return; }
+  push({event:'form_submit_attempt', form_id:'lead', valid:true});
+  sent = true;
+  try {
+    if (window.__config.failServer) throw new Error('server');
+    await new Promise(r => setTimeout(r, 20)); // simulated request; form values are never sent
+    status.textContent = 'Solicitud recibida';
+    push({event:'lead_form_success', form_id:'lead'}); // internal dataLayer signal, after confirmed submit
+    push({event: window.__config.destination.event, value:1, currency:'EUR'}); // no form fields
+  } catch (err) {
+    sent = false;
+    status.textContent = 'Error, inténtalo de nuevo';
+    push({event:'form_submit_attempt', form_id:'lead', error:true});
+  }
+});
+</script>
+</body></html>
