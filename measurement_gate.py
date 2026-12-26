@@ -31,6 +31,15 @@ def declare(c,actions,verified):
     if not approved:raise e.Problem('Selecciona las acciones Ads de lead real que has comprobado antes de certificar la medición.')
     return {'verified_measurement':True,'approved_lead_actions':approved,'measurement_binding':binding(c,approved)}
 
+def valid_goal_pair(g):
+    return isinstance(g,dict) and all(isinstance(g.get(k),str) and g[k] and g[k] not in ('UNKNOWN','UNSPECIFIED') for k in ('category','origin'))
+
+def complete_goals(goals):
+    # Unknown fields, duplicates and malformed values cannot silently become
+    # non-biddable. Only the live reader normalizes a documented default.
+    return (bool(goals) and all(valid_goal_pair(g) and type(g.get('biddable')) is bool for g in goals)
+            and len({(g['category'],g['origin']) for g in goals})==len(goals))
+
 def check(c,target,read):
     if not ready(c):raise e.Problem('Medición no confirmada para la cuenta y las acciones Ads actuales. Revisa el perfil.')
     config=read(c,'goal_config')
@@ -42,6 +51,7 @@ def check(c,target,read):
     key='customerConversionGoal' if customer_level else 'campaignConversionGoal'
     if len(rows)>=(100 if customer_level else 500):raise e.Problem('Objetivos posiblemente truncados.')
     goals=[r.get(key,{}) for r in rows if customer_level or r.get(key,{}).get('campaign')==target]
+    if not complete_goals(goals):raise e.Problem('Inventario de objetivos incompleto, duplicado o con campos no confirmados.')
     pairs={(g.get('category'),g.get('origin')) for g in goals if g.get('biddable') is True}
     if not pairs or any(a not in LEAD_CATEGORIES or not b or b in ('UNKNOWN','UNSPECIFIED') for a,b in pairs):
         raise e.Problem('La campaña puja por objetivos sin validar, no comerciales o desconocidos.')

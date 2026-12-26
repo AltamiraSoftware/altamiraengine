@@ -1,7 +1,7 @@
 """Fresh, read-only measurement audit independent of the language model.
 
 Describe effective goal configuration, not actual lead quality or authorization.
-The execution gate is deliberately unchanged and rechecks live data separately.
+The execution gate rechecks complete live goal data separately.
 """
 import re
 from datetime import datetime, timezone
@@ -36,7 +36,7 @@ def goal_rows(goals,actions):
                    if pair(a)==(category,origin) and a.get('status')=='ENABLED' and a.get('primaryForGoal') is True]
         state=('not_biddable' if g.get('biddable') is False else 'unknown' if g.get('biddable') is not True else
                'biddable_primary' if primaries else 'biddable_without_enabled_primary')
-        result.append({'category':category,'origin':origin,'biddable':g.get('biddable'),'state':state,'enabled_primaries':primaries})
+        result.append({'category':category,'origin':origin,'biddable':g.get('biddable'),'biddable_source':g.get('biddableSource','explicit' if type(g.get('biddable')) is bool else 'unknown'),'state':state,'enabled_primaries':primaries})
     return result
 
 
@@ -63,7 +63,7 @@ def effective(c,m):
         key='customerConversionGoal' if level=='CUSTOMER' else 'campaignConversionGoal'
         goals=[r.get(key,{}) for r in data[source] if level=='CUSTOMER' or r.get(key,{}).get('campaign')==target]
         entry['goals']=goal_rows(goals,actions)
-        if not goals or any(not all(pair(g)) or type(g.get('biddable')) is not bool for g in goals) or len({pair(g) for g in goals})!=len(goals):
+        if not mg.complete_goals(goals):
             entry['issues'].append('Inventario de objetivos vacío, duplicado o con campos no confirmados.');continue
         primaries=[a for g in entry['goals'] if g['biddable'] is True for a in g['enabled_primaries']]
         entry['effective_primary_actions']=primaries
@@ -114,6 +114,8 @@ def run(c,text,save_diagnosis,record_tool=None):
     if s['action_count']>len(s['actions']):out.append('Lista textual limitada; consulta los datos guardados.')
     out+=['','### Objetivos efectivos y predeterminados']
     eg=s['effective_goals']
+    if any(g['biddable_source']=='proto3_default_v26' for g in eg['account_goals']+[g for a in eg['campaigns'] for g in a['goals']]):
+        out.append('En las lecturas v26, biddable omitido en un objetivo identificado se interpreta como false según ProtoJSON; la procedencia se guarda en cada fila. Valores nulos explícitos o datos históricos sin campo siguen sin verificar.')
     for g in eg['account_goals']:
         out.append(f"- Cuenta: {g['category']}/{g['origin']} · pujable: {g['biddable']} · primarias activas: {len(g['enabled_primaries'])}")
     for a in eg['campaigns'][:20]:

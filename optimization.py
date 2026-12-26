@@ -44,8 +44,27 @@ def _scope_campaign(c,kind,query,campaign_id):
     head,tail=re.split(r'(?= ORDER BY | LIMIT )',query,maxsplit=1)
     return head+(' AND ' if ' WHERE ' in head else ' WHERE ')+condition+tail
 
+def _normalize_live_goals(kind,rows):
+    # v26 CampaignConversionGoal and CustomerConversionGoal declare biddable
+    # as a non-optional proto3 bool. ProtoJSON may omit its default false.
+    # Both fixed GAQL queries SELECT biddable explicitly. Interpret only
+    # fresh rows with a complete goal identity, never historical/foreign
+    # payloads or explicit null/malformed values.
+    key={'goals':'campaignConversionGoal','account_goals':'customerConversionGoal'}.get(kind)
+    if not key or (e.env('GOOGLE_ADS_API_VERSION') or 'v26')!='v26':return rows
+    result=[]
+    for row in rows:
+        g=row.get(key,{})
+        if (isinstance(g,dict) and mg.valid_goal_pair(g) and 'biddable' not in g
+                and (kind!='goals' or isinstance(g.get('campaign'),str) and re.fullmatch(r'customers/[0-9]{10}/campaigns/[0-9]{1,20}',g['campaign']))):
+            row={**row,key:{**g,'biddable':False,'biddableSource':'proto3_default_v26'}}
+        result.append(row)
+    return result
+
 def read(c,kind,days=30,offset=0,*,campaign_id=None):
-    if kind in QUERY:return e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
+    if kind in QUERY:
+        rows=e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
+        return _normalize_live_goals(kind,rows)
     if kind in ('account','conversions','geo'):
         if campaign_id is not None:raise e.Problem('Este informe no admite filtro por campaña.')
         return e.report(c,kind,days)

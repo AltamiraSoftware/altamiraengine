@@ -146,3 +146,21 @@ duplicidades y calcula presupuesto diario y mensual. No ejecutes cambios».
   de revisión local; no se fabrican mutaciones. La orden explícita de solo lectura
   bloquea ejecución delegada o automática aun con opciones UI de ejecución
   activadas. Se eliminan referencias repetidas, no registros.
+
+## Piloto real — objetivos de conversión v26
+
+La captura de medición del 26/12/2026 leyó las 12 fuentes. Google devolvió
+`biddable: true` para el objetivo de formulario y omitió el booleano de los
+objetivos no pujables. En v26, ambos recursos
+[CampaignConversionGoal](https://github.com/googleapis/googleapis/blob/master/google/ads/googleads/v26/resources/campaign_conversion_goal.proto)
+y [CustomerConversionGoal](https://github.com/googleapis/googleapis/blob/master/google/ads/googleads/v26/resources/customer_conversion_goal.proto)
+declaran `biddable` como bool proto3 sin presence; el
+[formato ProtoJSON](https://protobuf.dev/programming-guides/json/) permite
+omitir el valor predeterminado false. Las consultas fijas seleccionan ese campo.
+El lector v26 normaliza la omisión en objetivos con identidad válida y deja
+`biddableSource: proto3_default_v26` como evidencia. No se reinterpretan datos
+guardados anteriores, otras versiones, valores nulos explícitos ni respuestas
+malformadas. El gate de ejecución y el informe rechazan objetivos vacíos,
+duplicados o con categoría/origen/biddability no verificables. La lectura no
+certifica leads ni habilita escritura; siguen siendo necesarias la comprobación
+del envío, la declaración vinculada del operador y las validaciones de ejecución.

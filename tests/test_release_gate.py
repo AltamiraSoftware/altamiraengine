@@ -38,6 +38,18 @@ class MeasurementTests(unittest.TestCase):
                        {'actions':[]},{'custom':BASE+'/customConversionGoals/1'},
                        {'actions':[action()]*100}):
             with self.subTest(kwargs=str(kwargs)[:120]),self.assertRaises(e.Problem):self.check(**kwargs)
+    def test_goal_gate_rejects_missing_null_and_duplicate_biddability(self):
+        for level,key in [('CAMPAIGN','campaignConversionGoal'),('CUSTOMER','customerConversionGoal')]:
+            lead=goal(campaign=level=='CAMPAIGN')
+            secondary=goal('PAGE_VIEW',campaign=level=='CAMPAIGN')
+            secondary[key]['biddable']=False
+            self.assertEqual(self.check(goals=[lead,secondary],level=level)['approved_actions'],[ACTION])
+            for bad in (None,'false',0):
+                malformed=copy.deepcopy(secondary);malformed[key]['biddable']=bad
+                with self.assertRaises(e.Problem):self.check(goals=[lead,malformed],level=level)
+            missing=copy.deepcopy(secondary);del missing[key]['biddable']
+            with self.assertRaises(e.Problem):self.check(goals=[lead,missing],level=level)
+            with self.assertRaises(e.Problem):self.check(goals=[lead,secondary,secondary],level=level)
     def test_goal_rechecked_at_write(self):
         with patch.dict(os.environ,{'ALLOW_ADS_WRITE':'true'}),patch.object(o,'validate',return_value={'fingerprint':'ok','operations':[]}),patch.object(mg,'check',side_effect=e.Problem('changed')),patch.object(e,'ads') as ads:
             with self.assertRaises(e.Problem):o.execute(self.c,plan({'type':'enable_campaign','target':CAM}),'ok')

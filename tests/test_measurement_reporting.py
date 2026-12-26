@@ -48,6 +48,36 @@ class MeasurementReporting(unittest.TestCase):
         self.assertEqual(mr.effective(C,m)['campaigns'][0]['review'],'INCOMPLETE')
         m=fixture();del m['data']['account_goals'][0]['customerConversionGoal']['biddable']
         self.assertEqual(mr.effective(C,m)['campaigns'][1]['review'],'INCOMPLETE')
+    def test_live_v26_proto3_goals_reconstruct_pilot_without_certifying_measurement(self):
+        m=fixture()
+        for kind,key in [('goals','campaignConversionGoal'),('account_goals','customerConversionGoal')]:
+            raw=m['data'][kind]
+            del raw[1][key]['biddable']
+            with patch.dict(os.environ,{**ENV,'GOOGLE_ADS_API_VERSION':'v26'}),patch.object(e,'query',return_value=raw) as query:
+                m['data'][kind]=o.read(C,kind)
+            self.assertIn('.biddable',query.call_args.args[1])
+            self.assertIs(m['data'][kind][0][key]['biddable'],True)
+            self.assertIs(m['data'][kind][1][key]['biddable'],False)
+            self.assertEqual(m['data'][kind][1][key]['biddableSource'],'proto3_default_v26')
+            self.assertNotIn('biddable',raw[1][key])
+        result=mr.effective(C,m)
+        self.assertEqual([x['review'] for x in result['campaigns']],['CONFIG_READ_OK','CONFIG_READ_OK'])
+        for a in result['campaigns']:
+            self.assertEqual([x['resourceName'] for x in a['effective_primary_actions']],[RES+'99'])
+            self.assertEqual(a['goals'][1]['biddable_source'],'proto3_default_v26')
+        self.assertFalse(o.profile(C)['verified_measurement'])
+    def test_live_normalization_does_not_invent_invalid_or_other_fields(self):
+        for kind,key,cam in [('goals','campaignConversionGoal',CAM),('account_goals','customerConversionGoal',None)]:
+            explicit=[goal('PAGE_VIEW',v,cam) for v in (False,None,'false',0)]
+            incomplete=goal('PAGE_VIEW',False,cam);del incomplete[key]['biddable'];del incomplete[key]['origin']
+            default=goal('PAGE_VIEW',False,cam);del default[key]['biddable']
+            rows=explicit+[incomplete]
+            with patch.dict(os.environ,{**ENV,'GOOGLE_ADS_API_VERSION':'v26'}),patch.object(e,'query',return_value=rows):
+                self.assertEqual(o.read(C,kind),rows)
+            with patch.dict(os.environ,{**ENV,'GOOGLE_ADS_API_VERSION':'v25'}),patch.object(e,'query',return_value=[default]):
+                self.assertEqual(o.read(C,kind),[default])
+        with patch.dict(os.environ,{**ENV,'GOOGLE_ADS_API_VERSION':'v26'}),patch.object(e,'query',return_value=[{'campaign':{'id':'10'}}]):
+            self.assertEqual(o.read(C,'campaign_config'),[{'campaign':{'id':'10'}}])
     def test_route_is_narrow_and_readonly(self):
         self.assertTrue(mr.requested(PROMPT));self.assertFalse(mr.requested('Audita medición y cambia Ads.'));self.assertFalse(mr.requested('Audita SEO, medición y keywords. No ejecutes cambios.'))
     def test_direct_ga4_link_scoped_and_paginated(self):
