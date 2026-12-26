@@ -30,7 +30,7 @@ def main():
             {'campaign': {'id': str(100+i), 'name': 'Fixture campaña '+str(i), 'status': 'PAUSED'},
              'metrics': {'costMicros': '19000000'}} for i in range(31)]
         with patch.object(o, 'diagnosis', return_value=fixture.diag), sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True, args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda error: errors.append(str(error)))
             requests=[]
@@ -102,8 +102,13 @@ def main():
             # Error is readable next to the proposal/resource and state resets to DRAFT with validation_error.
             with patch.object(o, 'validate', side_effect=e.Problem('Fixture campo target: campaña no accesible')):
                 proposal.locator('.chat-validate').click()
-                expect(proposal.locator('[role="alert"]')).to_contain_text('campaña no accesible')
-                expect(proposal.locator('[role="alert"]')).to_contain_text('campaigns/12')
+                expect(proposal).to_contain_text('DRAFT')
+                alert = proposal.get_by_role('alert')
+                expect(alert).to_have_count(1)
+                expect(alert).to_contain_text('campaña no accesible')
+                expect(alert).to_contain_text('campaigns/12')
+                expect(proposal.locator('.chat-apply')).to_have_count(0)
+                expect(proposal.locator('table')).to_have_count(0)
             status, saved = fixture.req('/api/proposals/get?client=daniela&kind=work&id='+ident)
             assert status == 200 and saved['status'] == 'DRAFT', saved
 

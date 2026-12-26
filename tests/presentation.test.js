@@ -263,3 +263,44 @@ test('guided asset editor parses Spanish pricing and exposes the draft terms for
   assert.match(html,/45\.5/);
   assert.doesNotMatch(html,/chat-run/);
 });
+
+test('failed revalidation keeps one persisted alert with the exact proposal resource', () => {
+  const message='Fixture campo target: campaña no accesible';
+  const record={...base,id:'second',kind:'work',status:'DRAFT',title:'Propuesta de pausa',
+    payload:{actions:[{type:'pause_campaign',target:'customers/1111111111/campaigns/12'}]},
+    result:{validation_error:message}};
+  const html=main(view.proposal(record,{write:true,index:1}));
+  assert.match(html,/data-proposal-id="second" data-proposal-kind="work"/);
+  assert.equal((html.match(/role="alert"/g)||[]).length,1);
+  assert.match(html,/customers\/1111111111\/campaigns\/12/);
+  assert.match(html,/data-validation-message>Fixture campo target: campaña no accesible/);
+  assert.ok(!button(html,'chat-apply'));
+  assert.doesNotMatch(html,/Diferencias validadas/);
+
+  const appended=[];
+  const wrong={dataset:{proposalId:'other',proposalKind:'work'},querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(['wrong',...args])};
+  const correct={dataset:{proposalId:'second',proposalKind:'work'},querySelector:key=>
+    key==='[data-validation-message]'?{textContent:message}:null,
+    insertAdjacentHTML:(...args)=>appended.push(['correct',...args])};
+  const host={querySelectorAll:()=>[wrong,correct],querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(['host',...args])};
+  view.showProposalFailure(host,record,'validate',message);
+  assert.deepEqual(appended,[]);
+  view.showProposalFailure(host,record,'apply','Confirmación caducada');
+  assert.equal(appended.length,1);
+  assert.equal(appended[0][0],'correct');
+  assert.match(appended[0][2],/Confirmación caducada/);
+});
+
+test('missing proposal card falls back to the list and escapes the transient error', () => {
+  const appended=[];
+  const host={querySelectorAll:()=>[],querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(args)};
+  view.showProposalFailure(host,{id:'work-1',kind:'work',title:'<script>'},'validate','<img>');
+  assert.equal(appended.length,1);
+  assert.match(appended[0][1],/data-proposal-action-error/);
+  assert.match(appended[0][1],/&lt;script&gt;/);
+  assert.match(appended[0][1],/&lt;img&gt;/);
+  assert.doesNotMatch(appended[0][1],/<img>/);
+});

@@ -82,8 +82,7 @@ function renderProposals(host,items,cid,mine,reload){
    // Any action can leave uncertain state: refresh the record after an error, never repeat the operation.
    try{await reload();count()}catch{}
    if(mine!==seq||cid!==current)return;
-   const card=host.querySelectorAll('.proposal-card')[Number(b.dataset.i)]||host;
-   card.insertAdjacentHTML('beforeend',AltamiraView.error('Propuesta '+rec.title+' · '+(rec.payload.actions?.[0]?.target||rec.payload.landing||rec.id)+': '+e.message));
+   AltamiraView.showProposalFailure(host,rec,action,e.message);
   }
  }));
  host.querySelectorAll('.chat-revise').forEach(b=>b.onclick=()=>{if(mine!==seq||cid!==current)return;const rec=items[Number(b.dataset.i)];const card=b.closest('.proposal-card');if(card.querySelector('.revision-editor'))return;const editor=document.createElement('div');editor.className='section revision-editor';card.appendChild(editor);revisionEditor(editor,cid,mine,reload,rec)});
