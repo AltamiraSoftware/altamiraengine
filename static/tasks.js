@@ -17,12 +17,28 @@ function actionFields(){
 function updateActionFields(row){
  const type=row.querySelector('[name="type"]').value,box=row.querySelector('.action-extra');
  box.innerHTML=(type==='create_ad_group'?field('Nombre del grupo','name','','required maxlength="100"'):'')+(['create_ad_group','set_group_cpc','set_keyword_cpc'].includes(type)?field(type==='create_ad_group'?'CPC EUR (obligatorio solo en Manual CPC)':'Nuevo CPC EUR','cpc_eur','','type="number" min=".01" step=".01"'+(type==='create_ad_group'?'':' required')):'')+(['reduce_budget','increase_budget'].includes(type)?field('Nuevo promedio diario (EUR)','daily_eur','','type="number" step=".01" min=".01" required'):'')+(['add_keyword','add_negative','add_group_negative'].includes(type)?field('Palabra clave','text','','required maxlength="80"')+'<label>Concordancia<select name="match"><option value="EXACT">Exacta</option><option value="PHRASE">De frase</option></select></label>':'')+(type==='change_bidding'?'<label>Estrategia<select name="strategy"><option value="MAXIMIZE_CONVERSIONS">Maximizar conversiones</option><option value="TARGET_CPA">CPA objetivo</option></select></label>'+field('CPA objetivo (solo con TARGET_CPA)','target_cpa','','type="number" min=".01" step=".01"'):'')+(type==='add_rsa'?field('Landing HTTPS autorizada','landing','https://'+c().domain+'/','type="url" required')+multiline('Titulares, uno por línea (3–15; máximo 30 caracteres)','headlines','','required')+multiline('Descripciones, una por línea (2–4; máximo 90 caracteres)','descriptions','','required'):'')+creativeFields(type)+campaignSettingsFields(type);
+ const assetSelector=box.querySelector('[name="asset_type"]');
+ if(type==='create_asset_link' && assetSelector){
+  assetSelector.onchange=()=>{box.querySelector('.asset-extra').innerHTML=assetCreationFields(assetSelector.value)};
+ }
+
 }
 function creativeFields(type){
  if(type==='edit_rsa')return multiline('Lista completa de titulares (vacía = conservar)','headlines')+multiline('Pins de titulares, uno por línea (NONE, HEADLINE_1/2/3; vacío = conservar)','headline_pins')+multiline('Lista completa de descripciones (vacía = conservar)','descriptions')+multiline('Pins de descripciones (NONE, DESCRIPTION_1/2)','description_pins')+field('Nueva landing (opcional)','landing','','type="url"')+field('Ruta 1 (opcional; escribe - para limpiar)','path1')+field('Ruta 2 (opcional; escribe - para limpiar)','path2');
- const types='<label>Tipo de extensión<select name="asset_type"><option>SITELINK</option><option>CALLOUT</option><option>STRUCTURED_SNIPPET</option></select></label>';
+ const types='<label>Tipo de recurso<select name="asset_type"><option>SITELINK</option><option>CALLOUT</option><option>STRUCTURED_SNIPPET</option><option>CALL</option><option>PRICE</option><option>PROMOTION</option>'+(type==='link_asset'?'<option>IMAGE</option>':'')+'</select></label>';
  if(type==='link_asset')return types+field('Recurso existente customers/…/assets/…','asset_resource','','required');
- if(type==='create_asset_link')return types+'<p class="muted">Completa solo los campos del tipo elegido: enlace = texto + URL y opcionalmente ambas descripciones; destacado = texto; fragmento = cabecera y valores.</p>'+field('Texto (enlace o destacado)','text','','maxlength="25"')+field('URL del enlace','landing','','type="url"')+field('Descripción 1','description1','','maxlength="35"')+field('Descripción 2','description2','','maxlength="35"')+field('Cabecera estructurada oficial','header')+multiline('Valores (3–10, uno por línea)','values');
+ if(type==='create_asset_link')return types+'<div class="asset-extra">'+assetCreationFields('SITELINK')+'</div>';
+ return '';
+}
+function assetCreationFields(type){
+ const landing=()=>field('URL de destino','landing','','type="url" required');
+ if(type==='SITELINK')return field('Texto del enlace','text','','required maxlength="25"')+landing()+field('Descripción 1','description1','','maxlength="35"')+field('Descripción 2','description2','','maxlength="35"');
+ if(type==='CALLOUT')return field('Texto destacado','text','','required maxlength="25"');
+ if(type==='STRUCTURED_SNIPPET')return field('Cabecera estructurada oficial','header','','required')+multiline('Valores (3–10, uno por línea)','values','','required');
+ if(type==='CALL')return '<p class="muted">Usa el teléfono comercial autorizado de este cliente, configurado en .env.</p>';
+ const language=field('Idioma (p. ej. es)','language_code','es','required');
+ if(type==='PRICE')return language+field('Tipo de precio (p. ej. SERVICES)','price_type','','required')+field('Calificador (FROM, UP_TO, AVERAGE)','price_qualifier')+multiline('Ofertas (3–8): cabecera | descripción | importe EUR | URL HTTPS | unidad opcional (PER_HOUR…)','offerings','','required');
+ if(type==='PROMOTION')return language+field('Servicio en promoción','promotion_target','','required maxlength="20"')+landing()+field('Descuento porcentual (o importe EUR)','discount_percent','','type="number" step=".01" min=".01" max="99.99"')+field('Descuento EUR (o porcentaje)','discount_eur','','type="number" step=".01" min=".01"')+field('Inicio promoción','start_date','','required type="date"')+field('Fin promoción','end_date','','required type="date"');
  return '';
 }
 function campaignSettingsFields(type){
@@ -36,10 +52,13 @@ function campaignSettingsFields(type){
 function scheduleLines(value){
  return formLines(value).map(line=>{const m=line.match(/^(MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)\s+(\d\d:\d\d)\s*-\s*(\d\d:\d\d)$/i);if(!m)throw Error('Formato horario: MONDAY 09:00-17:00');return {day:m[1].toUpperCase(),start:m[2],end:m[3]}});
 }
+function priceLines(value){
+ return formLines(value).map(line=>{const parts=line.split('|').map(v=>v.trim());if(parts.length<4||parts.length>5||parts.slice(0,4).some(v=>!v)||!/^\d+(?:[.,]\d{1,2})?$/.test(parts[2]))throw Error('Formato precio: cabecera | descripción | importe EUR | URL | unidad opcional');return {header:parts[0],description:parts[1],amount_eur:Number(parts[2].replace(',','.')),landing:parts[3],...(parts[4]?{unit:parts[4]}:{})}});
+}
 function collectProposal(form,kind){
  const val=(root,key)=>root.querySelector('[name="'+key+'"]').value.trim();
  if(kind==='plans')return {name:val(form,'name'),monthly_budget:val(form,'monthly_budget'),max_cpc:val(form,'max_cpc'),landing:val(form,'landing'),geo_ids:val(form,'geo_ids').split(',').map(s=>s.trim()).filter(Boolean),negatives:formLines(val(form,'negatives')),groups:[...form.querySelectorAll('.task-group')].map(g=>({name:val(g,'group_name'),...(val(g,'group_landing')?{landing:val(g,'group_landing')}:{ }),keywords:formLines(val(g,'keywords')).map(text=>({text,match:val(g,'match')})),headlines:formLines(val(g,'headlines')),descriptions:formLines(val(g,'descriptions'))}))};
- return {title:val(form,'title'),objective:val(form,'objective'),evaluation:val(form,'evaluation'),actions:[...form.querySelectorAll('.task-action')].map(row=>{const a={type:val(row,'type'),target:val(row,'target'),reason:val(row,'reason')};for(const key of ['name','cpc_eur','daily_eur','text','match','strategy','target_cpa','landing','headlines','descriptions','headline_pins','description_pins','path1','path2','asset_type','asset_resource','description1','description2','header','values','geo_id','search_partners','windows','bid_modifier','lead_actions'])if(row.querySelector('[name="'+key+'"]')){const v=val(row,key);if(v)a[key]=key==='search_partners'?v==='true':key==='windows'?scheduleLines(v):(['headlines','descriptions','headline_pins','description_pins','values','lead_actions'].includes(key)?formLines(v):(['path1','path2'].includes(key)&&v==='-'?'':v))}return a})};
+ return {title:val(form,'title'),objective:val(form,'objective'),evaluation:val(form,'evaluation'),actions:[...form.querySelectorAll('.task-action')].map(row=>{const a={type:val(row,'type'),target:val(row,'target'),reason:val(row,'reason')};for(const key of ['name','cpc_eur','daily_eur','text','match','strategy','target_cpa','landing','headlines','descriptions','headline_pins','description_pins','path1','path2','asset_type','asset_resource','description1','description2','header','values','geo_id','search_partners','windows','bid_modifier','lead_actions','language_code','price_type','price_qualifier','offerings','promotion_target','discount_percent','discount_eur','start_date','end_date'])if(row.querySelector('[name="'+key+'"]')){const v=val(row,key);if(v)a[key]=key==='search_partners'?v==='true':['discount_percent','discount_eur'].includes(key)?Number(v):key==='windows'?scheduleLines(v):key==='offerings'?priceLines(v):(['headlines','descriptions','headline_pins','description_pins','values','lead_actions'].includes(key)?formLines(v):(['path1','path2'].includes(key)&&v==='-'?'':v))}return a})};
 }
 function proposalEditor(host,cid,mine,onSaved,kind='work'){
  if(mine!==seq||cid!==current)return;

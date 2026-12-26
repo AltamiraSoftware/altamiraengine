@@ -241,3 +241,25 @@ test('advanced campaign configuration always requires its own diff and guided st
   context.form=elem({title:'Metas',objective:'Lead',evaluation:'Comparar'},{'.task-action':[leads]});
   assert.equal(vm.runInContext('collectProposal(form,"work")',context).actions[0].lead_actions.length,1);
 });
+test('guided asset editor parses Spanish pricing and exposes the draft terms for review', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('assetCreationFields("PRICE")',context),/name="offerings"/);
+  assert.doesNotMatch(vm.runInContext('assetCreationFields("CALL")',context),/name="phone_number"/);
+  assert.doesNotMatch(vm.runInContext('creativeFields("create_asset_link")',context),/>IMAGE</);
+  assert.match(vm.runInContext('creativeFields("link_asset")',context),/>IMAGE</);
+  const elem=(v,children={})=>({querySelector:selector=>{
+    const key=selector.match(/name="([^"]+)"/)?.[1];
+    return Object.hasOwn(v,key)?{value:v[key]}:null;
+  },querySelectorAll:s=>children[s]||[]});
+  const price=elem({type:'create_asset_link',target:'customers/1111111111/campaigns/12',reason:'Precios confirmados',asset_type:'PRICE',language_code:'es',price_type:'SERVICES',offerings:'Consulta | Primera sesión | 45,50 | https://example.com/consulta | PER_HOUR'});
+  context.form=elem({title:'Tarifas',objective:'Lead',evaluation:'Comparar'},{'.task-action':[price]});
+  const draft=vm.runInContext('collectProposal(form,"work")',context);
+  assert.equal(draft.actions[0].offerings[0].amount_eur,45.5);
+  assert.equal(draft.actions[0].offerings[0].unit,'PER_HOUR');
+  const html=view.proposal({id:'asset',status:'DRAFT',payload:draft},{write:true});
+  assert.match(html,/Primera sesión/);
+  assert.match(html,/45\.5/);
+  assert.doesNotMatch(html,/chat-run/);
+});

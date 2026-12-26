@@ -2,10 +2,13 @@
 import re
 from copy import deepcopy
 import engine as e
+import asset_extensions as ext
 
 TYPES=frozenset({'edit_rsa','create_asset_link','link_asset','pause_asset_link','enable_asset_link'})
-ASSET_TYPES={'SITELINK':'sitelinkAsset','CALLOUT':'calloutAsset','STRUCTURED_SNIPPET':'structuredSnippetAsset'}
-FIELDS={'type','target','reason','headlines','descriptions','headline_pins','description_pins','path1','path2','landing','asset_type','asset_resource','text','description1','description2','header','values'}
+ASSET_TYPES={'SITELINK':'sitelinkAsset','CALLOUT':'calloutAsset','STRUCTURED_SNIPPET':'structuredSnippetAsset',**ext.TYPES}
+FIELD_TYPES={t:('AD_IMAGE' if t=='IMAGE' else t) for t in ASSET_TYPES}
+ASSET_FOR_FIELD={v:k for k,v in FIELD_TYPES.items()}
+FIELDS={'type','target','reason','headlines','descriptions','headline_pins','description_pins','path1','path2','landing','asset_type','asset_resource','text','description1','description2','header','values'}|ext.FIELDS
 HEADERS={'Marcas','Servicios adicionales','Estilos','Tipos','Destinos','Servicios','Cursos','Barrios','Programas','Cobertura de seguro','Carreras universitarias','Hoteles destacados','Modelos','Brands','Amenities','Styles','Types','Destinations','Service catalog','Courses','Neighborhoods','Degree programs','Insurance coverage','Featured hotels','Models','Shows'}
 LINKS={'campaignAssets':('campaign_assets','campaignAsset','campaign','campaigns'),'adGroupAssets':('group_assets','adGroupAsset','adGroup','adGroups')}
 DEPS={
@@ -16,21 +19,24 @@ DEPS={
     'enable_asset_link':('groups','asset_catalog','campaign_assets','group_assets'),
 }
 ASSET_FIELDS='asset.resource_name, asset.id, asset.name, asset.type, asset.source, asset.final_urls, asset.final_mobile_urls, asset.sitelink_asset.link_text, asset.sitelink_asset.description1, asset.sitelink_asset.description2, asset.sitelink_asset.start_date, asset.sitelink_asset.end_date, asset.sitelink_asset.ad_schedule_targets, asset.callout_asset.callout_text, asset.callout_asset.start_date, asset.callout_asset.end_date, asset.callout_asset.ad_schedule_targets, asset.structured_snippet_asset.header, asset.structured_snippet_asset.values, asset.policy_summary.approval_status, asset.policy_summary.review_status, asset.policy_summary.policy_topic_entries'
+ASSET_FIELDS+=", "+ext.ASSET_FIELDS
 def link_query(name,ident):
     prefix=(ident+', ') if ident else ''
-    return f"SELECT {prefix}{name}.resource_name, {name}.asset, {name}.field_type, {name}.status, {name}.source, {name}.primary_status FROM {name} WHERE {name}.status != REMOVED AND {name}.field_type IN (SITELINK, CALLOUT, STRUCTURED_SNIPPET) LIMIT 500"
+    return f"SELECT {prefix}{name}.resource_name, {name}.asset, {name}.field_type, {name}.status, {name}.source, {name}.primary_status FROM {name} WHERE {name}.status != REMOVED AND {name}.field_type IN ({', '.join(FIELD_TYPES.values())}) LIMIT 500"
 QUERY={
-    'asset_catalog':f"SELECT {ASSET_FIELDS} FROM asset WHERE asset.type IN (SITELINK, CALLOUT, STRUCTURED_SNIPPET) LIMIT 500",
+    'asset_catalog':f"SELECT {ASSET_FIELDS} FROM asset WHERE asset.type IN ({', '.join(ASSET_TYPES)}) LIMIT 500",
     'campaign_assets':link_query('campaign_asset','campaign.id'),
     'group_assets':link_query('ad_group_asset','campaign.id, ad_group.id'),
     'customer_assets':link_query('customer_asset',''),
 }
-SCOPED={'rsa_config','campaign_assets','group_assets','rsa_asset_performance','campaign_asset_performance','group_asset_performance'}
-GLOBAL={'asset_catalog','customer_assets'}
+SCOPED={'rsa_config','campaign_assets','group_assets','rsa_asset_performance','campaign_asset_performance','group_asset_performance'}|ext.LOCATION_SCOPED
+GLOBAL={'asset_catalog','customer_assets'}|(set(ext.LOCATION_QUERY)-ext.LOCATION_SCOPED)
+QUERY.update(ext.LOCATION_QUERY)
 def performance_queries(where,m):
     return {
         'rsa_asset_performance':f"SELECT campaign.id, ad_group.id, ad_group_ad_asset_view.ad_group_ad, ad_group_ad_asset_view.asset, ad_group_ad_asset_view.field_type, ad_group_ad_asset_view.performance_label, ad_group_ad_asset_view.pinned_field, ad_group_ad_asset_view.enabled, asset.text_asset.text, {m} FROM ad_group_ad_asset_view WHERE {where} AND ad_group_ad.ad.type = RESPONSIVE_SEARCH_AD LIMIT 500",
         'campaign_asset_performance':f"SELECT campaign.id, campaign_asset.resource_name, campaign_asset.asset, campaign_asset.field_type, {m} FROM campaign_asset WHERE {where} LIMIT 500",
+        'location_asset_performance':f"SELECT campaign.id, asset_set_asset.resource_name, asset_set_asset.asset_set, asset_set_asset.asset, asset_set.type, {m} FROM asset_set_asset WHERE {where} AND {ext.LOCATION_FILTER} AND asset.type = LOCATION LIMIT 500",
         'group_asset_performance':f"SELECT campaign.id, ad_group.id, ad_group_asset.resource_name, ad_group_asset.asset, ad_group_asset.field_type, {m} FROM ad_group_asset WHERE {where} LIMIT 500",
     }
 
@@ -39,7 +45,7 @@ def exact(c,value,kind,pattern=r'[0-9]{1,20}'):
         raise e.Problem('Recurso creativo de tipo incorrecto o fuera de cuenta.')
     return value
 def asset_type(value):
-    if not isinstance(value,str) or value not in ASSET_TYPES:raise e.Problem('Tipo de recurso no soportado: SITELINK, CALLOUT o STRUCTURED_SNIPPET.')
+    if not isinstance(value,str) or value not in ASSET_TYPES:raise e.Problem('Tipo de recurso no soportado.')
     return value
 def normalize(c,a,r,landing):
     t=a['type'];target=a.get('target')
@@ -72,6 +78,8 @@ def normalize(c,a,r,landing):
                 for k in ('description1','description2'):r[k]=e.txt(a.get(k),35,k);expected.add(k)
         elif kind=='CALLOUT':
             r['text']=e.txt(a.get('text'),25,'Texto destacado');expected.add('text')
+        elif kind in ext.TYPES:
+            expected|=ext.normalize(c,a,r,landing)
         else:
             r['header']=e.txt(a.get('header'),40,'Cabecera')
             if r['header'] not in HEADERS:raise e.Problem('Cabecera estructurada no reconocida; usa una cabecera oficial localizada.')
@@ -80,11 +88,12 @@ def normalize(c,a,r,landing):
     else:
         if set(a)!=base:raise e.Problem('Cambio de estado solo admite el recurso exacto y justificación.')
         kind='campaignAssets' if isinstance(target,str) and '/campaignAssets/' in target else 'adGroupAssets'
-        r['target']=exact(c,target,kind,r'[0-9]{1,20}~[0-9]{1,20}~(?:SITELINK|CALLOUT|STRUCTURED_SNIPPET)')
+        r['target']=exact(c,target,kind,r'[0-9]{1,20}~[0-9]{1,20}~(?:'+'|'.join(FIELD_TYPES.values())+')')
     return r
 
-def content(a):
+def content(a,c=None):
     t=a['asset_type']
+    if t in ext.TYPES:return ext.content(c,a)
     if t=='SITELINK':
         return {'type':t,'finalUrls':[a['landing']],'sitelinkAsset':{'linkText':a['text'],**{k:a[k] for k in ('description1','description2') if k in a}}}
     if t=='CALLOUT':return {'type':t,'calloutAsset':{'calloutText':a['text']}}
@@ -92,13 +101,15 @@ def content(a):
 def asset_content(asset):
     t=asset.get('type');key=ASSET_TYPES.get(t)
     if not key:return {}
+    if t in ext.TYPES:return ext.canonical(asset)
     obj=asset.get(key,{})
     # Explicit content and destinations, ignoring output-only metadata.
     keys={'SITELINK':('linkText','description1','description2'),'CALLOUT':('calloutText',),'STRUCTURED_SNIPPET':('header','values')}[t]
     return {'type':t,key:{k:obj[k] for k in keys if obj.get(k)},**({'finalUrls':asset.get('finalUrls',[])} if t=='SITELINK' else {})}
-def urls(asset):
+def urls(asset,c=None):
     out=asset.get('finalUrls',[])+asset.get('finalMobileUrls',[])
     if asset.get('type')=='SITELINK' and not out:raise e.Problem('Sitelink sin destino verificable.')
+    if asset.get('type') in ext.TYPES:out+=ext.urls(c,asset)
     return out
 def pins(items):
     return [{'text':x['text'],**({'pinnedField':x['pinnedField']} if x.get('pinnedField') not in (None,'','UNSPECIFIED','UNKNOWN','NONE') else {})} for x in items]
@@ -162,12 +173,12 @@ def make(c,a,inv,snap,op,landing):
         notes.append('La edición puede iniciar una nueva revisión de políticas; verificación de configuración no acredita entrega ni aprobación.')
     else:
         if t in ('create_asset_link','link_asset'):
-            parent=target;row=scope(parent);kind=a['asset_type']
+            parent=target;row=scope(parent);kind=a['asset_type'];field_type=FIELD_TYPES[kind]
             table='campaignAssets' if '/campaigns/' in parent else 'adGroupAssets'
             _,obj,parent_field,_=LINKS[table]
             cam=campaign(row['campaign']['id'])
             if t=='create_asset_link':
-                wanted=content(a)
+                wanted=content(a,c)
                 if any(asset_content(x['asset'])==wanted for x in inv['asset_catalog']):raise e.Problem('Contenido idéntico ya existente; reutiliza el asset mediante link_asset.')
                 rn='customers/'+e.customer(c)+'/assets/-1'
                 op('asset','create',{'resourceName':rn,**{k:v for k,v in wanted.items() if k!='type'}})
@@ -175,14 +186,14 @@ def make(c,a,inv,snap,op,landing):
             else:
                 rn=a['asset_resource'];assetrow=find(inv,'asset_catalog','asset',rn);asset=assetrow['asset']
                 if asset.get('type')!=kind or asset.get('source')!='ADVERTISER':raise e.Problem('Solo se vinculan assets del anunciante del tipo indicado.')
-                wanted=asset_content(asset);snap.append(assetrow);dest=urls(asset)
-            if t=='create_asset_link':dest=urls(wanted)
+                wanted=asset_content(asset);snap.append(assetrow);dest=urls(asset,c)
+            if t=='create_asset_link':dest=urls(wanted,c)
             related=[r for key in ('campaign_assets','group_assets','customer_assets') for r in inv[key] if any(isinstance(v,dict) and v.get('asset')==rn for v in r.values())]
-            if any(r.get(obj,{}).get('resourceName')==parent.replace('/'+LINKS[table][3]+'/','/'+table+'/')+'~'+rn.rsplit('/',1)[-1]+'~'+kind for r in related):raise e.Problem('Asociación ya existente; usa cambio de estado.')
+            if any(r.get(obj,{}).get('resourceName')==parent.replace('/'+LINKS[table][3]+'/','/'+table+'/')+'~'+rn.rsplit('/',1)[-1]+'~'+field_type for r in related):raise e.Problem('Asociación ya existente; usa cambio de estado.')
             snap.extend(related);snap.extend([row,cam])
-            op(obj,'create',{parent_field:parent,'asset':rn,'fieldType':kind,'status':'PAUSED'})
-            before='No existe';after={'parent':parent,'asset':wanted,'asset_resource':rn if t=='link_asset' else None,'field_type':kind,'status':'PAUSED'}
-            if t=='link_asset':after['existing_asset_details']={k:asset[k] for k in ('policySummary','sitelinkAsset','calloutAsset','structuredSnippetAsset','finalMobileUrls') if k in asset}
+            op(obj,'create',{parent_field:parent,'asset':rn,'fieldType':field_type,'status':'PAUSED'})
+            before='No existe';after={'parent':parent,'asset':wanted,'asset_resource':rn if t=='link_asset' else None,'field_type':field_type,'status':'PAUSED'}
+            if t=='link_asset':after['existing_asset_details']={k:asset[k] for k in ('policySummary','sitelinkAsset','calloutAsset','structuredSnippetAsset','finalMobileUrls',*ext.TYPES.values()) if k in asset}
             notes.append('Nueva asociación pausada; los recursos compartidos no se editan ni eliminan.')
         else:
             table=target.split('/')[2];dataset,obj,parent_field,parent_type=LINKS[table]
@@ -192,12 +203,12 @@ def make(c,a,inv,snap,op,landing):
             rn='customers/'+e.customer(c)+'/assets/'+assetid
             parentrow=scope(parent);cam=campaign(parentrow['campaign']['id'])
             assetrow=find(inv,'asset_catalog','asset',rn);asset=assetrow['asset']
-            if str(row['campaign']['id'])!=str(cam['campaign']['id']) or link.get('asset')!=rn or link.get('fieldType')!=kind or link.get('source')!='ADVERTISER' or asset.get('type')!=kind:raise e.Problem('Identidad, origen o tipo de asociación no verificable.')
+            if str(row['campaign']['id'])!=str(cam['campaign']['id']) or link.get('asset')!=rn or link.get('fieldType')!=kind or link.get('source')!='ADVERTISER' or asset.get('type')!=ASSET_FOR_FIELD[kind]:raise e.Problem('Identidad, origen o tipo de asociación no verificable.')
             status='PAUSED' if t=='pause_asset_link' else 'ENABLED'
             if link.get('status')!=('ENABLED' if status=='PAUSED' else 'PAUSED'):raise e.Problem('Estado de asociación incompatible.')
             if status=='ENABLED':
                 if asset.get('source')!='ADVERTISER' or asset.get('policySummary',{}).get('approvalStatus')!='APPROVED':raise e.Problem('Asset no plenamente aprobado o de origen automático.')
-                dest=urls(asset);live=cam['campaign'].get('status')=='ENABLED'
+                dest=urls(asset,c);live=cam['campaign'].get('status')=='ENABLED'
             snap.extend([row,parentrow,cam,assetrow])
             before={'status':link['status'],'asset':asset_content(asset),'parent':parent,'policy':asset.get('policySummary',{}),'primary_status':link.get('primaryStatus')};after={**before,'status':status}
             op(obj,'update',{'resourceName':target,'status':status},'status')
@@ -221,10 +232,10 @@ def verify(c,a,inv,response,reviewed):
     if t in ('create_asset_link','link_asset'):
         rn=result(0,'assetResult') if t=='create_asset_link' else a['asset_resource']
         exact(c,rn,'assets')
-        linkrn=target.replace('/'+parent_type+'/','/'+table+'/')+'~'+rn.rsplit('/',1)[-1]+'~'+a['asset_type']
+        linkrn=target.replace('/'+parent_type+'/','/'+table+'/')+'~'+rn.rsplit('/',1)[-1]+'~'+FIELD_TYPES[a['asset_type']]
         if result(1 if t=='create_asset_link' else 0,obj+'Result')!=linkrn:return False
         link=find(inv,dataset,obj,linkrn)[obj]
         asset=find(inv,'asset_catalog','asset',rn)['asset']
-        return link.get('status')=='PAUSED' and link.get('asset')==rn and link.get('fieldType')==a['asset_type'] and asset_content(asset)==expected['asset']
+        return link.get('status')=='PAUSED' and link.get('asset')==rn and link.get('fieldType')==FIELD_TYPES[a['asset_type']] and asset_content(asset)==expected['asset']
     link=find(inv,dataset,obj,target)[obj]
     return result(0,obj+'Result')==target and link.get('status')==expected['status'] and link.get('asset')=='customers/'+e.customer(c)+'/assets/'+target.rsplit('/',1)[-1].split('~')[1] and link.get('fieldType')==target.rsplit('~',1)[-1] and asset_content(find(inv,'asset_catalog','asset',link.get('asset'))['asset'])==expected['asset']

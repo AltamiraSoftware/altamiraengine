@@ -232,3 +232,33 @@ histórico; aislamiento de cuenta, recuperación sin replay, verificación de
 recursos mutados y revisión individual de propuestas basadas en referencias
 externas. Guía reproducible: `docs/QA_RELEASE.md`. El piloto real y el smoke
 visual en Chromium siguen siendo puertas de aceptación antes del merge.
+
+## Sprint — recursos publicitarios Search ampliados
+
+- Catálogo y asociaciones CALL, PRICE, PROMOTION e IMAGE (AD_IMAGE), además
+  de los tres formatos de texto anteriores. Crear llamadas (solo teléfono
+  comercial español confirmado en entorno local y sin seguimiento de
+  conversiones), precios EUR (3–8 ofertas con destinos del cliente), y
+  promociones con descuento y fechas explícitas. Vincular imágenes ya
+  existentes del anunciante con metadatos de formato Search verificables;
+  carga/creación de archivos de imagen pendiente.
+- Creación y vínculo pausados; pausa/habilitación de asociación exacta
+  tras revisión del diff y validateOnly; las habilitaciones en campañas
+  vivas conservan los controles de medición, red, geo y presupuesto.
+  No se elimina ni edita globalmente un asset reutilizado.
+- Auditoría de configuración y rendimiento por asociación, sin atribuir
+  causalidad ni confundir datos ausentes con cero. Inventario separado de
+  ubicación sincronizada, conjuntos, vínculos, miembros y rendimiento por campaña (solo lectura).
+  El alta/sincronización de Business Profile requiere autorización y
+  credenciales específicas; sus asociaciones no se pueden pausar como
+  los assets Search ordinarios. No automatizar cambios irreversibles.
+- Esquemas, formulario de propuestas y diff en chat. Fuentes oficiales:
+  https://developers.google.com/google-ads/api/docs/assets/overview
+  https://developers.google.com/google-ads/api/docs/assets/location-assets
+  https://developers.google.com/google-ads/api/fields/v26/asset
+  https://developers.google.com/google-ads/api/reference/rpc/v26/PriceOffering
+  https://developers.google.com/google-ads/api/reference/rpc/v26/PromotionAsset
+  https://support.google.com/google-ads/answer/9566341
+- Pendiente: piloto real de GAQL y validateOnly; pruebas de entrega y
+  elegibilidad por sector. Siguiente fase: recomendaciones de Google Ads,
+  historial de cambios y planificación de optimización basada en evidencia.

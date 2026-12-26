@@ -130,16 +130,18 @@ class AdvancedCreativeTests(unittest.TestCase):
         inv=inventory()
         def read(c,k,days=30,offset=0,**kw):
             if k=='ad_performance':raise e.Problem('Fuente sin permiso')
+            if k in ('campaign_asset_performance','group_asset_performance'):return []
             return inv[k]
         with patch.object(o,'read',side_effect=read) as mockread:
             result=ca.audit(C2,'10')
-        self.assertEqual(len(mockread.call_args_list),7)
+        self.assertEqual(len(mockread.call_args_list),9)
         self.assertIsNone(result['ads'][0]['metrics'])
         self.assertIsNone(result['ads'][0]['previous_metrics'])
         self.assertNotEqual(result['period'],result['previous_period'])
         self.assertEqual(result['sources']['ad_performance']['status'],'unavailable')
         self.assertEqual(result['extension_association_counts']['campaign_assets'],{'SITELINK / PAUSED':1})
         self.assertEqual(result['groups'][0]['rsa_count'],1)
+        self.assertIsNone(result['extension_performance']['campaign_asset_performance']['items'][0]['metrics'])
 
     def test_active_enable_link_and_landing_revalidation(self):
         inv=inventory();inv['campaign_config'][0]['campaign']['status']='ENABLED'

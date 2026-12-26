@@ -8,9 +8,9 @@ def audit(c,scope,days=30):
     if not isinstance(scope,str) or not re.fullmatch(r'[0-9]{1,20}',scope):raise e.Problem('ID de campaña inválido.')
     lag=o.profile(c)['conversion_lag_days'];period=o.date_window(days,lag);previous_period=o.date_window(days,days+lag)
     sources={};rows={}
-    for kind in ('rsa_config','groups','ad_performance','previous_ad_performance','campaign_assets','group_assets','customer_assets'):
+    for kind in ('rsa_config','groups','ad_performance','previous_ad_performance','campaign_assets','group_assets','customer_assets','campaign_asset_performance','group_asset_performance'):
         try:
-            rows[kind]=o.read(c,'ad_performance' if kind=='previous_ad_performance' else kind,days,days+lag if kind=='previous_ad_performance' else lag if kind=='ad_performance' else 0,**({} if kind=='customer_assets' else {'campaign_id':scope}))
+            rows[kind]=o.read(c,'ad_performance' if kind=='previous_ad_performance' else kind,days,days+lag if kind=='previous_ad_performance' else lag if kind in ('ad_performance','campaign_asset_performance','group_asset_performance') else 0,**({} if kind=='customer_assets' else {'campaign_id':scope}))
             sources[kind]={'status':'possibly_truncated' if len(rows[kind])>=500 else 'read_ok','rows':len(rows[kind])}
         except e.Problem as exc:
             sources[kind]={'status':'unavailable','error':str(exc)[:220]}
@@ -36,6 +36,17 @@ def audit(c,scope,days=30):
     for kind,key in [('campaign_assets','campaignAsset'),('group_assets','adGroupAsset'),('customer_assets','customerAsset')]:
         if sources[kind]['status']!='read_ok':coverage[kind]=None;continue
         coverage[kind]=dict(Counter(r[key].get('fieldType','UNKNOWN')+' / '+r[key].get('status','UNKNOWN') for r in rows[kind]))
+    extension_performance={}
+    for kind,key,links_kind in [('campaign_asset_performance','campaignAsset','campaign_assets'),('group_asset_performance','adGroupAsset','group_assets')]:
+        if sources[kind]['status']!='read_ok' or sources[links_kind]['status']!='read_ok':
+            extension_performance[kind]=None;continue
+        # Same association identity, not an asset-level aggregate across ads.
+        perf_rows={r.get(key,{}).get('resourceName'):r for r in rows[kind] if r.get(key,{}).get('resourceName')}
+        items=[]
+        for row in rows[links_kind]:
+            link=row[key];rn=link.get('resourceName')
+            items.append({'resourceName':rn,'asset_resource':link.get('asset'),'type':link.get('fieldType'),'status':link.get('status'),'metrics':o.metrics([perf_rows[rn]]) if rn in perf_rows else None})
+        extension_performance[kind]={'count':len(items),'items':items[:15]}
     group_summary=[]
     if sources['rsa_config']['status']=='read_ok' and sources['groups']['status']=='read_ok':
         for row in rows['groups']:
@@ -43,4 +54,4 @@ def audit(c,scope,days=30):
             item={'resourceName':group['resourceName'],'name':group.get('name'),'status':group.get('status'),'rsa_count':len(groupads),'enabled_approved_rsa_count':sum(a['status']=='ENABLED' and a['policy']=='APPROVED' for a in groupads)}
             if group.get('status')=='ENABLED' and not item['enabled_approved_rsa_count']:flags.append({'resource':group['resourceName'],'signal':'no_enabled_approved_rsa'})
             group_summary.append(item)
-    return {'campaign_id':scope,'period':list(period),'previous_period':list(previous_period),'conversion_lag_days':lag,'sources':sources,'rsa_count_in_capture':len(ads),'group_count_in_capture':len(group_summary),'ads':ads[:10],'groups':group_summary[:15],'flag_count':len(flags),'flags':flags[:20],'extension_association_counts':coverage,'note':'No equivale a elegibilidad ni a diagnóstico causal. Si se alcanza un límite o falta una fuente, no inferir ausencia. Métricas ausentes no son cero; antes/después no es un experimento controlado. Si la medición no está certificada o la muestra es pequeña, no atribuir resultados a la creatividad. read_detail permite paginar configuración y rendimiento completos de la captura. Ad Strength y fijaciones no justifican pausas; revisar intención, landing, política y leads. Las extensiones de cuenta se muestran separadas, no se presume entrega efectiva.'}
+    return {'campaign_id':scope,'period':list(period),'previous_period':list(previous_period),'conversion_lag_days':lag,'sources':sources,'rsa_count_in_capture':len(ads),'group_count_in_capture':len(group_summary),'ads':ads[:10],'groups':group_summary[:15],'flag_count':len(flags),'flags':flags[:20],'extension_association_counts':coverage,'extension_performance':extension_performance,'note':'No equivale a elegibilidad ni a diagnóstico causal. Si se alcanza un límite o falta una fuente, no inferir ausencia. Métricas ausentes no son cero; antes/después no es un experimento controlado. Si la medición no está certificada o la muestra es pequeña, no atribuir resultados a la creatividad. read_detail permite paginar configuración y rendimiento completos de la captura. Ad Strength y fijaciones no justifican pausas; revisar intención, landing, política y leads. Las extensiones de cuenta se muestran separadas, no se presume entrega efectiva. Métricas por asociación, no sumar entre niveles ni interpretar causalidad. Para ubicaciones sincronizadas, usa informes location_* (no criterios geográficos).'}
