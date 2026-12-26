@@ -18,7 +18,7 @@ STRUCTURED=frozenset({
 })
 REVIEW=frozenset({
     'read_research','search_research','list_client_documents','get_client_document',
-    'keyword_planner','creative_audit','browse_landing','audit_landing','check_landing','inspect_index',
+    'keyword_planner','creative_audit','lookup_geo','campaign_settings_audit','browse_landing','audit_landing','check_landing','inspect_index',
     'seo_advanced','read_gsc','capture_seo_scan','get_seo_scan',
     'capture_cro_scan','get_cro_scan','read_gtm','gtm_versions','gtm_workspaces',
     'get_diagnosis','list_proposals','get_proposal','get_execution_result',

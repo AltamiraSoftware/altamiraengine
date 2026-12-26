@@ -9,6 +9,7 @@ import measurement_gate as mg
 import search_actions as sa
 import keyword_guard as kg
 import ad_actions as aa
+import campaign_actions as ca
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -17,7 +18,7 @@ QUERY={
  'keyword_config':"SELECT campaign.id, ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.negative, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.cpc_bid_micros, ad_group_criterion.effective_cpc_bid_micros FROM ad_group_criterion WHERE ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED AND ad_group.status != REMOVED AND campaign.status != REMOVED LIMIT 1000",
  'negatives':"SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion WHERE campaign_criterion.type = KEYWORD AND campaign_criterion.negative = TRUE AND campaign_criterion.status != REMOVED LIMIT 1000",
  'ads':"SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status, ad_group_ad.policy_summary.policy_topic_entries FROM ad_group_ad WHERE ad_group_ad.status != REMOVED AND ad_group_ad.ad.type = RESPONSIVE_SEARCH_AD LIMIT 500",
- 'locations':"SELECT campaign.id, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type = LOCATION AND campaign_criterion.status != REMOVED LIMIT 500",
+ 'locations':"SELECT campaign.id, campaign_criterion.type, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type IN (LOCATION, PROXIMITY, LOCATION_GROUP) AND campaign_criterion.status = ENABLED LIMIT 500",
  'goals':"SELECT campaign_conversion_goal.campaign, campaign_conversion_goal.category, campaign_conversion_goal.origin, campaign_conversion_goal.biddable FROM campaign_conversion_goal LIMIT 500",
  'assets':"SELECT campaign.id, campaign_asset.field_type, campaign_asset.status, asset.id, asset.name FROM campaign_asset WHERE campaign_asset.status != REMOVED LIMIT 500",
  'goal_config':"SELECT conversion_goal_campaign_config.campaign, conversion_goal_campaign_config.goal_config_level, conversion_goal_campaign_config.custom_conversion_goal FROM conversion_goal_campaign_config LIMIT 500",
@@ -25,6 +26,7 @@ QUERY={
 }
 
 QUERY.update(aa.QUERY)
+QUERY.update(ca.QUERY)
 QUERY["rsa_config"]=QUERY["ads"].replace("ad_group_ad.ad.final_urls,", "ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls, ad_group_ad.ad.responsive_search_ad.path1, ad_group_ad.ad.responsive_search_ad.path2,").replace("ad_group_ad.ad_strength,", "ad_group_ad.ad_strength, ad_group_ad.action_items,")
 
 def date_window(days,offset=0):
@@ -34,7 +36,7 @@ def date_window(days,offset=0):
 
 CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
                        'negatives','shared_negatives','ads','ad_performance','locations','goals','assets',
-                       'goal_config','device','daily','conversion_breakdown'}|aa.SCOPED
+                       'goal_config','device','daily','conversion_breakdown'}|aa.SCOPED|ca.SCOPED
 
 def _scope_campaign(c,kind,query,campaign_id):
     """Filter at the API before LIMIT/order, never filter a truncated account sample."""
@@ -96,6 +98,7 @@ def read(c,kind,days=30,offset=0,*,campaign_id=None):
       'conversion_breakdown':f"SELECT campaign.id, segments.conversion_action, metrics.conversions, metrics.all_conversions FROM campaign WHERE {where} LIMIT 500",
     }
     specs.update(aa.performance_queries(where,M))
+    specs.update(ca.performance_queries(where,M))
     if kind not in specs:raise e.Problem('Informe no autorizado.')
     return e.query(c,_scope_campaign(c,kind,specs[kind],campaign_id),500)
 
@@ -193,6 +196,8 @@ def action_plan(c,p):
         if not isinstance(a,dict):raise e.Problem('Acción inválida.')
         t=a.get('type');reason=e.txt(a.get('reason'),800,'Justificación')
         r={'type':t,'reason':reason}
+        if t in ca.TYPES:
+            out.append(ca.normalize(c,a,r));continue
         if t in aa.TYPES:
             out.append(aa.normalize(c,a,r,landing));continue
         if t in sa.TARGETS:
@@ -250,7 +255,8 @@ INVENTORY_DEPENDENCIES={
 }
 
 INVENTORY_DEPENDENCIES.update(aa.DEPS)
-ADVANCED_INVENTORY=tuple(dict.fromkeys(k for deps in aa.DEPS.values() for k in deps if k not in INVENTORY_KINDS))
+INVENTORY_DEPENDENCIES.update(ca.DEPS)
+ADVANCED_INVENTORY=tuple(dict.fromkeys(k for deps in (*aa.DEPS.values(),*ca.DEPS.values()) for k in deps if k not in INVENTORY_KINDS))
 
 def inventory(c,p=None,*,preflight=False):
     required=set(INVENTORY_KINDS)
@@ -273,6 +279,9 @@ def inventory(c,p=None,*,preflight=False):
         rows=read(c,k)
         if len(rows)>=(1000 if k in ('keyword_config','negatives') else 500):raise e.Problem('Inventario posiblemente truncado; no se puede validar con seguridad.')
         data[k]=rows
+    if p is not None and not preflight:
+        geos=[a['geo_id'] for a in actions if a['type'] in ('add_location','exclude_location')]
+        if geos:data['geo_catalog']=ca.geo_lookup(c,geos)
     return data
 
 def build(c,p,inv):
@@ -294,6 +303,14 @@ def build(c,p,inv):
         ops.append({t+'Operation':obj})
     for a in p['actions']:
         t=a['type'];target=a['target']
+        if t in ca.TYPES:
+            cam,before,after,notes,live=ca.make(c,a,inv,target_snap,op)
+            if live:
+                if not mg.ready(c):raise e.Problem('Medición de leads no verificada para ampliar tráfico o cambiar pujas en servicio.')
+                exposure=budget_check(c,inv,[]);target_snap.extend(inv['campaign_config'])
+            warnings.extend(notes)
+            diff.append({'campaign_status':cam['campaign']['status'],'warnings':notes,'action':t,'campaign_id':str(cam['campaign']['id']),'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason'],'requires_live_gate':live})
+            continue
         if t in aa.TYPES:
             cam,before,after,notes,live,urls=aa.make(c,a,inv,target_snap,op,landing)
             if live:
@@ -422,7 +439,7 @@ def autonomous_preflight(c,p,grant,inv):
     measurement=mg.check(c,a['target'],read)
     if t=='enable_campaign':
         locations=read(c,'locations')
-        actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if str(r['campaign']['id'])==cid and not r['campaignCriterion'].get('negative')}
+        actual=ca.active_geo_ids([r for r in locations if str(r['campaign']['id'])==cid])
         if len(locations)>=500 or not actual or not actual<=set(map(str,c.get('geo_ids',[]))):raise e.Problem('Ubicaciones positivas no autorizadas o no verificables.')
         if row['campaign'].get('geoTargetTypeSetting',{}).get('positiveGeoTargetType')!='PRESENCE':raise e.Problem('Segmentación geográfica debe ser PRESENCE.')
         if row['campaign'].get('networkSettings',{}).get('targetGoogleSearch') is not True:raise e.Problem('Red principal de Google Search no verificada.')
@@ -479,21 +496,32 @@ def execute(c,p,stamp,*,budget_consent=False,reviewed_diff=False):
     a=validate(c,p)
     if a['fingerprint']!=stamp:raise e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')
     for action in p.get('actions',[]):
-        if action['type'] in ('enable_campaign','change_bidding'):mg.check(c,action['target'],read)
-        elif action['type'] in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}|aa.TYPES):
+        if action['type'] in ('enable_campaign','change_bidding'):
+            mg.check(c,action['target'],read)
+            if action['type']=='enable_campaign':
+                cid=action['target'].rsplit('/',1)[-1]
+                rows=read(c,'campaign_config',campaign_id=cid)
+                locations=read(c,'locations',campaign_id=cid)
+                approved=set(map(str,c.get('geo_ids',[])))
+                active=ca.active_geo_ids(locations)
+                if len(rows)!=1 or rows[0]['campaign'].get('status')!='PAUSED' or len(locations)>=500 or not active or not active<=approved or rows[0]['campaign'].get('geoTargetTypeSetting',{}).get('positiveGeoTargetType')!='PRESENCE':raise e.Problem('Activación: geografía autorizada y estado pausado no verificables.')
+                net=rows[0]['campaign'].get('networkSettings',{})
+                if net.get('targetGoogleSearch') is not True or net.get('targetPartnerSearchNetwork') or net.get('targetContentNetwork'):raise e.Problem('Activación: Google Search y redes permitidas no verificables.')
+
+        elif action['type'] in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}|aa.TYPES|ca.TYPES):
             reviewed=next(d for d in a['diff'] if d['target']==action['target'])
             cid=reviewed['campaign_id']
             rows=read(c,'campaign_config',campaign_id=cid)
             if len(rows)!=1 or rows[0]['campaign'].get('status')!=reviewed['campaign_status']:raise e.Problem('Estado de campaña cambió después de la validación; vuelve a validar.')
-            if rows[0]['campaign'].get('status')=='ENABLED' and (action['type'] not in aa.TYPES or reviewed.get('requires_live_gate')):
+            if rows[0]['campaign'].get('status')=='ENABLED' and (action['type'] not in (aa.TYPES|ca.TYPES) or reviewed.get('requires_live_gate')):
                 mg.check(c,'customers/'+e.customer(c)+'/campaigns/'+cid,read)
                 cam=rows[0]['campaign']
                 if action['type'] in sa.ENABLE_TYPES or reviewed.get('requires_live_gate'):
                     locations=read(c,'locations',campaign_id=cid)
-                    actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if not r['campaignCriterion'].get('negative')}
+                    actual=ca.active_geo_ids(locations)
                     if len(locations)>=500 or not actual or not actual<=set(map(str,c.get('geo_ids',[]))) or cam.get('geoTargetTypeSetting',{}).get('positiveGeoTargetType')!='PRESENCE':raise e.Problem('Ubicaciones positivas no autorizadas o no verificables.')
                     net=cam.get('networkSettings',{})
-                    if net.get('targetGoogleSearch') is not True or any(net.get(k) for k in ('targetSearchNetwork','targetPartnerSearchNetwork','targetContentNetwork')):raise e.Problem('Red Search principal exclusiva no verificada.')
+                    if net.get('targetGoogleSearch') is not True or any(net.get(k) for k in (('targetPartnerSearchNetwork','targetContentNetwork') if action['type'] in ca.TYPES else ('targetSearchNetwork','targetPartnerSearchNetwork','targetContentNetwork'))):raise e.Problem('Red Search autorizada no verificada.')
             elif rows[0]['campaign'].get('status') not in ('PAUSED','ENABLED'):raise e.Problem('Estado de campaña no verificable.')
     account=e.report(c,'account')
     if len(account)!=1 or str(account[0].get('customer',{}).get('id'))!=e.customer(c) or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
@@ -511,7 +539,10 @@ def verify(c,p,response,*,validated_diff=None):
     results=response.get('mutateOperationResponses',[])
     for i,a in enumerate(p['actions']):
         t=a['type'];target=a['target'];item=indexed.get(target,{})
-        if t in aa.TYPES:
+        if t in ca.TYPES:
+            try:ok=ca.verify(c,a,inv,response,next((d for d in (validated_diff or []) if d.get('action')==t and d.get('target')==target),None))
+            except (e.Problem,ValueError,TypeError,KeyError,IndexError,ArithmeticError,StopIteration,AttributeError):ok=False
+        elif t in aa.TYPES:
             try:ok=aa.verify(c,a,inv,response,next((d for d in (validated_diff or []) if d.get('action')==t and d.get('target')==target),None))
             except (e.Problem,ValueError,TypeError,KeyError,IndexError):ok=False
         elif t in ('pause_campaign','pause_keyword','pause_ad','pause_ad_group'):ok=item.get('status')=='PAUSED'

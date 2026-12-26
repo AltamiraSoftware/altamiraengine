@@ -295,7 +295,7 @@ def apply_work(c,rec,*,budget_consent=False,reviewed_diff=False):
         work_state(c,rec['id'],'REVIEW_REQUIRED',{'message':'No reintentar sin inspeccionar el estado actual. La operación pudo fallar antes o después del envío.'});raise
     work_state(c,rec['id'],'APPLIED',{'response':res,'validated_diff':rec['result']['diff']})
     try:
-        checked=o.verify(c,rec['payload'],res,**({'validated_diff':rec['result']['diff']} if any(a['type'] in o.aa.TYPES for a in rec['payload']['actions']) else {}))
+        checked=o.verify(c,rec['payload'],res,**({'validated_diff':rec['result']['diff']} if any(a['type'] in (o.aa.TYPES|o.ca.TYPES) for a in rec['payload']['actions']) else {}))
         work_state(c,rec['id'],'VERIFIED' if checked['all_verified'] else 'REVIEW_REQUIRED',{'response':res,'validated_diff':rec['result']['diff'],'verification':checked})
     except e.Problem:pass
     return get_work(c,rec['id'])

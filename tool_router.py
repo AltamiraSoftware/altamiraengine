@@ -8,7 +8,7 @@ import re,unicodedata
 
 CORE=frozenset({'get_client_context','check_connections'})
 GROUPS={
-    'ads':frozenset({'read_ads','read_detail','diagnose_account','sem_quality','sem_monitor','creative_audit','list_saved_diagnoses','get_diagnosis'}),
+    'ads':frozenset({'read_ads','read_detail','diagnose_account','sem_quality','sem_monitor','creative_audit','lookup_geo','campaign_settings_audit','list_saved_diagnoses','get_diagnosis'}),
     'campaigns':frozenset({'prepare_campaign','propose_changes','validate_draft','list_proposals','get_proposal','get_execution_result','list_delegations'}),
     'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes'}),
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
@@ -19,7 +19,7 @@ GROUPS={
     'business':frozenset({'list_business_days','list_business_comparisons','get_business_comparison'}),
 }
 PATTERNS={
-    'ads':r'\b(?:ads|sem|search ads|campan\w*|anunci\w*|rsa|creatividad\w*|extension\w*|sitelink\w*|callout\w*|fragmento\w* estructurado\w*|puja\w*|cpc|cpa|ctr|cvr|presupuesto\w*|negativa\w*|concordancia\w*|diagnostico\w*|grupo\w* de anuncios|quality score|palabras? clave|keywords?)\b',
+    'ads':r'\b(?:ads|sem|search ads|campan\w*|anunci\w*|rsa|creatividad\w*|ubicacion\w*|geografia|segmentacion|horario\w*|dispositivo\w*|socios de busqueda|extension\w*|sitelink\w*|callout\w*|fragmento\w* estructurado\w*|puja\w*|cpc|cpa|ctr|cvr|presupuesto\w*|negativa\w*|concordancia\w*|diagnostico\w*|grupo\w* de anuncios|quality score|palabras? clave|keywords?)\b',
     'campaigns':r'\b(?:borrador\w*|propuesta\w*|delegacion\w*|delegar|aprobacion\w*|aprobar|validar|validacion\w*|ejecucion\w*|ejecuta\w*|diff|configura(?:r|me)?|optimiza(?:r|me)?|propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|plan)\b',
     'measurement':r'\b(?:medicion|analytics|ga4|gtm|tag manager|conversion\w*|eventos? clave|eventos? de exito|etiqueta\w*|consent mode|atribucion|tracking|form_submit|debugview)\b',
     'seo':r'\b(?:seo|gsc|search console|organico\w*|canibaliza\w*|indexa\w*|indexad\w*|posicion\w*|sitemap|canonical)\b',

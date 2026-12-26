@@ -220,3 +220,24 @@ test('guided creative editor collects complete pin lists, path clears and snippe
   const b=vm.runInContext('collectProposal(form,"work")',context).actions[0];
   assert.equal(b.asset_type,'STRUCTURED_SNIPPET');assert.equal(b.values.length,3);assert.ok(!('text' in b));
 });
+test('advanced campaign configuration always requires its own diff and guided structured fields', () => {
+  for (const type of ['set_geo_presence','add_location','exclude_location','pause_location','enable_location','set_search_partners','add_schedule_windows','pause_schedule_window','enable_schedule_window','set_criterion_bid','set_campaign_lead_goals']) {
+    const record={id:'cfg',status:'VALIDATED',confirmation:'AUTORIZO cfg',payload:{title:'Configuración',actions:[{type,target:'customers/123/campaigns/12',reason:'Evidencia'}]}};
+    const html=view.proposal(record,{write:true});assert.ok(!html.includes('chat-run'));assert.match(html,/AUTORIZO cfg/);
+  }
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('campaignSettingsFields("add_schedule_windows")',context),/windows/);
+  const elem=(v,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(v,key)?{value:v[key]}:null},querySelectorAll:s=>children[s]||[]});
+  const base={target:'customers/1111111111/campaigns/12',reason:'Revisión'};
+  const schedule=elem({...base,type:'add_schedule_windows',windows:'MONDAY 09:00-17:00\nTUESDAY 10:15-16:45'});
+  context.form=elem({title:'Horario',objective:'Lead',evaluation:'Comparar'},{'.task-action':[schedule]});
+  const a=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(a.windows.length,2);assert.equal(a.windows[1].start,'10:15');
+  const partners=elem({...base,type:'set_search_partners',search_partners:'false'});
+  context.form=elem({title:'Red',objective:'Lead',evaluation:'Comparar'},{'.task-action':[partners]});
+  assert.equal(vm.runInContext('collectProposal(form,"work")',context).actions[0].search_partners,false);
+  const leads=elem({...base,type:'set_campaign_lead_goals',lead_actions:'customers/1111111111/conversionActions/99'});
+  context.form=elem({title:'Metas',objective:'Lead',evaluation:'Comparar'},{'.task-action':[leads]});
+  assert.equal(vm.runInContext('collectProposal(form,"work")',context).actions[0].lead_actions.length,1);
+});
