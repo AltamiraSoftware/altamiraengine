@@ -16,7 +16,7 @@ class MeasurementHTTP(unittest.TestCase):
         self.fx = integration.ContextHTTP(); self.fx.setUp(); self.addCleanup(self.fx.tearDown)
         self.c = self.fx.clients[0]
         self.c.update(ga4_property=fx.PROPERTY, gtm_account=fx.ACCOUNT, gtm_container=fx.CONTAINER,
-                      gtm_test_workspace=fx.TEST_WORKSPACE)
+                      gtm_test_workspace=fx.TEST_WORKSPACE, gtm_test_destination='G-ABC123')
 
     def _patches(self, **kw):
         return (patch.object(api, 'get', side_effect=lambda url: fx.gtm_get(url, **kw)),
@@ -47,7 +47,7 @@ class MeasurementHTTP(unittest.TestCase):
         with get, request, report, token:
             status, data = self.fx.req('/api/measurement/workspace/draft',
                                        {'workspace_id': fx.TEST_WORKSPACE, 'tag_name': 'GA4 - lead_form_success',
-                                        'event_name': 'lead_form_success'})
+                                        'signal_event': 'lead_form_success', 'ga4_event_name': 'lead_form_success'})
         self.assertEqual(status, 200, data)
         self.assertEqual(data['status'], 'DRAFT')
         self.assertEqual(data['confirmation'], 'CREAR EN WORKSPACE 9')
@@ -58,8 +58,8 @@ class MeasurementHTTP(unittest.TestCase):
         with get, request, report, token:
             status, data = self.fx.req('/api/measurement/workspace/create',
                                        {'workspace_id': fx.TEST_WORKSPACE, 'tag_name': 'GA4 - lead_form_success',
-                                        'event_name': 'lead_form_success', 'fingerprint': 'x',
-                                        'confirm': 'CREAR EN WORKSPACE 9', 'reviewed': True})
+                                        'signal_event': 'lead_form_success', 'ga4_event_name': 'lead_form_success',
+                                        'fingerprint': 'x', 'confirm': 'CREAR EN WORKSPACE 9', 'reviewed': True})
         self.assertEqual(status, 400, data)
         self.assertIn('ALLOW_GTM_WORKSPACE_WRITE', data['error'])
 
@@ -79,10 +79,10 @@ class MeasurementHTTP(unittest.TestCase):
         self.assertEqual(data['state'], 'candidate')
         self.assertEqual(data['observed_count'], 4)
 
-    def test_workspace_preview_requires_workspace(self):
+    def test_workspace_inspection_requires_workspace(self):
         get, request, report, token = self._patches()
         with get, request, report, token:
-            status, data = self.fx.req('/api/measurement/workspace/preview', {'workspace_id': 'abc'})
+            status, data = self.fx.req('/api/measurement/workspace/inspection', {'workspace_id': 'abc'})
         self.assertEqual(status, 400, data)
 
 

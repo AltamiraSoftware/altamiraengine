@@ -9,7 +9,8 @@ TEST_WORKSPACE = '9'
 
 CLIENT = {'id': 'daniela', 'name': 'Fixture Daniela', 'domain': 'example.com',
           'ga4_property': PROPERTY, 'gtm_account': ACCOUNT, 'gtm_container': CONTAINER,
-          'gtm_test_workspace': TEST_WORKSPACE, 'services': ['Servicio'], 'monthly_cap': 100}
+          'gtm_test_workspace': TEST_WORKSPACE, 'gtm_test_destination': 'G-ABC123',
+          'services': ['Servicio'], 'monthly_cap': 100}
 
 PUBLISHED = {
     'containerVersionId': '5', 'name': 'Versión publicada', 'path': 'accounts/%s/containers/%s/versions/5' % (ACCOUNT, CONTAINER),

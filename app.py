@@ -825,19 +825,20 @@ class Handler(BaseHTTPRequestHandler):
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
                     return self.send(result)
             if path=='/api/measurement/workspace/draft':return self.send(mw.draft(c,{k:v for k,v in body.items() if k!='client'}))
-            if path=='/api/measurement/workspace/preview':return self.send(mw.preview(c,body.get('workspace_id')))
+            if path=='/api/measurement/workspace/inspection':return self.send(mw.inspection(c,body.get('workspace_id')))
             if path=='/api/measurement/workspace/create':
                 with mutation_lock():
                     control.require(db)
                     fresh=e.client(c['id'])
-                    result=mw.create(fresh,{k:v for k,v in body.items() if k in ('kind','workspace_id','tag_name','event_name','trigger_name','authorized')},
+                    result=mw.create(fresh,{k:v for k,v in body.items() if k in ('kind','workspace_id','tag_name','signal_event','ga4_event_name','event_name','trigger_name')},
                                      fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
                     audit(c['id'],'measurement.workspace.create',result['status']+' '+result['workspace_id'])
                     return self.send(result)
             if path=='/api/measurement/workspace/version':
                 with mutation_lock():
                     control.require(db)
-                    result=mw.create_version(e.client(c['id']),body.get('workspace_id'),name=body.get('name'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                    result=mw.create_version(e.client(c['id']),body.get('workspace_id'),name=body.get('name'),
+                                             fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
                     audit(c['id'],'measurement.workspace.version',result['version_id'])
                     return self.send(result)
             if path=='/api/seo/inspect':return self.send(seo_intel.inspect(c,body.get('url')))

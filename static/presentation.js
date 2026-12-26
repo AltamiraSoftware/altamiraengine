@@ -187,7 +187,7 @@
     const entities = (snapshot) => {
       if (!object(snapshot)) return '<p class="warning">Sin datos de contenedor.</p>';
       let out = '';
-      if (list(snapshot.tags).length) out += '<h5>Etiquetas</h5>'+table(['Nombre','Tipo','Estado','Activadores','Variables'],list(snapshot.tags).map(t => [esc(t.name),esc(t.type_label||t.type),t.paused?'En pausa':'Activa',esc(list(t.firingTriggerId).join(', ')),esc(list(t.referenced_variables).join(', '))]));
+      if (list(snapshot.tags).length) out += '<h5>Etiquetas</h5>'+table(['Nombre','Tipo','Estado','Activadores','Destino GA4','Variables'],list(snapshot.tags).map(t => [esc(t.name),esc(t.type_label||t.type),t.paused?'En pausa':'Activa',esc(list(t.firingTriggerId).join(', ')),esc(t.measurement_id||'—'),esc(list(t.referenced_variables).join(', '))]));
       if (list(snapshot.triggers).length) out += '<h5>Activadores</h5>'+table(['Nombre','Tipo','Evento'],list(snapshot.triggers).map(t => [esc(t.name),esc(t.type_label||t.type),esc(t.event_name||'—')]));
       if (list(snapshot.variables).length) out += '<h5>Variables</h5>'+table(['Nombre','Tipo'],list(snapshot.variables).map(v => [esc(v.name),esc(v.type_label||v.type)]));
       if (snapshot.truncated) out += '<p class="muted">Lista parcial: se alcanzó el límite de lectura.</p>';

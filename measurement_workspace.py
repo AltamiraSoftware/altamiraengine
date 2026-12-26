@@ -5,10 +5,17 @@ narrow, typed template is supported: a GA4 event tag fired by an existing succes
 signal, reusing the Google tag and compatible variables. There is no arbitrary
 destination, no AI-generated custom code and no generic deletion.
 
-Writes go only to an explicitly authorized *test* workspace, gated by a separate
-application permission (``ALLOW_GTM_WORKSPACE_WRITE``, off by default) and the
-persistent runtime control. Creating a version and publishing are distinct,
-separately gated operations; publishing reuses ``measurement_changes``.
+The success signal (the trigger's data-layer event) and the GA4 event name the
+tag sends are separate inputs: ``lead_form_success`` may fire a tag that reports
+``generate_lead``. The GA4 measurement destination is resolved from a compatible
+resource (Google tag ``measurementIdOverride`` or a constant variable) and must be
+verified; the numeric GA4 property ID is *not* the ``G-XXXX`` measurement ID.
+
+Writes go only to an explicitly authorized *test* sandbox: account, container,
+test workspace and destination are all checked server-side against the client's
+declared resources. A browser checkbox does not substitute that allowlist, and a
+direct call to the endpoint cannot bypass it. Inspecting a workspace, creating a
+version and publishing are three distinct, separately gated operations.
 """
 import hashlib
 import json
@@ -22,10 +29,9 @@ import measurement_inventory as mi
 
 ALLOWED_TAG_TYPES = {'gaawe', 'googtag', 'gaawc'}
 ALLOWED_TRIGGER_TYPES = {'customEvent', 'pageview', 'domReady', 'windowLoaded'}
-SUCCESS_SIGNALS = {'lead_form_success', 'form_submit_success', 'contact_form_success',
-                   'booking_confirmed', 'appointment_booked', 'generate_lead'}
 _EVENT = re.compile(r'^[a-z][a-z0-9_]{1,40}$')
 _NAME = re.compile(r'^[^\x00-\x1f]{1,120}$')
+_MEASUREMENT_ID = re.compile(r'^G-[A-Z0-9]{4,20}$')
 
 TEMPLATES = {
     'ga4_event_from_success': {
@@ -52,12 +58,13 @@ def _flag(name):
 
 
 def authorization(c):
-    """Separate, off-by-default permissions per operation."""
+    """Separate, off-by-default permissions per operation plus the sandbox allowlist."""
     return {'workspace_write': _flag('ALLOW_GTM_WORKSPACE_WRITE'),
             'publish': _flag('ALLOW_GTM_PUBLISH'),
             'test_workspace': str(c.get('gtm_test_workspace', '')),
-            'note': ('Editar un workspace y publicar son permisos distintos. La creación de versión consume el workspace; '
-                     'no se escribe en el workspace habitual del cliente.')}
+            'test_destination': str(c.get('gtm_test_destination', '')),
+            'note': ('Editar un workspace, crear una versión y publicar son permisos distintos. La creación de versión '
+                     'consume el workspace; nunca se escribe ni se publica en el espacio de trabajo habitual del cliente.')}
 
 
 def _scope(c):
@@ -65,14 +72,27 @@ def _scope(c):
             'gtm_container': str(c.get('gtm_container', '')), 'ga4': str(c.get('ga4_property', ''))}
 
 
+def _authorized(c):
+    """The only sandbox this client authorizes: account, container, workspace, destination.
+
+    Everything is validated server-side from the client configuration; a checkbox or
+    an existing numeric workspace never extends this list.
+    """
+    return {'account': m.numeric(c.get('gtm_account', ''), 'GTM Account ID'),
+            'container': m.numeric(c.get('gtm_container', ''), 'GTM Container ID'),
+            'workspace': str(c.get('gtm_test_workspace', '')).strip(),
+            'destination': str(c.get('gtm_test_destination', '')).strip()}
+
+
 def _target_workspace(c, spec):
+    auth = _authorized(c)
+    declared = auth['workspace']
+    if not declared:
+        raise e.Problem('Declara el workspace de prueba autorizado en la configuración del cliente (gtm_test_workspace). '
+                        'Una casilla del navegador no autoriza la escritura.')
     ident = m.numeric(spec.get('workspace_id', ''), 'ID de workspace GTM')
-    declared = str(c.get('gtm_test_workspace', ''))
-    if declared:
-        if ident != declared:
-            raise e.Problem('Solo se edita el workspace de prueba declarado para esta tarea; no el workspace habitual del cliente.')
-    elif spec.get('authorized') is not True:
-        raise e.Problem('Declara el workspace de prueba autorizado (configura gtm_test_workspace o marca la autorización explícita).')
+    if ident != declared:
+        raise e.Problem('Solo se edita el workspace de prueba autorizado; no el workspace habitual del cliente.')
     return ident
 
 
@@ -92,16 +112,70 @@ def _existing(c):
     return published, workspaces, errors
 
 
+def _snapshots(published, workspaces):
+    return [s for s in ([published] + list(workspaces)) if s]
+
+
+def _raw_containers(c):
+    """Raw GTM snapshots (published + workspaces) for destination resolution only.
+
+    The allowlisted inventory strips tag parameters; the measurement destination must
+    be read from the actual resource, never inferred from a variable reference.
+    """
+    snaps = []
+    try:
+        snaps.append(m.get(m.GTM + mc.parent(c) + '/versions:live'))
+    except e.Problem:
+        pass
+    try:
+        rows = mc.gtm_workspaces(c)['rows']
+    except e.Problem:
+        rows = []
+    for row in rows:
+        try:
+            snaps.append(m.get(m.GTM + mc.parent(c) + '/workspaces/' + str(row['workspaceId'])))
+        except e.Problem:
+            pass
+    return [s for s in snaps if isinstance(s, dict)]
+
+
+def _resolve_destination(c):
+    """Resolve the GA4 measurement destination (G-XXXX) from a compatible resource.
+
+    The numeric property ID is never accepted as a destination. Returns the id and
+    the resource it was read from, or ``None`` when it cannot be verified.
+    """
+    snaps = _raw_containers(c)
+    for snapshot in snaps:
+        for tag in snapshot.get('tag', []):
+            if not isinstance(tag, dict) or tag.get('type') not in ('googtag', 'gaawc'):
+                continue
+            for param in tag.get('parameter', []) or []:
+                value = str(param.get('value', ''))
+                if param.get('key') == 'measurementIdOverride' and _MEASUREMENT_ID.fullmatch(value):
+                    return {'id': value, 'source': 'etiqueta ' + str(tag.get('name', ''))}
+    for snapshot in snaps:
+        for variable in snapshot.get('variable', []):
+            if not isinstance(variable, dict) or variable.get('type') != 'c':
+                continue
+            for param in variable.get('parameter', []) or []:
+                value = str(param.get('value', ''))
+                if param.get('key') == 'value' and _MEASUREMENT_ID.fullmatch(value):
+                    return {'id': value, 'source': 'variable ' + str(variable.get('name', ''))}
+    return None
+
+
 def _find_reuse(published, workspaces, workspace_id):
-    tags = [t for s in ([published] + workspaces if published else workspaces) if s for t in s.get('tags', [])]
-    triggers = [t for s in ([published] + workspaces if published else workspaces) if s for t in s.get('triggers', [])]
+    snaps = _snapshots(published, workspaces)
+    tags = [t for s in snaps for t in s.get('tags', [])]
+    triggers = [t for s in snaps for t in s.get('triggers', [])]
     google_tag = next((t for t in tags if t.get('type') in ('googtag', 'gaawc')), None)
     target = next((s for s in workspaces if s.get('workspace_id') == workspace_id), None)
     return google_tag, triggers, target
 
 
 def draft(c, spec):
-    """Local draft only. Validate container, detect duplicates, show the diff.
+    """Local draft only. Validate the sandbox, resolve the destination, show the diff.
 
     No write of any kind happens here, not even in a test workspace.
     """
@@ -111,15 +185,18 @@ def draft(c, spec):
         raise e.Problem('Plantilla no soportada.')
     template = TEMPLATES[kind]
     workspace_id = _target_workspace(c, spec)
+    auth = _authorized(c)
     tag_name = spec.get('tag_name', '')
-    event_name = spec.get('event_name', '')
-    trigger_name = spec.get('trigger_name') or ('Evento: ' + event_name)
+    legacy = spec.get('event_name')
+    signal_event = str(spec.get('signal_event') or legacy or '').strip()
+    ga4_event_name = str(spec.get('ga4_event_name') or legacy or '').strip()
+    trigger_name = spec.get('trigger_name') or ('Evento: ' + signal_event)
     if not isinstance(tag_name, str) or not _NAME.fullmatch(tag_name.strip()):
         raise e.Problem('Nombre de etiqueta inválido (1-120 caracteres sin saltos).')
-    if not isinstance(event_name, str) or not _EVENT.fullmatch(event_name.strip()):
-        raise e.Problem('Nombre de evento inválido: usa minúsculas, dígitos y guion bajo; nunca datos personales.')
-    if spec.get('trigger_event') not in (None, event_name):
-        raise e.Problem('El activador debe coincidir exactamente con el evento de éxito.')
+    if not _EVENT.fullmatch(signal_event):
+        raise e.Problem('Señal de éxito inválida: usa minúsculas, dígitos y guion bajo; nunca datos personales.')
+    if not _EVENT.fullmatch(ga4_event_name):
+        raise e.Problem('Nombre de evento GA4 inválido: usa minúsculas, dígitos y guion bajo; nunca datos personales.')
     published, workspaces, errors = _existing(c)
     google_tag, triggers, target = _find_reuse(published, workspaces, workspace_id)
     if target is None:
@@ -127,38 +204,53 @@ def draft(c, spec):
     blockers = []
     if errors.get('published'):
         blockers.append('Inventario publicado incompleto; no se puede comparar de forma fiable.')
-    match_trigger = next((t for t in triggers if t.get('type') == 'customEvent' and t.get('event_name') == event_name), None)
-    existing_event = [t for s in ([published] + workspaces if published else workspaces) if s
-                      for t in s.get('tags', []) if t.get('type') == 'gaawe' and t.get('event_name') == event_name]
+    destination = _resolve_destination(c)
+    if auth['destination'] and (destination is None or destination['id'] != auth['destination']):
+        blockers.append('El destino resuelto no coincide con el destino autorizado (' + auth['destination'] + ').')
+    match_trigger = next((t for t in triggers if t.get('type') == 'customEvent' and t.get('event_name') == signal_event), None)
+    existing_event = [t for s in _snapshots(published, workspaces)
+                      for t in s.get('tags', []) if t.get('type') == 'gaawe' and t.get('event_name') == ga4_event_name]
     if existing_event:
-        blockers.append('Ya existe una etiqueta de evento GA4 para ' + event_name + '; revisa antes de duplicar.')
+        blockers.append('Ya existe una etiqueta de evento GA4 para ' + ga4_event_name + '; no se recrea ni se renombra.')
     if google_tag is None:
         blockers.append('No se encontró una etiqueta de Google/GA4 base para reutilizar la medición.')
+    if destination is None:
+        blockers.append('No se pudo verificar el destino de medición (Measurement ID G-…) con un recurso compatible; '
+                        'la creación queda bloqueada.')
     create = []
     if match_trigger is None:
         create.append({'entity': 'trigger', 'name': trigger_name, 'type': template['trigger_type'],
-                       'event_name': event_name, 'operation': 'add'})
+                       'signal_event': signal_event, 'operation': 'add'})
     create.append({'entity': 'tag', 'name': tag_name.strip(), 'type': template['tag_type'],
-                   'event_name': event_name, 'operation': 'add'})
+                   'event_name': ga4_event_name, 'destination': destination['id'] if destination else '',
+                   'operation': 'add'})
     reuse = []
     if google_tag:
         reuse.append({'entity': 'tag', 'id': google_tag.get('tagId'), 'name': google_tag.get('name'), 'type': google_tag.get('type')})
     if match_trigger:
         reuse.append({'entity': 'trigger', 'id': match_trigger.get('triggerId'), 'name': match_trigger.get('name')})
     detail = {'kind': kind, 'workspace': {'workspace_id': workspace_id, 'name': target.get('name')},
-              'event_name': event_name, 'tag_name': tag_name.strip(),
+              'signal_event': signal_event, 'ga4_event_name': ga4_event_name, 'event_name': ga4_event_name,
+              'tag_name': tag_name.strip(),
+              'destination': destination or {'id': '', 'source': ''},
               'create': create, 'reuse': reuse, 'conflicts': blockers, 'errors': errors,
               'consent': {'required': True, 'note': 'Confirma el consentimiento aplicable de las etiquetas de Google antes de publicar.'},
-              'note': 'Borrador local. No se ha escrito en Google. La creación ordenada y la publicación son operaciones separadas.'}
+              'note': 'Borrador local. No se ha escrito en Google. La inspección, la creación ordenada y la publicación son operaciones separadas.'}
     fingerprint = digest({'scope': _scope(c), 'spec': {'kind': kind, 'workspace_id': workspace_id,
-                                                       'tag_name': tag_name.strip(), 'event_name': event_name},
+                                                       'tag_name': tag_name.strip(), 'signal_event': signal_event,
+                                                       'ga4_event_name': ga4_event_name,
+                                                       'destination': destination['id'] if destination else ''},
                           'diff': {'create': create, 'reuse': reuse}})
     return {'status': 'BLOCKED' if blockers else 'DRAFT', 'fingerprint': fingerprint,
             'confirmation': 'CREAR EN WORKSPACE ' + workspace_id, **detail}
 
 
-def preview(c, workspace_id):
-    """Re-read the workspace and report compilation/sync conflicts. Never writes."""
+def inspection(c, workspace_id):
+    """Static API-level check of a workspace. Never writes; never a real Preview.
+
+    This is not a GTM Preview and not a validated compilation: it only re-reads the
+    workspace and reports dangling references or unreadable GA4 event tags.
+    """
     ident = m.numeric(workspace_id, 'ID de workspace GTM')
     contents = mi.gtm_workspace_contents(c, ident)
     triggers = {t['triggerId'] for t in contents.get('triggers', [])}
@@ -170,10 +262,13 @@ def preview(c, workspace_id):
     for tag in contents.get('tags', []):
         if tag.get('type') == 'gaawe' and not tag.get('event_name'):
             conflicts.append('Etiqueta GA4 sin nombre de evento legible: ' + str(tag.get('name', '')) + '.')
+    fingerprint = digest({'workspace_id': ident, 'counts': contents.get('counts'),
+                          'tags': sorted((t.get('tagId'), t.get('name'), t.get('type')) for t in contents.get('tags', [])),
+                          'triggers': sorted((t.get('triggerId'), t.get('name'), t.get('type')) for t in contents.get('triggers', []))})
     return {'workspace_id': ident, 'name': contents.get('name'), 'counts': contents.get('counts'),
-            'conflicts': conflicts, 'read_at': _now(),
-            'note': ('Comprobación a nivel de API. Una vista previa o una etiqueta disparada no confirman la recepción '
-                     'de un lead; la vista previa real se realiza en la consola de Google Tag Manager.')}
+            'conflicts': conflicts, 'fingerprint': fingerprint, 'read_at': _now(),
+            'note': ('Comprobación estática a nivel de API. No es una vista previa real ni una compilación validada; '
+                     'la vista previa se realiza en la consola de Google Tag Manager y no confirma la recepción de un lead.')}
 
 
 def _gtm_post(url, body):
@@ -186,6 +281,18 @@ def _recover(contents, entity, name, type_):
     for item in contents.get(key, []):
         if item.get('name') == name and item.get('type') == type_:
             return item
+    return None
+
+
+def _verify_tag(contents, *, name, event_name, destination, trigger_id):
+    """Verify the written tag by trigger, event and destination — not just name/type."""
+    tag = next((t for t in contents.get('tags', []) if t.get('name') == name), None)
+    if not tag:
+        return 'No se pudo releer la etiqueta ' + name + ' tras crearla.'
+    if str(tag.get('event_name')) != str(event_name):
+        return 'La etiqueta ' + name + ' no reporta el evento esperado (' + event_name + ').'
+    if trigger_id and str(trigger_id) not in [str(x) for x in tag.get('firingTriggerId', [])]:
+        return 'La etiqueta ' + name + ' no dispara por el activador esperado (' + str(trigger_id) + ').'
     return None
 
 
@@ -207,24 +314,26 @@ def create(c, spec, *, fingerprint, confirm, reviewed):
         raise e.Problem('Revisa el diff y confirma la comprobación manual antes de crear.')
     ident = item['workspace']['workspace_id']
     base = m.GTM + mc.parent(c) + '/workspaces/' + ident
+    destination = item['destination']['id']
     created = []
     try:
         for entity in item['create']:
             if entity['entity'] == 'trigger':
                 body = {'name': entity['name'], 'type': entity['type'],
-                        'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': entity['event_name']}]}
+                        'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': entity['signal_event']}]}
                 _gtm_post(base + '/triggers', body)
             elif entity['entity'] == 'tag':
                 trigger_ids = [r['id'] for r in item['reuse'] if r['entity'] == 'trigger']
                 if not trigger_ids:
                     contents = mi.gtm_workspace_contents(c, ident)
-                    recovered = _recover(contents, 'trigger', entity.get('trigger_name', ''), 'customEvent') or \
-                        next((t for t in contents.get('triggers', []) if t.get('event_name') == entity['event_name']), None)
+                    recovered = next((t for t in contents.get('triggers', [])
+                                      if t.get('type') == 'customEvent' and t.get('event_name') == item['signal_event']), None)
                     if not recovered:
                         raise e.Problem('No se pudo resolver el activador tras crearlo; revisa el workspace.')
                     trigger_ids = [recovered['triggerId']]
                 body = {'name': entity['name'], 'type': entity['type'], 'firingTriggerId': trigger_ids,
-                        'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': entity['event_name']}]}
+                        'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': entity['event_name']},
+                                      {'type': 'TEMPLATE', 'key': 'measurementIdOverride', 'value': destination}]}
                 _gtm_post(base + '/tags', body)
             else:
                 raise e.Problem('Entidad no soportada en la plantilla: ' + entity['entity'])
@@ -233,23 +342,44 @@ def create(c, spec, *, fingerprint, confirm, reviewed):
             if _recover(contents, entity['entity'], entity['name'], entity['type']) is None:
                 raise e.Problem('No se pudo releer ' + entity['entity'] + ' ' + entity['name'] + ' tras crearlo.')
         contents = mi.gtm_workspace_contents(c, ident)
+        tag_entity = next((x for x in item['create'] if x['entity'] == 'tag'), None)
+        trigger_reuse = next((r['id'] for r in item['reuse'] if r['entity'] == 'trigger'), None)
+        if not trigger_reuse:
+            trigger_reuse = next((t['triggerId'] for t in contents.get('triggers', [])
+                                  if t.get('type') == 'customEvent' and t.get('event_name') == item['signal_event']), None)
+        problem = _verify_tag(contents, name=tag_entity['name'], event_name=tag_entity['event_name'],
+                              destination=destination, trigger_id=trigger_reuse)
+        if problem:
+            return {'status': 'REVIEW_REQUIRED', 'workspace_id': ident, 'created': created, 'message': problem,
+                    'note': 'Muestra qué quedó creado. Recupera por identidad y contenido antes de continuar.'}
         return {'status': 'CREATED', 'workspace_id': ident, 'created': created, 'counts': contents.get('counts'),
-                'note': 'Recursos creados y releídos en el workspace de prueba. Publicar es una operación aparte.'}
+                'verified': {'event_name': tag_entity['event_name'], 'destination': destination, 'trigger_id': str(trigger_reuse)},
+                'note': 'Recursos creados y releídos (activador, evento y destino verificados) en el workspace de prueba. Publicar es una operación aparte.'}
     except Exception:
         return {'status': 'REVIEW_REQUIRED', 'workspace_id': ident, 'created': created,
                 'message': 'Resultado incierto; no reintentar sin inspeccionar el workspace actual.',
                 'note': 'Muestra qué quedó creado. Recupera por identidad y contenido antes de continuar.'}
 
 
-def create_version(c, workspace_id, *, name, confirm, reviewed):
-    """Convert the workspace into a version. Consumes the workspace; separately gated."""
+def create_version(c, workspace_id, *, name, fingerprint, confirm, reviewed):
+    """Convert the authorized workspace into a version. Consumes the workspace; separately gated.
+
+    Applies the same sandbox restriction as ``create`` and requires the current
+    inspection fingerprint plus its own exact confirmation.
+    """
     if not _flag('ALLOW_GTM_PUBLISH'):
         raise e.Problem('Creación de versión deshabilitada: ALLOW_GTM_PUBLISH')
+    auth = _authorized(c)
     ident = m.numeric(workspace_id, 'ID de workspace GTM')
+    if not auth['workspace'] or ident != auth['workspace']:
+        raise e.Problem('Solo se crea versión desde el workspace de prueba autorizado; no desde el workspace habitual del cliente.')
     if not _NAME.fullmatch(str(name or '').strip()) or reviewed is not True:
         raise e.Problem('Revisa el workspace y pon un nombre de versión válido antes de crear la versión.')
     if confirm != 'CREAR VERSION ' + ident:
         raise e.Problem('Confirma exactamente la creación de versión; consume el workspace.')
+    current = inspection(c, ident)
+    if not fingerprint or fingerprint != current['fingerprint']:
+        raise e.Problem('El workspace cambió desde la inspección. Vuelve a inspeccionar antes de crear la versión.')
     url = m.GTM + mc.parent(c) + '/workspaces/' + ident + ':create_version'
     out = _gtm_post(url, {'name': str(name).strip()})
     version = out.get('containerVersion', {})

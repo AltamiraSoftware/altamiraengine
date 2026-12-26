@@ -27,7 +27,8 @@ def main():
     fxctx = ContextHTTP()
     fxctx.setUp()
     c = fxctx.clients[0]
-    c.update(ga4_property=fx.PROPERTY, gtm_account=fx.ACCOUNT, gtm_container=fx.CONTAINER, gtm_test_workspace=fx.TEST_WORKSPACE)
+    c.update(ga4_property=fx.PROPERTY, gtm_account=fx.ACCOUNT, gtm_container=fx.CONTAINER,
+             gtm_test_workspace=fx.TEST_WORKSPACE, gtm_test_destination='G-ABC123')
     errors = []
     observed = copy.deepcopy(fx.GA4_OBSERVED)
     observed['rows'].append({'dimensionValues': [{'value': 'generate_lead'}], 'metricValues': [{'value': '9'}, {'value': '0'}]})
@@ -63,17 +64,20 @@ def main():
             expect(inv).to_contain_text('generate_lead')
             expect(inv).to_contain_text('GA4 - Measurement ID')
             expect(inv.locator('.measurement-chain li')).to_have_count(7)
-            # A measurement id parameter value is never rendered.
-            assert 'G-ABC123' not in inv.inner_text(), inv.inner_text()
+            # The measurement destination is shown; secret parameter values are not.
+            assert 'G-ABC123' in inv.inner_text(), inv.inner_text()
 
             # B2 guided draft: reuses the Google tag; creation is gated off.
             page.fill('#measure-ws-id', fx.TEST_WORKSPACE)
-            page.fill('#measure-ws-tag', 'GA4 - lead_form_success')
-            page.fill('#measure-ws-event', 'lead_form_success')
+            page.fill('#measure-ws-tag', 'GA4 - generate_lead')
+            page.fill('#measure-ws-signal', 'lead_form_success')
+            page.fill('#measure-ws-event', 'generate_lead')
             page.locator('#measure-ws-form').get_by_role('button', name='Preparar borrador').click()
             draft = page.locator('#measure-ws-draft')
             expect(draft).to_contain_text('Se creará')
             expect(draft).to_contain_text('Se reutiliza')
+            expect(draft).to_contain_text('generate_lead')
+            expect(draft).to_contain_text('G-ABC123')
             expect(draft.locator('.ws-create')).to_be_disabled()
             expect(draft).to_contain_text('ALLOW_GTM_WORKSPACE_WRITE')
 

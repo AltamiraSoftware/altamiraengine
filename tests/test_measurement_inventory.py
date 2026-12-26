@@ -35,9 +35,11 @@ class InventoryUnit(unittest.TestCase):
         tag = next(t for t in pub['tags'] if t['tagId'] == '11')
         self.assertEqual(tag['firingTriggerId'], ['1'])
         self.assertEqual(tag['event_name'], 'page_view')
-        # No custom code, no parameter values, no raw measurement id.
+        # The measurement destination (G-…) is exposed; custom code and secret
+        # parameter values are not.
+        config = next(t for t in pub['tags'] if t['tagId'] == '10')
+        self.assertEqual(config['measurement_id'], 'G-ABC123')
         blob = json.dumps(pub, ensure_ascii=False)
-        self.assertNotIn('G-ABC123', blob)
         self.assertNotIn('PRIVATE-DL-KEY', blob)
 
     def test_referenced_variables_are_names_only(self):
@@ -100,7 +102,9 @@ class InventoryUnit(unittest.TestCase):
         self.assertEqual(steps['destination']['state'], 'comprobado')
         self.assertEqual(steps['observed']['state'], 'comprobado')
         self.assertEqual(steps['key_event']['state'], 'pendiente')
-        self.assertEqual(steps['ads_action']['state'], 'comprobado')
+        # Primary Ads action is form_submit; the observed events do not include it,
+        # so correspondence (and therefore attribution) is not demonstrated.
+        self.assertEqual(steps['ads_action']['state'], 'conflicto')
         self.assertTrue(all(s['state'] in ('comprobado', 'pendiente', 'conflicto') for s in inv['diagnostic_chain']['steps']))
 
     def test_inventory_marks_conflict_when_event_not_observed(self):
@@ -123,11 +127,68 @@ class InventoryUnit(unittest.TestCase):
         self.assertIn('config', inv['gtm']['errors'])
         self.assertEqual(inv['ga4']['observed']['status'], 'error')
 
-    def test_inventory_output_never_leaks_parameter_values(self):
+    def test_inventory_output_never_leaks_secret_values(self):
         inv = mi.inventory(fx.CLIENT, 30)
         blob = json.dumps(inv, ensure_ascii=False)
-        self.assertNotIn('G-ABC123', blob)
+        # The public measurement destination is shown by design; secrets are not.
+        self.assertIn('G-ABC123', blob)
         self.assertNotIn('PRIVATE-DL-KEY', blob)
+
+    def test_chain_does_not_cross_workspaces_or_accredit_unpublished(self):
+        # Trigger lives only in an unpublished workspace; published has nothing.
+        version = copy.deepcopy(fx.PUBLISHED)
+        version['trigger'] = [t for t in version['trigger'] if t['triggerId'] != '2']
+        ws = {'workspaceId': fx.TEST_WORKSPACE, 'name': 'Prueba medición', 'state': 'workspace',
+              'tags': [{'tagId': '60', 'name': 'GA4 - lead', 'type': 'gaawe', 'firingTriggerId': ['2'],
+                        'event_name': 'lead_form_success', 'measurement_id': None, 'paused': False}],
+              'triggers': [{'triggerId': '2', 'name': 'lead_form_success', 'type': 'customEvent',
+                            'event_name': 'lead_form_success'}],
+              'variables': []}
+        with patch.object(api, 'get', side_effect=lambda url: fx.gtm_get(url, published_version=version)):
+            inv = mi.inventory(fx.CLIENT, 30)
+            # Inject a workspace snapshot by calling the chain directly with mixed sources.
+            gtm = dict(inv['gtm']); gtm['workspaces'] = {'rows': [ws]}
+            mixed = mi.diagnostic_chain(gtm, inv['ga4'], inv['ads'])
+        steps = {s['key']: s for s in mixed['steps']}
+        self.assertEqual(steps['trigger']['state'], 'pendiente')
+        self.assertIn('sin publicar', steps['trigger']['detail'])
+        self.assertEqual(steps['tag']['state'], 'pendiente')
+
+    def test_variable_reference_does_not_prove_destination(self):
+        version = copy.deepcopy(fx.PUBLISHED)
+        version['tag'] = [t for t in version['tag'] if t.get('type') != 'googtag']
+        version['tag'].append({'tagId': '70', 'name': 'GA4 - lead', 'type': 'gaawe', 'firingTriggerId': ['2'],
+                               'parameter': [{'key': 'eventName', 'value': 'lead_form_success'},
+                                             {'key': 'measurementIdOverride', 'value': '{{GA4 - Measurement ID}}'}]})
+        with patch.object(api, 'get', side_effect=lambda url: fx.gtm_get(url, published_version=version)):
+            inv = mi.inventory(fx.CLIENT, 30)
+        steps = {s['key']: s for s in inv['diagnostic_chain']['steps']}
+        self.assertEqual(steps['destination']['state'], 'pendiente')
+        self.assertIn('variable referenciada', steps['destination']['detail'])
+
+    def test_chain_matches_primary_action_to_observed_event(self):
+        version = copy.deepcopy(fx.PUBLISHED)
+        version['tag'].append({'tagId': '71', 'name': 'GA4 - form_submit', 'type': 'gaawe', 'firingTriggerId': ['2'],
+                               'parameter': [{'key': 'eventName', 'value': 'lead_form_success'},
+                                             {'key': 'measurementIdOverride', 'value': 'G-ABC123'}]})
+        observed = copy.deepcopy(fx.GA4_OBSERVED)
+        observed['rows'].append({'dimensionValues': [{'value': 'form_submit'}], 'metricValues': [{'value': '4'}, {'value': '4'}]})
+        with patch.object(api, 'get', side_effect=lambda url: fx.gtm_get(url, published_version=version)), \
+             patch.object(e, 'request', side_effect=lambda *a, **k: observed):
+            inv = mi.inventory(fx.CLIENT, 30)
+        steps = {s['key']: s for s in inv['diagnostic_chain']['steps']}
+        self.assertEqual(steps['destination']['state'], 'comprobado')
+        self.assertEqual(steps['ads_action']['state'], 'comprobado')
+
+    def test_missing_ads_does_not_block_gtm_and_ga4(self):
+        os.environ.pop('DANIELA_ADS_CUSTOMER_ID', None)
+        with patch.object(e, 'report', side_effect=e.Problem('Google Ads no configurado para este cliente')):
+            inv = mi.inventory(fx.CLIENT, 30)
+        self.assertEqual(inv['ads']['status'], 'error')
+        self.assertEqual(inv['gtm']['published']['state'], 'published')
+        self.assertEqual(inv['ga4']['observed']['status'], 'rows')
+        steps = {s['key']: s for s in inv['diagnostic_chain']['steps']}
+        self.assertEqual(steps['ads_action']['state'], 'pendiente')
 
 
 if __name__ == '__main__':

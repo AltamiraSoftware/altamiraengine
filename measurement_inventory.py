@@ -82,6 +82,7 @@ def _tag_meta(entity, variables):
             'firingTriggerId': [str(x) for x in entity.get('firingTriggerId', []) or []][:25],
             'blockingTriggerId': [str(x) for x in entity.get('blockingTriggerId', []) or []][:25],
             'event_name': (lambda v: v if isinstance(v, str) and _EVENT_NAME.fullmatch(v) else None)(_param_value(entity, 'eventName')),
+            'measurement_id': (lambda v: v if isinstance(v, str) and v.startswith('G-') else None)(_param_value(entity, 'measurementIdOverride')),
             'referenced_variables': _referenced_variables(entity, variables)}
 
 
@@ -226,19 +227,46 @@ def _step(key, name, state, detail):
     return {'key': key, 'name': name, 'state': state, 'detail': detail}
 
 
+def _match_in_snapshot(snapshot, event_name):
+    """Trigger and its firing GA4 tag, both inside the SAME version or workspace.
+
+    A trigger in the published version and a tag in some workspace are never crossed;
+    a paused tag never fires.
+    """
+    trigger = next((t for t in snapshot.get('triggers', [])
+                    if t.get('type') == 'customEvent' and t.get('event_name') == event_name), None)
+    if not trigger:
+        return None
+    tags = [t for t in snapshot.get('tags', []) if t.get('type') == 'gaawe'
+            and trigger.get('triggerId') in t.get('firingTriggerId', []) and not t.get('paused')]
+    return {'trigger': trigger, 'tags': tags}
+
+
+def _snapshot_destination(snapshot):
+    """GA4 destination (G-…) resolved from a compatible resource in this snapshot only."""
+    for tag in snapshot.get('tags', []):
+        value = tag.get('measurement_id')
+        if tag.get('type') in ('googtag', 'gaawc') and isinstance(value, str) and value.startswith('G-'):
+            return value, 'etiqueta ' + str(tag.get('name', ''))
+    return None, None
+
+
 def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destination_event='generate_lead'):
     """Chain signal -> trigger -> tag -> destination -> observed -> key -> Ads.
 
-    Each step is comprobado / pendiente / conflicto with a reason. The inventory
-    alone never certifies the full path; this only reports what the reads show.
+    Each step is comprobado / pendiente / conflicto with a reason. Crossing is done
+    inside a single version or workspace: a paused tag or an unpublished workspace
+    draft does not accredit publication, a referenced variable does not prove the GA4
+    destination, and an arbitrary primary action does not prove attribution of the
+    observed event. The inventory alone never certifies the full path.
     """
     published = gtm.get('published') or {}
     workspaces = (gtm.get('workspaces') or {}).get('rows', []) or []
-    snapshots = [published] + workspaces
-    triggers = [t for s in snapshots for t in s.get('triggers', [])]
-    tags = [t for s in snapshots for t in s.get('tags', [])]
-    match_trigger = next((t for t in triggers if t.get('type') == 'customEvent' and t.get('event_name') == event_name), None)
-    fired_tags = [t for t in tags if t.get('type') == 'gaawe' and match_trigger and match_trigger['triggerId'] in t.get('firingTriggerId', [])]
+    have_published = bool(published) and published.get('state') == 'published'
+    pub_match = _match_in_snapshot(published, event_name) if have_published else None
+    ws_matches = [(ws.get('name') or ws.get('workspace_id') or '?', _match_in_snapshot(ws, event_name))
+                  for ws in workspaces if ws.get('state') == 'workspace']
+    ws_match = next(((name, m) for name, m in ws_matches if m), None)
     observed = ga4.get('observed') or {}
     observed_rows = {r['event']: r for r in observed.get('rows', [])}
     key_names = {r['eventName'] for r in (ga4.get('key_events') or {}).get('rows', [])}
@@ -247,16 +275,39 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     chain = []
     chain.append(_step('web_signal', 'Señal web (capa de datos)', 'pendiente',
                        'La capa de datos de la web no es observable desde la API; requiere comprobación manual en la página.'))
-    chain.append(_step('trigger', 'Activador GTM', 'comprobado' if match_trigger else 'pendiente',
-                       ('Activador de evento personalizado con coincidencia exacta ' + event_name + '.') if match_trigger
-                       else 'No se encontró un activador de evento personalizado con coincidencia exacta ' + event_name + '.'))
-    chain.append(_step('tag', 'Etiqueta GTM', 'comprobado' if fired_tags else 'pendiente',
-                       ('Etiqueta GA4 de evento disparada por el activador: ' + fired_tags[0].get('name', '')) if fired_tags
-                       else 'Ninguna etiqueta de evento GA4 dispara por ese activador en lo leído.'))
-    destination_ok = bool(fired_tags) and bool(fired_tags[0].get('referenced_variables'))
-    chain.append(_step('destination', 'Destino GA4', 'comprobado' if destination_ok else 'pendiente',
-                       ('Etiqueta vinculada a la medición mediante variable: ' + ', '.join(fired_tags[0].get('referenced_variables', []))) if destination_ok
-                       else 'No se pudo confirmar el destino de medición de la etiqueta (puede ser un ID fijo o una variable no reconocida).'))
+    if pub_match:
+        chain.append(_step('trigger', 'Activador GTM', 'comprobado',
+                           'Activador de evento personalizado "' + event_name + '" en la versión publicada.'))
+    elif ws_match:
+        chain.append(_step('trigger', 'Activador GTM', 'pendiente',
+                           'El activador "' + event_name + '" solo aparece en el workspace "' + ws_match[0] +
+                           '" sin publicar; no acredita publicación.'))
+    else:
+        chain.append(_step('trigger', 'Activador GTM', 'pendiente',
+                           'No se encontró un activador de evento personalizado con coincidencia exacta ' + event_name + '.'))
+    if pub_match and pub_match['tags']:
+        chain.append(_step('tag', 'Etiqueta GTM', 'comprobado',
+                           'Etiqueta GA4 de evento disparada por el activador en la versión publicada: ' + pub_match['tags'][0].get('name', '')))
+    elif ws_match and ws_match[1] and ws_match[1]['tags']:
+        chain.append(_step('tag', 'Etiqueta GTM', 'pendiente',
+                           'La etiqueta GA4 solo está en el workspace "' + ws_match[0] +
+                           '" sin publicar (no cuenta una etiqueta pausada ni un borrador de otro workspace).'))
+    else:
+        chain.append(_step('tag', 'Etiqueta GTM', 'pendiente',
+                           'Ninguna etiqueta de evento GA4 activa dispara por ese activador dentro de la misma versión o workspace.'))
+    dest_id = dest_src = None
+    if pub_match and pub_match['tags']:
+        dest_id, dest_src = _snapshot_destination(published)
+    elif ws_match and ws_match[1] and ws_match[1]['tags']:
+        snap = next((ws for ws in workspaces if (ws.get('name') or ws.get('workspace_id')) == ws_match[0]), {})
+        dest_id, dest_src = _snapshot_destination(snap)
+    if dest_id:
+        chain.append(_step('destination', 'Destino GA4', 'comprobado',
+                           'Measurement ID ' + dest_id + ' reutilizado desde ' + str(dest_src) + '.'))
+    else:
+        chain.append(_step('destination', 'Destino GA4', 'pendiente',
+                           'No se pudo confirmar el destino de medición (Measurement ID G-…); '
+                           'una variable referenciada no demuestra el destino.'))
     if observed.get('status') == 'error':
         chain.append(_step('observed', 'Evento observado en GA4', 'pendiente', 'Fallo de consulta GA4: ' + str(observed.get('detail', ''))[:120]))
     elif observed.get('status') == 'no_rows':
@@ -270,12 +321,20 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     chain.append(_step('key_event', 'Evento clave GA4', 'comprobado' if destination_event in key_names else 'pendiente',
                        (destination_event + ' registrado como evento clave.') if destination_event in key_names
                        else destination_event + ' no figura entre los eventos clave registrados.'))
-    lead_primary = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
-    chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado' if lead_primary else 'pendiente',
-                       ('Primaria habilitada: ' + lead_primary[0].get('name', '')) if lead_primary
-                       else 'Sin acción primaria habilitada legible; la atribución pagada queda pendiente.'))
+    primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
+    corresponding = [a for a in primaries if a.get('name') in observed_rows]
+    if corresponding:
+        chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado',
+                           'Acción primaria "' + corresponding[0].get('name', '') + '" habilitada y corresponde a un evento observado en GA4.'))
+    elif primaries:
+        chain.append(_step('ads_action', 'Acción de conversión Ads', 'conflicto',
+                           'Acción primaria "' + primaries[0].get('name', '') + '" no corresponde a ningún evento observado; '
+                           'no demuestra atribución ni efectividad de campaña.'))
+    else:
+        chain.append(_step('ads_action', 'Acción de conversión Ads', 'pendiente',
+                           'Sin acción primaria habilitada legible; la atribución pagada queda pendiente.'))
     return {'event_name': event_name, 'destination_event': destination_event, 'steps': chain,
-            'note': 'La cadena no certifica por sí sola la recepción de un lead; cada paso debe comprobarse.'}
+            'note': 'La cadena no certifica por sí sola la recepción de un lead; cada paso se comprueba dentro de una misma versión o workspace.'}
 
 
 def _local_drafts(drafts):
