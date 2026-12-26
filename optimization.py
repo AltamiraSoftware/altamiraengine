@@ -8,6 +8,7 @@ import measurement as measurement_api
 import measurement_gate as mg
 import search_actions as sa
 import keyword_guard as kg
+import ad_actions as aa
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -23,6 +24,9 @@ QUERY={
  'account_goals':"SELECT customer_conversion_goal.category, customer_conversion_goal.origin, customer_conversion_goal.biddable FROM customer_conversion_goal LIMIT 100",
 }
 
+QUERY.update(aa.QUERY)
+QUERY["rsa_config"]=QUERY["ads"].replace("ad_group_ad.ad.final_urls,", "ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls, ad_group_ad.ad.responsive_search_ad.path1, ad_group_ad.ad.responsive_search_ad.path2,").replace("ad_group_ad.ad_strength,", "ad_group_ad.ad_strength, ad_group_ad.action_items,")
+
 def date_window(days,offset=0):
     if type(days)!=int or not 1<=days<=90 or type(offset)!=int or not 0<=offset<=180:raise e.Problem('Periodo inválido.')
     end=date.today()-timedelta(days=1+offset)
@@ -30,7 +34,7 @@ def date_window(days,offset=0):
 
 CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
                        'negatives','shared_negatives','ads','ad_performance','locations','goals','assets',
-                       'goal_config','device','daily','conversion_breakdown'}
+                       'goal_config','device','daily','conversion_breakdown'}|aa.SCOPED
 
 def _scope_campaign(c,kind,query,campaign_id):
     """Filter at the API before LIMIT/order, never filter a truncated account sample."""
@@ -71,9 +75,9 @@ def read(c,kind,days=30,offset=0,*,campaign_id=None):
         return [r for r in rows if campaign_id is None or r['campaign_id'] in ('*',campaign_id)]
     if kind in QUERY:
         rows=e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
-        if kind=='ads':
+        if kind in ('ads','rsa_config','asset_catalog'):
             for row in rows:
-                policy=row.get('adGroupAd',{}).get('policySummary',{})
+                policy=row.get('asset' if kind=='asset_catalog' else 'adGroupAd',{}).get('policySummary',{})
                 if isinstance(policy.get('policyTopicEntries'),list):
                     policy['policyTopicEntries']=[{key:x[key] for key in ('topic','type','constraints') if key in x} for x in policy['policyTopicEntries'] if isinstance(x,dict)]
         return _normalize_live_goals(kind,rows)
@@ -91,6 +95,7 @@ def read(c,kind,days=30,offset=0,*,campaign_id=None):
       'landing':f"SELECT campaign.id, landing_page_view.unexpanded_final_url, {M} FROM landing_page_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 500",
       'conversion_breakdown':f"SELECT campaign.id, segments.conversion_action, metrics.conversions, metrics.all_conversions FROM campaign WHERE {where} LIMIT 500",
     }
+    specs.update(aa.performance_queries(where,M))
     if kind not in specs:raise e.Problem('Informe no autorizado.')
     return e.query(c,_scope_campaign(c,kind,specs[kind],campaign_id),500)
 
@@ -188,6 +193,8 @@ def action_plan(c,p):
         if not isinstance(a,dict):raise e.Problem('Acción inválida.')
         t=a.get('type');reason=e.txt(a.get('reason'),800,'Justificación')
         r={'type':t,'reason':reason}
+        if t in aa.TYPES:
+            out.append(aa.normalize(c,a,r,landing));continue
         if t in sa.TARGETS:
             out.append(sa.normalize(c,a,r,resource));continue
         if t in ('pause_campaign','enable_campaign','disable_partners','reduce_budget','increase_budget','change_bidding','add_negative'):
@@ -242,6 +249,9 @@ INVENTORY_DEPENDENCIES={
     'add_group_negative':('groups','keyword_config','negatives'),
 }
 
+INVENTORY_DEPENDENCIES.update(aa.DEPS)
+ADVANCED_INVENTORY=tuple(dict.fromkeys(k for deps in aa.DEPS.values() for k in deps if k not in INVENTORY_KINDS))
+
 def inventory(c,p=None,*,preflight=False):
     required=set(INVENTORY_KINDS)
     if p is not None:
@@ -258,7 +268,7 @@ def inventory(c,p=None,*,preflight=False):
     # resources exist. Only internal build/verify for the same plan may use
     # this dictionary; never expose it as a complete account snapshot.
     data={k:[] for k in INVENTORY_KINDS}
-    for k in INVENTORY_KINDS:
+    for k in (*INVENTORY_KINDS,*ADVANCED_INVENTORY):
         if k not in required:continue
         rows=read(c,k)
         if len(rows)>=(1000 if k in ('keyword_config','negatives') else 500):raise e.Problem('Inventario posiblemente truncado; no se puede validar con seguridad.')
@@ -284,6 +294,14 @@ def build(c,p,inv):
         ops.append({t+'Operation':obj})
     for a in p['actions']:
         t=a['type'];target=a['target']
+        if t in aa.TYPES:
+            cam,before,after,notes,live,urls=aa.make(c,a,inv,target_snap,op,landing)
+            if live:
+                if not mg.ready(c):raise e.Problem('Medición de leads no verificada para cambios en servicio.')
+                exposure=budget_check(c,inv,[]);target_snap.extend(inv['campaign_config'])
+            warnings.extend(notes)
+            diff.append({'campaign_status':cam['campaign']['status'],'warnings':notes,'action':t,'campaign_id':str(cam['campaign']['id']),'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason'],'requires_live_gate':live,'destinations':urls})
+            continue
         new_index={'campaigns':cams,'adGroups':groups,'adGroupCriteria':kws,'adGroupAds':ads}
         row=(new_index[sa.TARGETS[t]] if t in sa.TARGETS else cams if t in ('pause_campaign','enable_campaign','disable_partners','reduce_budget','increase_budget','change_bidding','add_negative') else groups if t in ('add_keyword','add_rsa') else kws if t=='pause_keyword' else ads).get(target)
         if not row:raise e.Problem('Recurso no existe en inventario actual: '+target)
@@ -439,7 +457,7 @@ def validate(c,p):
     inv=inventory(c,p)
     if any(x['type'] in sa.KEYWORD_TYPES for x in p.get('actions',[])):inv['shared_negatives']=kg.read_shared(c)
     a=build(c,p,inv)
-    live_urls=set()
+    live_urls={url for d in a["diff"] for url in d.get("destinations",[])}
     for action in p.get('actions',[]):
         if action['type']=='enable_ad':
             matched=[r['adGroupAd'] for r in inv['ads'] if r['adGroupAd']['resourceName']==action['target']]
@@ -462,26 +480,26 @@ def execute(c,p,stamp,*,budget_consent=False,reviewed_diff=False):
     if a['fingerprint']!=stamp:raise e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')
     for action in p.get('actions',[]):
         if action['type'] in ('enable_campaign','change_bidding'):mg.check(c,action['target'],read)
-        elif action['type'] in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}):
+        elif action['type'] in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}|aa.TYPES):
             reviewed=next(d for d in a['diff'] if d['target']==action['target'])
             cid=reviewed['campaign_id']
             rows=read(c,'campaign_config',campaign_id=cid)
             if len(rows)!=1 or rows[0]['campaign'].get('status')!=reviewed['campaign_status']:raise e.Problem('Estado de campaña cambió después de la validación; vuelve a validar.')
-            if rows[0]['campaign'].get('status')=='ENABLED':
+            if rows[0]['campaign'].get('status')=='ENABLED' and (action['type'] not in aa.TYPES or reviewed.get('requires_live_gate')):
                 mg.check(c,'customers/'+e.customer(c)+'/campaigns/'+cid,read)
                 cam=rows[0]['campaign']
-                if action['type'] in sa.ENABLE_TYPES:
+                if action['type'] in sa.ENABLE_TYPES or reviewed.get('requires_live_gate'):
                     locations=read(c,'locations',campaign_id=cid)
                     actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if not r['campaignCriterion'].get('negative')}
                     if len(locations)>=500 or not actual or not actual<=set(map(str,c.get('geo_ids',[]))) or cam.get('geoTargetTypeSetting',{}).get('positiveGeoTargetType')!='PRESENCE':raise e.Problem('Ubicaciones positivas no autorizadas o no verificables.')
                     net=cam.get('networkSettings',{})
                     if net.get('targetGoogleSearch') is not True or any(net.get(k) for k in ('targetSearchNetwork','targetPartnerSearchNetwork','targetContentNetwork')):raise e.Problem('Red Search principal exclusiva no verificada.')
-            elif rows[0]['campaign'].get('status')!='PAUSED':raise e.Problem('Estado de campaña no verificable.')
+            elif rows[0]['campaign'].get('status') not in ('PAUSED','ENABLED'):raise e.Problem('Estado de campaña no verificable.')
     account=e.report(c,'account')
     if len(account)!=1 or str(account[0].get('customer',{}).get('id'))!=e.customer(c) or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     return e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':False,'responseContentType':'MUTABLE_RESOURCE'})
 
-def verify(c,p,response):
+def verify(c,p,response,*,validated_diff=None):
     p=action_plan(c,p)
     inv=inventory(c,p)
     indexed={}
@@ -493,7 +511,10 @@ def verify(c,p,response):
     results=response.get('mutateOperationResponses',[])
     for i,a in enumerate(p['actions']):
         t=a['type'];target=a['target'];item=indexed.get(target,{})
-        if t in ('pause_campaign','pause_keyword','pause_ad','pause_ad_group'):ok=item.get('status')=='PAUSED'
+        if t in aa.TYPES:
+            try:ok=aa.verify(c,a,inv,response,next((d for d in (validated_diff or []) if d.get('action')==t and d.get('target')==target),None))
+            except (e.Problem,ValueError,TypeError,KeyError,IndexError):ok=False
+        elif t in ('pause_campaign','pause_keyword','pause_ad','pause_ad_group'):ok=item.get('status')=='PAUSED'
         elif t in ('enable_campaign','enable_ad_group','enable_keyword','enable_ad'):
             ok=item.get('status')=='ENABLED'
             if t=='enable_ad' and ok:

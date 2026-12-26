@@ -4,7 +4,7 @@ import engine as e
 import optimization as o
 
 FIELDS={'title','objective','evaluation','actions'}
-ACTION_FIELDS={'type','target','reason','text','match','daily_eur','strategy','target_cpa','landing','headlines','descriptions','name','cpc_eur'}
+ACTION_FIELDS={'type','target','reason','text','match','daily_eur','strategy','target_cpa','landing','headlines','descriptions','name','cpc_eur'}|o.aa.FIELDS
 
 def parse(c,args):
     if not isinstance(args,dict) or set(args)!={'plan'}:

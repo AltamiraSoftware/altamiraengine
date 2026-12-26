@@ -190,3 +190,33 @@ test('guided Search editor emits CPC and group landing without requiring JSON', 
   const campaign=vm.runInContext('collectProposal(form,"plans")',context);
   assert.equal(campaign.groups[0].landing,'https://example.com/servicio');
 });
+
+test('advanced creative actions always require individual reviewed diff', () => {
+  for (const type of ['edit_rsa','create_asset_link','link_asset','pause_asset_link','enable_asset_link']) {
+    const record = {id:'p',status:'DRAFT',payload:{title:'Creatividad',actions:[{type,target:'customers/123/campaigns/12',reason:'Evidencia'}]}};
+    const draft = view.proposal(record,{write:true});
+    assert.ok(!draft.includes('chat-run'));
+    assert.match(draft,/confirmarlo individualmente/);
+    const validated = view.proposal({...record,status:'VALIDATED',confirmation:'APROBAR p xyz'},{write:true});
+    assert.match(validated,/APROBAR p xyz/);
+    assert.ok(!validated.includes('chat-run'));
+  }
+});
+test('guided creative editor collects complete pin lists, path clears and snippets', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('creativeFields("edit_rsa")',context),/headline_pins/);
+  assert.match(vm.runInContext('creativeFields("create_asset_link")',context),/STRUCTURED_SNIPPET/);
+  const elem=(v,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(v,key)?{value:v[key]}:null},querySelectorAll:s=>children[s]||[]});
+  const action=elem({type:'edit_rsa',target:'customers/1111111111/adGroupAds/12~15',reason:'Revisar',headlines:'Uno\nDos\nTres',headline_pins:'HEADLINE_1\nNONE\nNONE',path1:'-',path2:'-'});
+  context.form=elem({title:'RSA',objective:'Lead',evaluation:'Comparar'},{'.task-action':[action]});
+  const a=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(a.path1,'');assert.equal(a.path2,'');
+  assert.equal(a.headline_pins.join(','),'HEADLINE_1,NONE,NONE');
+  assert.equal(a.headlines.length,3);
+  const snippet=elem({type:'create_asset_link',target:'customers/1111111111/campaigns/12',reason:'Revisar',asset_type:'STRUCTURED_SNIPPET',header:'Servicios',values:'Uno\nDos\nTres',text:'',landing:''});
+  context.form=elem({title:'Asset',objective:'Lead',evaluation:'Comparar'},{'.task-action':[snippet]});
+  const b=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(b.asset_type,'STRUCTURED_SNIPPET');assert.equal(b.values.length,3);assert.ok(!('text' in b));
+});

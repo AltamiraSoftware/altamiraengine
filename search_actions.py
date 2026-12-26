@@ -2,6 +2,7 @@
 from decimal import Decimal
 import re
 import engine as e
+import ad_actions as aa
 
 # Each new action emits exactly one atomic mutate operation. Enabling or
 # changing bids requires review of the live diff, never a generic chat grant.
@@ -11,7 +12,7 @@ TARGETS={
     'enable_keyword':'adGroupCriteria','set_keyword_cpc':'adGroupCriteria',
     'enable_ad':'adGroupAds','add_group_negative':'adGroups',
 }
-DIFF_REQUIRED=frozenset({'set_manual_cpc','enable_ad_group','enable_keyword','enable_ad','set_group_cpc','set_keyword_cpc','add_group_negative','add_negative'})
+DIFF_REQUIRED=frozenset({'set_manual_cpc','enable_ad_group','enable_keyword','enable_ad','set_group_cpc','set_keyword_cpc','add_group_negative','add_negative'})|aa.TYPES
 SINGLE_ACTION=frozenset(DIFF_REQUIRED-{'add_group_negative','add_negative'})
 CPC_TYPES=frozenset({'create_ad_group','set_group_cpc','set_keyword_cpc'})
 ENABLE_TYPES=frozenset({'enable_ad_group','enable_keyword','enable_ad'})

@@ -74,7 +74,7 @@ class ReadEfficiency(unittest.TestCase):
             ('set_manual_cpc',CAM,{},'smart'),
             ('add_group_negative',GROUP,{'text':'gratis','match':'EXACT'},'paused')
         ]
-        self.assertEqual(set(o.INVENTORY_DEPENDENCIES),{t for t,*_ in cases})
+        self.assertEqual(set(o.INVENTORY_DEPENDENCIES),{t for t,*_ in cases}|o.aa.TYPES)
         c=certified({**C2,'monthly_cap':1000})
         for typ,target,kwargs,state in cases:
             with self.subTest(typ=typ):
