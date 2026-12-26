@@ -147,11 +147,19 @@ def main():
                 db.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',
                            ('legacy-fixture', 'daniela', 'optimization', json.dumps(payload), 'DRAFT', '2026-01-01'))
             page.locator('#task-kind').select_option('')
+            expect(page.locator('#task-status')).to_have_value('PENDING')
+            expect(page.locator('#task-legacy')).to_be_disabled()
             expect(page.locator('#task-list')).not_to_contain_text('Fixture histórica sin cuenta')
+            page.locator('#task-status').select_option('')
+            expect(page.locator('#task-legacy')).to_be_enabled()
             page.locator('#task-legacy').check()
             legacy = page.locator('#task-list .proposal-card').filter(has_text='Fixture histórica sin cuenta')
             expect(legacy).to_contain_text('Acciones no disponibles')
             expect(legacy.locator('button')).to_have_count(0)
+            page.locator('#task-status').select_option('PENDING')
+            expect(page.locator('#task-legacy')).not_to_be_checked()
+            expect(page.locator('#task-legacy')).to_be_disabled()
+            expect(legacy).to_have_count(0)
             with app.db() as db:
                 payload = json.loads(db.execute("SELECT payload FROM work_items WHERE id='legacy-fixture'").fetchone()[0])
                 assert '_context_customer' not in payload

@@ -126,9 +126,14 @@ class ProposalTests(unittest.TestCase):
             self.insert('fixture-'+status,status=status)
         self.insert('legacy-pending',account=None,status='DRAFT')
         self.insert('foreign-pending',account='9999999999',status='DRAFT')
-        result=self.service.list({'status':'PENDING','limit':20})
-        self.assertEqual({x['id'] for x in result['items']},{'alpha-plan','alpha-work','fixture-DRAFT','fixture-VALIDATING','fixture-REVIEW_REQUIRED'})
-        self.assertEqual(result['total'],5)
+        for include in (False, True):
+            with self.subTest(include_legacy=include):
+                result=self.service.list({'status':'PENDING','limit':20,'include_legacy':include})
+                self.assertEqual({x['id'] for x in result['items']},{'alpha-plan','alpha-work','fixture-DRAFT','fixture-VALIDATING','fixture-REVIEW_REQUIRED'})
+                self.assertEqual(result['total'],5)
+                self.assertEqual(result['legacy_excluded'],1)
+        history=self.service.list({'include_legacy':True,'limit':20})
+        self.assertTrue(next(x for x in history['items'] if x['id']=='legacy-pending')['legacy'])
         self.accounts['ALPHA_ADS_CUSTOMER_ID']=''
         self.assertEqual(self.service.list({'status':'PENDING'})['total'],0)
 

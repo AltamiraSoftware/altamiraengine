@@ -368,3 +368,8 @@ trabajo como el smoke de propuestas en una copia sintética y sin
 credenciales heredadas. Al terminar ambos correctamente, imprime
 `QA Chromium: OK`. La prueba de propuestas comprueba también que el
 borrador y la alerta se conservan al ir a Tareas.
+
+En Tareas, Pendientes solo contiene propuestas atribuibles a la cuenta
+activa. Para consultar históricos sin cuenta, cambia a Todos y activa
+la casilla. El smoke verifica el regreso a Pendientes y la ausencia
+de botones de ejecución en el registro histórico.

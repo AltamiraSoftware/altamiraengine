@@ -90,10 +90,34 @@ function revisionEditor(host,cid,mine,reload,rec){
  form.onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{if(mine!==seq||cid!==current)return;try{await api('/api/proposals/revise',{client:cid,kind:rec.kind,id:rec.id,plan:payload});host.remove();await reload();count();notify('Revisión guardada. Valida de nuevo.')}catch(e){form.querySelector('.revision-error').textContent=e.message}})}
 }
 async function tasksPage(defaultKind=''){
- const cid=current,mine=seq;content.innerHTML=title('Tareas/cambios','Campañas nuevas y optimizaciones, con el mismo estado, evidencia y controles.')+'<div class="card"><div class="row"><label>Tipo<select id="task-kind"><option value="">Todos</option><option value="plans">Campañas nuevas</option><option value="work">Optimización</option></select></label><label>Estado<select id="task-status"><option value="PENDING">Pendientes</option><option value="">Todos</option>'+['DRAFT','VALIDATED','APPLYING','APPLIED','VERIFIED','CREATED_PAUSED','VERIFIED_PAUSED','REVIEW_REQUIRED','SUPERSEDED'].map(s=>'<option>'+s+'</option>').join('')+'</select></label><label class="row"><input type="checkbox" id="task-legacy"> Mostrar históricos sin cuenta (solo lectura)</label>'+button('Nueva propuesta','new-task')+'</div><p class="muted">Los registros antiguos se conservan. Mostrarlos aquí no los atribuye a ninguna cuenta ni los incorpora a la memoria del asistente.</p></div><div id="task-editor"></div><div id="task-list" class="section"></div><div id="task-pagination" class="row"></div>';
+ const cid=current,mine=seq;content.innerHTML=title('Tareas/cambios','Campañas nuevas y optimizaciones, con el mismo estado, evidencia y controles.')+'<div class="card"><div class="row"><label>Tipo<select id="task-kind"><option value="">Todos</option><option value="plans">Campañas nuevas</option><option value="work">Optimización</option></select></label><label>Estado<select id="task-status"><option value="PENDING">Pendientes</option><option value="">Todos</option>'+['DRAFT','VALIDATED','APPLYING','APPLIED','VERIFIED','CREATED_PAUSED','VERIFIED_PAUSED','REVIEW_REQUIRED','SUPERSEDED'].map(s=>'<option>'+s+'</option>').join('')+'</select></label><label class="row"><input type="checkbox" id="task-legacy" aria-describedby="task-legacy-hint" disabled> Mostrar históricos sin cuenta (solo lectura)</label>'+button('Nueva propuesta','new-task')+'</div><p class="muted" id="task-legacy-hint">Para ver históricos sin cuenta, sal de Pendientes y activa la casilla. Verlos no los atribuye a ninguna cuenta.</p></div><div id="task-editor"></div><div id="task-list" class="section"></div><div id="task-pagination" class="row"></div>';
  $('#task-kind').value=defaultKind;
- const load=async(offset=0)=>{if(mine!==seq||cid!==current)return;const args=new URLSearchParams({client:cid,limit:10,offset,include_legacy:$('#task-legacy').checked});if($('#task-kind').value)args.set('kind',$('#task-kind').value);if($('#task-status').value)args.set('status',$('#task-status').value);try{const result=await api('/api/proposals?'+args);if(mine!==seq||cid!==current)return;renderProposals($('#task-list'),result.items,cid,mine,()=>load(offset));$('#task-pagination').innerHTML='<p>'+result.total+' propuestas · página '+(Math.floor(offset/10)+1)+'</p>'+(offset?button('Anterior','tasks-prev','secondary'):'')+(result.next_cursor!==null?button('Siguiente','tasks-next','secondary'):'');on('tasks-prev',ev=>run(ev.currentTarget,()=>load(Math.max(0,offset-10))));on('tasks-next',ev=>run(ev.currentTarget,()=>load(result.next_cursor)))}catch(e){if(mine===seq)err($('#task-list'),e)}};
- for(const id of ['task-kind','task-status','task-legacy'])$('#'+id).onchange=()=>load();
+ const kind=$('#task-kind'),status=$('#task-status'),legacy=$('#task-legacy');
+ const syncHistoryFilter=()=>{
+  legacy.disabled=status.value==='PENDING';
+  if(legacy.disabled)legacy.checked=false;
+ };
+ let latestLoad=0;
+ const load=async(offset=0)=>{
+  if(mine!==seq||cid!==current)return;
+  syncHistoryFilter();
+  const ticket=++latestLoad;
+  const fresh=()=>mine===seq&&cid===current&&ticket===latestLoad;
+  const args=new URLSearchParams({client:cid,limit:10,offset,include_legacy:legacy.checked});
+  if(kind.value)args.set('kind',kind.value);
+  if(status.value)args.set('status',status.value);
+  try{
+   const result=await api('/api/proposals?'+args);
+   if(!fresh())return;
+   renderProposals($('#task-list'),result.items,cid,mine,()=>load(offset));
+   $('#task-pagination').innerHTML='<p>'+result.total+' propuestas · página '+(Math.floor(offset/10)+1)+'</p>'
+     +(offset?button('Anterior','tasks-prev','secondary'):'')
+     +(result.next_cursor!==null?button('Siguiente','tasks-next','secondary'):'');
+   on('tasks-prev',ev=>run(ev.currentTarget,()=>load(Math.max(0,offset-10))));
+   on('tasks-next',ev=>run(ev.currentTarget,()=>load(result.next_cursor)));
+  }catch(e){if(fresh())err($('#task-list'),e)}
+ };
+ for(const filter of [kind,status,legacy])filter.onchange=()=>load();
  on('new-task',()=>proposalEditor($('#task-editor'),cid,mine,load,$('#task-kind').value||'work'));await load();
 }
 function onboardingPanel(ctx){
