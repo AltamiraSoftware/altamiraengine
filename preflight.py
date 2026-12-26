@@ -13,7 +13,9 @@ def check():
     out['database']='MISSING'
     if db.is_file():
         try:
-            with closing(sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True)) as d:out['database']='OK' if d.execute('PRAGMA quick_check').fetchone()[0]=='ok' else 'CORRUPT'
+            with closing(sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True)) as d:
+                out['database']='OK' if d.execute('PRAGMA quick_check').fetchone()[0]=='ok' else 'CORRUPT'
+                out['database_journal_mode']=d.execute('PRAGMA journal_mode').fetchone()[0]
         except sqlite3.Error:out['database']='UNREADABLE'
     out['clients']=[]
     for c in e.clients():

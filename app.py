@@ -1,6 +1,6 @@
 """Loopback-only local web application. Run: python app.py"""
 import json, os, sqlite3, uuid, secrets, threading, traceback, fcntl
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
@@ -44,8 +44,40 @@ ORIGINS={'http://'+h for h in HOSTS}
 
 def now():return datetime.now(timezone.utc).isoformat()
 def db():
-    d=sqlite3.connect(DB,timeout=10); d.row_factory=sqlite3.Row;return d
-with db() as d:
+    # Keep the connection factory contract used by domain services.
+    # A connection's transaction context does not close it.
+    d=sqlite3.connect(DB,timeout=10)
+    try:
+        d.row_factory=sqlite3.Row
+        if not wal_supported() and d.execute('PRAGMA journal_mode').fetchone()[0].lower()=='wal':
+            raise e.Problem('La versión SQLite actual no cumple el requisito seguro de WAL. Actualiza SQLite antes de abrir esta base WAL con workers concurrentes.')
+        d.execute('PRAGMA synchronous=FULL')
+        d.execute('PRAGMA foreign_keys=ON')
+        return d
+    except BaseException:
+        d.close()
+        raise
+
+def wal_supported(version=None):
+    # SQLite's WAL-reset race can corrupt databases in older releases.
+    # Require a documented fixed release (or its documented backport series).
+    # https://sqlite.org/wal.html#the_wal_reset_bug
+    v=sqlite3.sqlite_version_info if version is None else version
+    return v>=(3,51,3) or (v[:2]==(3,44) and v[2]>=6) or (v[:2]==(3,50) and v[2]>=7)
+
+def configure_database():
+    # Journal mode is persistent. Change it once under the instance lock,
+    # before serving HTTP or starting background workers.
+    with closing(db()) as d:
+        mode=d.execute('PRAGMA journal_mode').fetchone()[0].lower()
+        if not wal_supported():
+            if mode=='wal':
+                raise e.Problem('La versión SQLite actual no cumple el requisito seguro de WAL. Actualiza SQLite antes de abrir esta base WAL con workers concurrentes.')
+            return mode
+        mode=d.execute('PRAGMA journal_mode=WAL').fetchone()[0].lower()
+        if mode!='wal':raise e.Problem('No se pudo activar WAL en la base local. Comprueba permisos y almacenamiento.')
+        return mode
+with closing(db()) as d,d:
     d.executescript('''CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, client TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL, result TEXT);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, client TEXT, action TEXT, detail TEXT, created TEXT);
     CREATE TABLE IF NOT EXISTS work_items(id TEXT PRIMARY KEY, client TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL, result TEXT);
@@ -54,17 +86,17 @@ with db() as d:
 os.chmod(DB,0o600)
 
 def audit(cid,action,detail):
-    with db() as d:d.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',(cid,action,str(detail)[:2000],now()))
+    with closing(db()) as d,d:d.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',(cid,action,str(detail)[:2000],now()))
 def row(r):
     return {'id':r['id'],'client':r['client'],'plan':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
 def save_plan(c,p):
     p=e.validate_plan(c,p); i=uuid.uuid4().hex
     p={**p,'_context_customer':turns.customer(c)}
-    with db() as d:d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(i,c['id'],json.dumps(p,ensure_ascii=False),'DRAFT',now()))
+    with closing(db()) as d,d:d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(i,c['id'],json.dumps(p,ensure_ascii=False),'DRAFT',now()))
     audit(c['id'],'draft.create',i)
     return get_plan(c,i)
 def get_plan(c,i):
-    with db() as d:r=d.execute('SELECT * FROM plans WHERE id=? AND client=?',(i,c['id'])).fetchone()
+    with closing(db()) as d,d:r=d.execute('SELECT * FROM plans WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Borrador no encontrado en este cliente.')
     rec=row(r);check_record_account(c,rec)
     return rec
@@ -76,10 +108,10 @@ def check_record_account(c,rec,*,require=False):
     if require and not account:
         raise e.Problem('Registro heredado sin cuenta confirmada: vincúlalo explícitamente antes de validar o aplicar.')
 def set_state(c,i,state,result=None):
-    with db() as d:d.execute('UPDATE plans SET status=?,result=? WHERE client=? AND id=?',(state,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
+    with closing(db()) as d,d:d.execute('UPDATE plans SET status=?,result=? WHERE client=? AND id=?',(state,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
     audit(c['id'],'draft.'+state.lower(),i)
 def list_plans(c):
-    with db() as d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
+    with closing(db()) as d,d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
 def public_client(c):
     return {**{k:v for k,v in c.items() if k!='measurement_binding'},'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c)}
 
@@ -108,16 +140,16 @@ def work_row(r):
 def save_work(c,kind,payload,status='DRAFT'):
     i=uuid.uuid4().hex
     payload={**payload,'_context_customer':turns.customer(c)}
-    with db() as d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(i,c['id'],kind,json.dumps(payload,ensure_ascii=False),status,now()))
+    with closing(db()) as d,d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(i,c['id'],kind,json.dumps(payload,ensure_ascii=False),status,now()))
     audit(c['id'],kind+'.'+status.lower(),i)
     return get_work(c,i)
 def get_work(c,i):
-    with db() as d:r=d.execute('SELECT * FROM work_items WHERE id=? AND client=?',(i,c['id'])).fetchone()
+    with closing(db()) as d,d:r=d.execute('SELECT * FROM work_items WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Elemento no encontrado.')
     rec=work_row(r);check_record_account(c,rec)
     return rec
 def work_state(c,i,status,result=None):
-    with db() as d:
+    with closing(db()) as d,d:
         d.execute('UPDATE work_items SET status=?,result=? WHERE client=? AND id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
         if status=='APPLYING':learning.record_attempt(d,c,i,result)
         elif status in ('APPLIED','VERIFIED','REVIEW_REQUIRED'):learning.record_outcome(d,c,i,status)
@@ -125,7 +157,7 @@ def work_state(c,i,status,result=None):
 def get_chat(c):
     return turns.history(db,c)
 def add_chat(c,role,content):
-    with db() as d:
+    with closing(db()) as d,d:
         return d.execute('INSERT INTO chat_messages(client,role,content,created) VALUES(?,?,?,?)',(c['id'],role,content,now())).lastrowid
 def save_profile(c,body):
     p=o.profile(c)
@@ -198,7 +230,7 @@ def revise_proposal(c,kind,ident,plan):
         previous=old.get('payload',old.get('plan'))
         new_id=uuid.uuid4().hex
         normalized.update(_context_customer=turns.customer(c),revision_of=ident,revision=int(previous.get('revision',1))+1)
-        with db() as d:
+        with closing(db()) as d,d:
             if kind=='work':
                 d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',(new_id,c['id'],'optimization',json.dumps(normalized,ensure_ascii=False),'DRAFT',now()))
             else:
@@ -210,7 +242,7 @@ def revise_proposal(c,kind,ident,plan):
 
 
 def grants(c):
-    with db() as d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
+    with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
 
 def issue_grant(c,body):
     target=o.resource(c,body.get('target'),'campaigns')
@@ -223,14 +255,14 @@ def issue_grant(c,body):
         rows=o.read(c,'campaign_config')
         if len(rows)>=500 or not any(r['campaign']['resourceName']==target and r['campaign'].get('advertisingChannelType')=='SEARCH' for r in rows):raise e.Problem('Campaña Search no verificable.')
         i=uuid.uuid4().hex;expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat()
-        with db() as d:
+        with closing(db()) as d,d:
             d.execute("UPDATE auto_grants SET status='REVOKED' WHERE client=? AND target=? AND action=? AND status='ACTIVE'",(c['id'],target,action))
             d.execute('INSERT INTO auto_grants VALUES(?,?,?,?,?,?,?,?,NULL)',(i,c['id'],e.customer(c),target,action,str(maxdaily),expires,'ACTIVE'))
         audit(c['id'],'autonomy.grant',f'{action} {target} hasta {maxdaily} EUR/día; vence {expires}')
     return grants(c)
 
 def revoke_grant(c,i):
-    with mutation_lock(),db() as d:
+    with mutation_lock(),closing(db()) as d,d:
         d.execute("UPDATE auto_grants SET status='REVOKED' WHERE client=? AND customer=? AND id=? AND status='ACTIVE'",(c['id'],turns.customer(c),i))
     audit(c['id'],'autonomy.revoke',i)
     return grants(c)
@@ -377,7 +409,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     if experiments.blocked(db,c,a['target'].rsplit('/',1)[-1]):raise e.Problem('Campaña protegida por experimento local.')
     if a['type'] not in ('enable_campaign','change_bidding'):raise e.Problem('Acción no delegable.')
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
-    with db() as d:
+    with closing(db()) as d,d:
         grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
         recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
     if not grant:raise e.Problem('Falta delegación específica para esta campaña y acción.')
@@ -389,7 +421,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
         raise e.Problem('Diff modificado; valida de nuevo.')
     evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
     work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
-    with db() as d:
+    with closing(db()) as d,d:
         claimed=d.execute("UPDATE auto_grants SET status='USED',used=? WHERE id=? AND status='ACTIVE' AND expires>?",(now(),grant['id'],now())).rowcount
     if claimed!=1:raise e.Problem('Delegación caducada o ya utilizada.')
     audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
@@ -589,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/chat/turn':return self.send(turns.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/plans':return self.send(list_plans(c))
             if u.path=='/api/work':
-                with db() as d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
+                with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
             if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true','gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true'})
@@ -598,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/profile':return self.send(o.profile(c))
             if u.path=='/api/autonomy':return self.send(grants(c))
             if u.path=='/api/audit':
-                with db() as d:rows=[dict(r) for r in d.execute('SELECT action,detail,created FROM audit WHERE client=? ORDER BY id DESC LIMIT 100',(c['id'],))]
+                with closing(db()) as d,d:rows=[dict(r) for r in d.execute('SELECT action,detail,created FROM audit WHERE client=? ORDER BY id DESC LIMIT 100',(c['id'],))]
                 return self.send(rows)
             return self.send({'error':'Ruta no encontrada'},404)
         except e.Problem as ex:self.send({'error':str(ex)},400)
@@ -701,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
                 if jobs.get(db,c):raise e.Problem('Espera al trabajo en curso antes de limpiar la conversación.')
                 with chat_lock(c):
                     turns.ensure(db)
-                    with db() as d:
+                    with closing(db()) as d,d:
                         d.execute('BEGIN IMMEDIATE')
                         account=turns.customer(c)
                         d.execute('''DELETE FROM chat_messages WHERE client=? AND id IN (
@@ -823,7 +855,7 @@ def server_instance_lock():
 def recover_interrupted_mutations():
     """Never replay an uncertain write after restart; preserve evidence."""
     note='Ejecución interrumpida. Inspecciona el estado remoto antes de preparar otro cambio; no se ha reintentado.'
-    with mutation_lock(),db() as d:
+    with mutation_lock(),closing(db()) as d,d:
         tables={r[0] for r in d.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for table in ('plans','work_items','measurement_changes'):
             if table not in tables:continue
@@ -840,6 +872,8 @@ def recover_interrupted_mutations():
 
 if __name__=='__main__':
     with server_instance_lock():
+        journal=configure_database()
+        if journal!='wal':print('SQLite: modo '+journal+'; WAL requiere una versión corregida (3.51.3+ o backport oficial).',flush=True)
         server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
         recover_interrupted_mutations()
         jobs.recover(db)

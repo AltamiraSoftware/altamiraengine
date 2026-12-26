@@ -4,6 +4,7 @@ already-created GTM version with narrowly supported changes, after human review.
 """
 import hashlib
 import json
+from contextlib import closing
 import re
 import uuid
 from datetime import datetime,timezone,timedelta
@@ -128,7 +129,7 @@ def preview(c,kind,value):
     return detail,digest({'scope':scope(c),'kind':kind,'value':value,'diff':bound})
 
 def ensure(db):
-    with db() as d:d.execute("""CREATE TABLE IF NOT EXISTS measurement_changes(
+    with closing(db()) as d,d:d.execute("""CREATE TABLE IF NOT EXISTS measurement_changes(
         id TEXT PRIMARY KEY, client TEXT NOT NULL, scope TEXT NOT NULL, kind TEXT NOT NULL,
         value TEXT NOT NULL, diff TEXT NOT NULL, fingerprint TEXT NOT NULL, status TEXT NOT NULL,
         created TEXT NOT NULL, result TEXT)""")
@@ -141,7 +142,7 @@ def present(r):
 
 def list_changes(db,c):
     ensure(db)
-    with db() as d:
+    with closing(db()) as d,d:
         return [present(r) for r in d.execute('SELECT * FROM measurement_changes WHERE client=? AND scope=? ORDER BY created DESC LIMIT 50',(c['id'],json.dumps(scope(c),sort_keys=True)))]
 
 def stage(db,c,kind,value):
@@ -149,18 +150,18 @@ def stage(db,c,kind,value):
     detail,fp=preview(c,kind,value)
     ident=uuid.uuid4().hex;ensure(db)
     status='BLOCKED' if detail.get('blockers') else 'VALIDATED'
-    with db() as d:
+    with closing(db()) as d,d:
         d.execute('INSERT INTO measurement_changes VALUES(?,?,?,?,?,?,?,?,?,NULL)',
                   (ident,c['id'],json.dumps(scope(c),sort_keys=True),kind,value,json.dumps(detail,ensure_ascii=False),fp,status,stamp()))
         return present(d.execute('SELECT * FROM measurement_changes WHERE id=?',(ident,)).fetchone())
 
 def _state(db,ident,status,result=None):
-    with db() as d:d.execute('UPDATE measurement_changes SET status=?,result=? WHERE id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,ident))
+    with closing(db()) as d,d:d.execute('UPDATE measurement_changes SET status=?,result=? WHERE id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,ident))
 
 def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     """Caller must hold the shared mutation lock. Never call from LLM/scheduler."""
     ensure(db)
-    with db() as d:r=d.execute('SELECT * FROM measurement_changes WHERE id=? AND client=? AND scope=?',(ident,c['id'],json.dumps(scope(c),sort_keys=True))).fetchone()
+    with closing(db()) as d,d:r=d.execute('SELECT * FROM measurement_changes WHERE id=? AND client=? AND scope=?',(ident,c['id'],json.dumps(scope(c),sort_keys=True))).fetchone()
     if not r or r['status']!='VALIDATED':raise e.Problem('Propuesta no validada para esta cuenta.')
     item=present(r)
     if not fp or fp!=item['fingerprint'] or confirm!=item['confirmation'] or reviewed is not True:raise e.Problem('Revisa el diff exacto y confirma la comprobación manual.')
@@ -186,4 +187,4 @@ def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     except Exception:
         _state(db,ident,'REVIEW_REQUIRED',{'message':'Resultado remoto incierto; no reintentar sin inspeccionar el estado actual.'})
         raise e.Problem('Resultado incierto. Revisa Google antes de otra acción.') from None
-    with db() as d:return present(d.execute('SELECT * FROM measurement_changes WHERE id=?',(ident,)).fetchone())
+    with closing(db()) as d,d:return present(d.execute('SELECT * FROM measurement_changes WHERE id=?',(ident,)).fetchone())

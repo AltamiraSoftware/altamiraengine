@@ -34,7 +34,16 @@ def create(source,destination,password):
         db.backup(snapshot)
         size=snapshot.execute('PRAGMA page_count').fetchone()[0]*snapshot.execute('PRAGMA page_size').fetchone()[0]
         if size>MAX_BYTES:raise ValueError('Snapshot demasiado grande.')
+        # A WAL source may leave WAL format bytes in an in-memory backup.
+        # Such a serialized snapshot cannot be opened via deserialize()
+        # without an on-disk WAL. Rebuild entirely in memory in that case.
         plain=snapshot.serialize()
+        if plain[18:20]==b'\x02\x02':
+            snapshot.execute('PRAGMA temp_store=MEMORY')
+            snapshot.execute('VACUUM')
+            plain=snapshot.serialize()
+            if plain[18:20]!=b'\x01\x01':raise ValueError('No se pudo generar una copia SQLite portable.')
+        if len(plain)>MAX_BYTES:raise ValueError('Snapshot demasiado grande.')
     salt=os.urandom(16);nonce=os.urandom(12);header=MAGIC+salt+nonce
     encrypted=header+AESGCM(key(password,salt)).encrypt(nonce,plain,header)
     # Exclusive creation; cannot overwrite the live DB or an existing backup.

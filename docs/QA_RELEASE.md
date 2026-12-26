@@ -164,3 +164,25 @@ malformadas. El gate de ejecución y el informe rechazan objetivos vacíos,
 duplicados o con categoría/origen/biddability no verificables. La lectura no
 certifica leads ni habilita escritura; siguen siendo necesarias la comprobación
 del envío, la declaración vinculada del operador y las validaciones de ejecución.
+
+## Auditoría independiente — H-01: persistencia SQLite
+
+Se mantiene `db()` como fábrica de conexiones, porque servicios existentes usan
+`closing(db())`. Se cierran explícitamente los contextos transaccionales del
+servidor, trabajos de chat y cambios de medición; commit/rollback ocurre antes
+del cierre. El arranque bajo `server.lock` activa WAL solo en versiones
+corregidas del [fallo WAL-reset](https://sqlite.org/wal.html#the_wal_reset_bug):
+3.51.3+ o backports 3.44.6+/3.50.7+ en sus respectivas series.
+El piloto comunicó SQLite 3.46.1; conserva su journal actual (DELETE).
+Una base ya en WAL con runtime antiguo no se inicia con workers concurrentes.
+Cada conexión conserva un timeout de 10 s y
+`synchronous=FULL` (durabilidad sobre velocidad), y activa claves foráneas.
+El preflight informa del journal mode real sin cambiarlo.
+
+La copia cifrada por SQLite Backup API incluye transacciones confirmadas que
+aún estén en WAL. Si la imagen en memoria conserva el encabezado WAL, se
+normaliza en memoria con VACUUM antes de cifrar; sin esto, deserialize de
+una copia WAL puede fallar. Se añade una regresión con WAL sin checkpoint,
+restauración y lectura concurrente (20 lectores y 2 escritores). Guardar
+copias cifradas y parar la instancia antigua antes de actualizar. No copiar
+solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
