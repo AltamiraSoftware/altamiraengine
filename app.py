@@ -29,6 +29,7 @@ import hashlib
 import jobs
 import runtime_control as control
 import ai_usage
+import search_actions as sa
 import evidence_policy
 from context_service import ContextService, sanitize
 import turn_store as turns
@@ -274,7 +275,7 @@ def revoke_grant(c,i):
     return grants(c)
 
 @control.scoped(lambda:db(),write=True)
-def apply_work(c,rec,*,budget_consent=False):
+def apply_work(c,rec,*,budget_consent=False,reviewed_diff=False):
     # Caller holds mutation lock and has checked human or delegated approval.
     check_record_account(c,rec,require=True)
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
@@ -282,7 +283,7 @@ def apply_work(c,rec,*,budget_consent=False):
     work_state(c,rec['id'],'APPLYING',rec['result'])
     for a in rec['payload']['actions']:
         if a['type']=='change_bidding':audit(c['id'],'bidding.attempt',a['target'])
-    try:res=o.execute(c,rec['payload'],stamp,budget_consent=budget_consent)
+    try:res=o.execute(c,rec['payload'],stamp,budget_consent=budget_consent,**({'reviewed_diff':True} if reviewed_diff else {}))
     except Exception:
         work_state(c,rec['id'],'REVIEW_REQUIRED',{'message':'No reintentar sin inspeccionar el estado actual. La operación pudo fallar antes o después del envío.'});raise
     work_state(c,rec['id'],'APPLIED',{'response':res,'validated_diff':rec['result']['diff']})
@@ -303,6 +304,8 @@ def validate_saved(c,kind,rec):
         else:
             landing=o.check_landing(c,rec['plan']['landing'])
             if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
+            for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
+                if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
             e.validate_remote(c,rec['plan'])
             validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
     except Exception as ex:
@@ -321,6 +324,8 @@ def apply_campaign(c,rec):
     e.validate_plan(c,rec['plan'])
     landing=o.check_landing(c,rec['plan']['landing'])
     if landing['status']!=200:raise e.Problem('Landing final no disponible.')
+    for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
+        if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
     set_state(c,i,'APPLYING',validation)
     try:result=e.apply_remote(c,rec['plan'])
     except Exception:
@@ -337,7 +342,7 @@ def apply_campaign(c,rec):
     return get_plan(c,i)
 
 @control.scoped(lambda:db(),write=True)
-def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False):
+def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False,reviewed_fingerprint=None):
     """Single execution gate; caller holds mutation_lock.
 
     Human approval and one-shot delegation are resolved by the service, never
@@ -357,7 +362,10 @@ def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=Fals
     increase='increase_budget' in actions
     if increase and (delegated or not budget_fingerprint or budget_fingerprint!=rec['result'].get('fingerprint')):
         raise e.Problem('Aumento de presupuesto exige consentimiento específico sobre el diff.')
-    return apply_work(c,rec,budget_consent=increase)
+    reviewed=bool(actions & sa.DIFF_REQUIRED)
+    if reviewed and (delegated or not reviewed_fingerprint or reviewed_fingerprint!=rec['result'].get('fingerprint')):
+        raise e.Problem('Esta acción Search exige aprobación individual posterior al diff vigente.')
+    return apply_work(c,rec,budget_consent=increase,reviewed_diff=reviewed)
 
 @control.scoped(lambda:db(),write=True)
 def approve_saved(c,kind,rec,confirm,fingerprint):
@@ -374,7 +382,7 @@ def approve_saved(c,kind,rec,confirm,fingerprint):
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     if actions & {'enable_campaign','change_bidding'}:return apply_delegated(c,rec,expected_fingerprint=fingerprint)
     if increase:audit(c['id'],'budget.consent',rec['id']+' '+fingerprint)
-    return execute_validated_record(c,kind,rec,budget_fingerprint=fingerprint if increase else None)
+    return execute_validated_record(c,kind,rec,budget_fingerprint=fingerprint if increase else None,reviewed_fingerprint=fingerprint)
 
 @control.scoped(lambda:db(),write=True)
 def validate_apply(c,kind,rec,*,explicit=False):
@@ -382,6 +390,7 @@ def validate_apply(c,kind,rec,*,explicit=False):
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     if kind=='work':
         types={a['type'] for a in rec['payload']['actions']}
+        if types & sa.DIFF_REQUIRED:raise e.Problem('Valida primero y confirma el diff Search específico.')
         if 'increase_budget' in types:raise e.Problem('Aumento de presupuesto: valida primero y consiente el diff específico.')
         if types & {'enable_campaign','change_bidding'}:
             if not explicit:raise e.Problem('Activación y puja requieren delegación específica.')
@@ -405,6 +414,10 @@ def execute_chat_drafts(c,result):
                     if kind=='work' and any(a['type']=='increase_budget' for a in rec['payload']['actions']):
                         done=validate_saved(c,kind,rec)
                         outcomes.append({'id':i,'status':done['status'],'message':'Aumento validado, pendiente de consentimiento humano sobre el diff. No aplicado.'})
+                        continue
+                    if kind=='work' and any(a['type'] in sa.DIFF_REQUIRED for a in rec['payload']['actions']):
+                        done=validate_saved(c,kind,rec)
+                        outcomes.append({'id':i,'status':done['status'],'message':'Diff Search validado; requiere confirmación individual. No aplicado.'})
                         continue
                     done=validate_apply(c,kind,rec)
                     outcomes.append({'id':i,'status':done['status']})

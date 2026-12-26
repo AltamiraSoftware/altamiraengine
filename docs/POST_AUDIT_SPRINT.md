@@ -50,15 +50,24 @@ a main antes de verificar.
   tokens informados por el proveedor en la traza de cada turno. Evaluar
   consumo, latencia y calidad en tareas reales; AI_TOOL_ROUTING=full permite
   comparar sin revertir cambios. No modifica permisos ni límites de escritura.
-- H-07/H-09: Search de bajo presupuesto: CPC de grupo/keyword con diff,
-  límites y medición, landing por grupo, anuncios RSA, recursos, negativas
-  exactas y de frase, gestión de grupos. Distinguir APPROVED_LIMITED
-  de disapproved; admitir solo revisión y aprobación explícita cuando
-  los motivos y el alcance lo permitan. Nunca eludir políticas.
-- H-12: comparar texto y concordancia, incluir negativas compartidas.
-  No equiparar automáticamente tildes: Google documenta que las negativas
-  acentuadas y no acentuadas pueden ser distintas. Señalar similitud como
-  aviso, no como prueba de bloqueo.
+- H-07/H-09 (núcleo implementado y pendiente piloto): CPC de grupo/keyword
+  Manual CPC con límite diario y aumentos de hasta 20% de la puja efectiva;
+  cambio a Manual CPC únicamente en campaña pausada; grupos nuevos pausados,
+  pausa/habilitación de grupos, habilitación individual de keywords y RSA,
+  landing por grupo y negativas de grupo. Cambios de puja y habilitaciones
+  nuevas requieren confirmación posterior al diff, no heredan delegaciones.
+  APPROVED_LIMITED solo preparación en campaña pausada con política revisada
+  y restricciones explícitas; no activar automáticamente grupos con anuncios
+  limitados o rechazados. **Pendiente**: altas y vinculaciones avanzadas de
+  recursos reutilizables (sitelinks/callouts), edición de RSA in-place,
+  verificación de políticas y pujas en cuenta real.
+- H-12 (implementado para keyword/negativa de campañas existentes): comparar
+  texto y concordancia, incluir negativas de campaña, grupo, listas
+  compartidas vinculadas y lista global de cuenta. Las variantes de tilde son
+  advertencias, no bloqueos exactos. Rechazar si falta cobertura de una lista
+  externa/MCC o se alcanza el límite de lectura. Sin mutaciones de listas
+  compartidas. Negativas requieren aprobación individual del diff.
+  Pendiente comprobar GAQL y cobertura efectiva en cuenta real.
 - H-10: evitar lecturas y validaciones duplicadas conservando recaptura
   inmediatamente anterior a escritura, huella y verificación posterior.
 - H-13: carga perezosa, contador de pendientes y flujo de aprobación en chat.

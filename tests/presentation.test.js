@@ -131,3 +131,11 @@ test('turn usage shows measured counters and unknowns, with escaped routing', ()
   assert.ok(!html.includes('<script>'));
   assert.ok(!view.trace({tools:[]}).includes('Consumo IA del turno'));
 });
+test('new CPC and serving actions have human diff review, never a shortcut', () => {
+  for (const type of ['set_group_cpc','set_keyword_cpc','enable_ad','enable_ad_group','enable_keyword','set_manual_cpc','add_group_negative','add_negative']) {
+    const html=view.proposal({id:'search',kind:'work',status:'VALIDATED',payload:{title:'Test',actions:[{type,cpc_eur:0.8}]},confirmation:'Test'},{write:true});
+    assert.ok(!button(html,'chat-run'));
+    assert.ok(button(html,'chat-apply'));
+    assert.match(main(html),/Requiere revisar el diff/);
+  }
+});

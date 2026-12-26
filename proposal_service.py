@@ -7,6 +7,7 @@ import json
 from contextlib import closing
 
 import engine as e
+import search_actions as sa
 
 
 EXECUTION_NOTE = (
@@ -81,6 +82,7 @@ class ProposalService:
             'payload': _present(payload),
             'result': _present(_json(row['result'], None)),
             'requires_budget_consent': bool(increase),
+            'requires_diff_review': isinstance(actions,list) and any(isinstance(a,dict) and a.get('type') in sa.DIFF_REQUIRED for a in actions),
             'confirmation': ('AUTORIZO AUMENTO ' if increase else '') + title,
             'legacy': legacy,
             'execution_note': EXECUTION_NOTE + (

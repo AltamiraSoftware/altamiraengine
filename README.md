@@ -784,3 +784,27 @@ Referencias oficiales: [objetivos Ads](https://developers.google.com/google-ads/
   Las órdenes locales exactas que no leen el historial son independientes.
   Las lecturas de métricas y configuración Ads estructurada siguen permitidas;
   la clasificación no sustituye los controles de ejecución.
+
+
+### Search avanzado: operaciones desde el chat
+
+Pide operaciones usando recursos del inventario actual, no IDs inventados.
+Ejemplos: «Crea un grupo pausado para terapia infantil, con CPC de 0,40 EUR
+si la campaña usa CPC manual», «Prepara bajar el CPC de esta keyword de 0,50
+a 0,40», «Revisa las negativas compartidas antes de añadir keywords»,
+«Prepara un RSA nuevo en este grupo con su landing específica». Verifica el
+borrador y la diferencia calculada por el motor. Los cambios de puja,
+activación individual de grupo/keyword/RSA y las altas de negativas requieren
+validación y confirmación exacta posterior al diff, nunca un permiso general
+del chat. Alta de grupo, RSA y keyword en campaña existente siempre pausada.
+La estrategia Manual CPC se configura solo en campaña pausada sin cartera;
+primero comprueba los CPC efectivos y las condiciones de activación.
+El modelo puede consultar `read_detail(kind=shared_negatives)` con ámbito de
+campaña, incluyendo la lista negativa de cuenta. Las referencias externas
+o datos truncados no acreditan ausencia de negativas. No se eliminan recursos
+ni se mutan listas compartidas. Los anuncios con aprobación limitada no
+equivalen a rechazados: se permite preparar habilitación únicamente mientras
+su campaña siga pausada, con política revisada y restricciones explícitas.
+El motor no habilita automáticamente grupos/campañas que contengan RSA
+habilitados sin aprobación plena. Los recursos reutilizables y edición
+in-place siguen sujetos a un sprint posterior.

@@ -10,7 +10,7 @@ import optimization as o
 from context_service import sanitize
 
 MONEY_FIELDS={'amountMicros':'amountAccountCurrency','costMicros':'costAccountCurrency',
-              'targetCpaMicros':'targetCpaAccountCurrency','cpcBidMicros':'cpcBidAccountCurrency',
+              'targetCpaMicros':'targetCpaAccountCurrency','cpcBidMicros':'cpcBidAccountCurrency','effectiveCpcBidMicros':'effectiveCpcBidAccountCurrency',
               'lowTopOfPageBidMicros':'lowTopOfPageBidAccountCurrency',
               'highTopOfPageBidMicros':'highTopOfPageBidAccountCurrency'}
 
@@ -49,8 +49,8 @@ def detail_spec(args,kinds):
     days=args.get('days',30);offset=args.get('offset',0);limit=args.get('limit',25)
     scope=args.get('campaign_id')
     if type(days)!=int or not 1<=days<=90:raise e.Problem('days debe ser un entero entre 1 y 90.')
-    if type(offset)!=int or not 0<=offset<=1000 or type(limit)!=int or not 1<=limit<=25:
-        raise e.Problem('offset debe ser 0–1000 y limit 1–25.')
+    if type(offset)!=int or not 0<=offset<=(5000 if kind=='shared_negatives' else 1000) or type(limit)!=int or not 1<=limit<=25:
+        raise e.Problem('offset fuera del rango del informe; limit 1–25.')
     if 'campaign_id' in args and (not isinstance(scope,str) or not re.fullmatch(r'[0-9]{1,20}',scope)):
         raise e.Problem('campaign_id debe ser una cadena numérica válida.')
     if scope and kind not in o.CAMPAIGN_DETAIL_KINDS:raise e.Problem('Este informe no admite filtro por campaña.')
@@ -58,7 +58,7 @@ def detail_spec(args,kinds):
 
 def detail_page(rows,key,offset,limit,byte_budget=8500):
     kind,days,scope=key
-    cap=int(re.search(r' LIMIT (\d+)$',o.QUERY[kind]).group(1)) if kind in o.QUERY else 500
+    cap=int(re.search(r' LIMIT (\d+)$',o.QUERY[kind]).group(1)) if kind in o.QUERY else (5000 if kind=='shared_negatives' else 500)
     source_rows=len(rows)
     if offset>source_rows:raise e.Problem('offset fuera de las filas capturadas.')
     page={'kind':kind,'campaign_id':scope,'days':days,'offset':offset,'rows':[],
@@ -79,7 +79,7 @@ def detail_page(rows,key,offset,limit,byte_budget=8500):
     page['total_rows_returned']=len(page['rows'])
     page['next_offset']=index if index<source_rows else None
     page['page_covers_capture']=offset==0 and index==source_rows and not page['skipped_oversized_rows'] and not page['source_limit_may_be_reached']
-    if kind not in o.QUERY:
+    if kind not in o.QUERY and kind!='shared_negatives':
         page['period']=list(o.date_window(days))
     return page
 

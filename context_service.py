@@ -89,7 +89,7 @@ def sanitize(value):
                                'ga4property', 'ga4propertyid')
                     and isinstance(item, str) and re.fullmatch(_NUMBER, item)):
                 out[safe_key] = item
-            elif (normalized in ('amountmicros','costmicros','targetcpamicros','cpcbidmicros','lowtopofpagebidmicros','hightopofpagebidmicros')
+            elif (normalized in ('amountmicros','costmicros','targetcpamicros','cpcbidmicros','effectivecpcbidmicros','lowtopofpagebidmicros','hightopofpagebidmicros')
                   and isinstance(item,str) and re.fullmatch(r'-?[0-9]{1,24}',item)):
                 # Recognized typed monetary fields are not phone numbers.
                 out[safe_key]=item

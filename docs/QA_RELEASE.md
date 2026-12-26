@@ -244,3 +244,38 @@ solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
   no se inventa el total. La medición es exacta para el cuerpo JSON del
   transporte; excluye cabeceras, respuestas y otros costes. La compatibilidad
   real y el ahorro en tokens se verifican durante el piloto, no con fixtures.
+
+
+## Search avanzado — H-07 / H-09 / H-12
+
+- Fixtures: construir operaciones v26 de grupo, criterio y estado RSA, máscaras
+  de CPC, creación pausada, comprobación posterior por recurso e identidad;
+  rechazo de CPC sin estrategia válida, presupuesto compartido, subidas
+  superiores al 20%, valores fraccionarios de céntimo y cuenta diferente.
+  No se trata de un límite de gasto real de Google.
+- En campaña activa se exige medición declarada y comprobación de objetivos
+  en vivo, exposición prevista y, al habilitar, ubicaciones autorizadas y
+  Search principal exclusiva. Preparar recursos en campaña pausada no certifica
+  leads ni permite activarla. El backend exige confirmación individual del
+  fingerprint vigente para CPC, negativas y nuevas habilitaciones; las
+  delegaciones de campaña no abarcan estos recursos.
+- Las landings de RSA nuevos y habilitaciones de RSA/grupo y las landings
+  por grupo de campaña nueva deben devolver HTTP 200 tras redirección dentro
+  del dominio. No acredita elegibilidad publicitaria.
+- Las negativas de listas compartidas se leen mediante GAQL fijo y se
+  incorporan al fingerprint de operaciones relevantes. No se consulta el
+  contenido de una lista de otra cuenta ni se modifica ninguna lista.
+  Match textual y concordancia conservan diferencias de acentos; una
+  coincidencia lexical es un criterio conservador, no una simulación de
+  todas las subastas. Comparar en el piloto el inventario real de Google Ads.
+- Referencias oficiales contrastadas, API v26:
+  https://developers.google.com/google-ads/api/reference/rpc/v26/AdGroup
+  https://developers.google.com/google-ads/api/reference/rpc/v26/AdGroupCriterion
+  https://developers.google.com/google-ads/api/docs/campaigns/bidding/set-bids
+  https://developers.google.com/google-ads/api/reference/rpc/v26/PolicyApprovalStatusEnum.PolicyApprovalStatus
+  https://developers.google.com/google-ads/api/reference/rpc/v26/AdGroupAdPolicySummary
+  https://developers.google.com/google-ads/api/docs/targeting/shared-sets
+  https://developers.google.com/google-ads/api/fields/v26/customer_negative_criterion
+- Validar en cuenta de prueba o borrador comercial real, inicialmente
+  validateOnly. No crear negativas ficticias para probar (no hay eliminación
+  en el motor). La elegibilidad limitada requiere revisión humana en Google.

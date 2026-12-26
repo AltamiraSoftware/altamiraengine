@@ -6,14 +6,16 @@ from html.parser import HTMLParser
 import engine as e
 import measurement as measurement_api
 import measurement_gate as mg
+import search_actions as sa
+import keyword_guard as kg
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
  'campaign_config':"SELECT campaign.id, campaign.resource_name, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_partner_search_network, campaign.network_settings.target_content_network, campaign.geo_target_type_setting.positive_geo_target_type, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign WHERE campaign.status != REMOVED LIMIT 500",
- 'groups':"SELECT campaign.id, campaign.name, ad_group.id, ad_group.resource_name, ad_group.name, ad_group.status, ad_group.type FROM ad_group WHERE campaign.status != REMOVED AND ad_group.status != REMOVED LIMIT 500",
- 'keyword_config':"SELECT campaign.id, ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.negative, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type FROM ad_group_criterion WHERE ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED AND ad_group.status != REMOVED AND campaign.status != REMOVED LIMIT 1000",
+ 'groups':"SELECT campaign.id, campaign.name, ad_group.id, ad_group.resource_name, ad_group.name, ad_group.status, ad_group.type, ad_group.cpc_bid_micros, ad_group.effective_cpc_bid_micros FROM ad_group WHERE campaign.status != REMOVED AND ad_group.status != REMOVED LIMIT 500",
+ 'keyword_config':"SELECT campaign.id, ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.negative, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.cpc_bid_micros, ad_group_criterion.effective_cpc_bid_micros FROM ad_group_criterion WHERE ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED AND ad_group.status != REMOVED AND campaign.status != REMOVED LIMIT 1000",
  'negatives':"SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion WHERE campaign_criterion.type = KEYWORD AND campaign_criterion.negative = TRUE AND campaign_criterion.status != REMOVED LIMIT 1000",
- 'ads':"SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE ad_group_ad.status != REMOVED AND ad_group_ad.ad.type = RESPONSIVE_SEARCH_AD LIMIT 500",
+ 'ads':"SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status, ad_group_ad.policy_summary.policy_topic_entries FROM ad_group_ad WHERE ad_group_ad.status != REMOVED AND ad_group_ad.ad.type = RESPONSIVE_SEARCH_AD LIMIT 500",
  'locations':"SELECT campaign.id, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type = LOCATION AND campaign_criterion.status != REMOVED LIMIT 500",
  'goals':"SELECT campaign_conversion_goal.campaign, campaign_conversion_goal.category, campaign_conversion_goal.origin, campaign_conversion_goal.biddable FROM campaign_conversion_goal LIMIT 500",
  'assets':"SELECT campaign.id, campaign_asset.field_type, campaign_asset.status, asset.id, asset.name FROM campaign_asset WHERE campaign_asset.status != REMOVED LIMIT 500",
@@ -27,7 +29,7 @@ def date_window(days,offset=0):
     return (end-timedelta(days=days-1)).isoformat(),end.isoformat()
 
 CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
-                       'negatives','ads','ad_performance','locations','goals','assets',
+                       'negatives','shared_negatives','ads','ad_performance','locations','goals','assets',
                        'goal_config','device','daily','conversion_breakdown'}
 
 def _scope_campaign(c,kind,query,campaign_id):
@@ -62,8 +64,18 @@ def _normalize_live_goals(kind,rows):
     return result
 
 def read(c,kind,days=30,offset=0,*,campaign_id=None):
+    if kind=='shared_negatives':
+        if campaign_id is not None and (not isinstance(campaign_id,str) or not re.fullmatch(r'[0-9]{1,20}',campaign_id)):
+            raise e.Problem('ID de campaña inválido.')
+        rows=kg.read_shared(c)['entries']
+        return [r for r in rows if campaign_id is None or r['campaign_id'] in ('*',campaign_id)]
     if kind in QUERY:
         rows=e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
+        if kind=='ads':
+            for row in rows:
+                policy=row.get('adGroupAd',{}).get('policySummary',{})
+                if isinstance(policy.get('policyTopicEntries'),list):
+                    policy['policyTopicEntries']=[{key:x[key] for key in ('topic','type','constraints') if key in x} for x in policy['policyTopicEntries'] if isinstance(x,dict)]
         return _normalize_live_goals(kind,rows)
     if kind in ('account','conversions','geo'):
         if campaign_id is not None:raise e.Problem('Este informe no admite filtro por campaña.')
@@ -176,6 +188,8 @@ def action_plan(c,p):
         if not isinstance(a,dict):raise e.Problem('Acción inválida.')
         t=a.get('type');reason=e.txt(a.get('reason'),800,'Justificación')
         r={'type':t,'reason':reason}
+        if t in sa.TARGETS:
+            out.append(sa.normalize(c,a,r,resource));continue
         if t in ('pause_campaign','enable_campaign','disable_partners','reduce_budget','increase_budget','change_bidding','add_negative'):
             r['target']=resource(c,a.get('target'),'campaigns')
         elif t in ('pause_keyword','add_keyword','add_rsa','pause_ad'):
@@ -198,12 +212,13 @@ def action_plan(c,p):
             r['headlines']=e.strings(a.get('headlines'),3,15,30,'Titulares')
             r['descriptions']=e.strings(a.get('descriptions'),2,4,90,'Descripciones')
         out.append(r)
-    keys=[(a['type'],a['target'],a.get('text','').casefold(),a.get('match','')) for a in out]
+    keys=[(a['type'],a['target'],a.get('text',a.get('name','')).casefold(),a.get('match','')) for a in out]
     if len(set(keys))!=len(keys):raise e.Problem('Operaciones duplicadas.')
     for target in {a['target'] for a in out}:
         types={a['type'] for a in out if a['target']==target}
-        if {'pause_campaign','enable_campaign'}<=types or {'increase_budget','reduce_budget'}<=types:raise e.Problem('Acciones incompatibles.')
-    if any(a['type'] in ('increase_budget','enable_campaign','change_bidding') for a in out) and len(out)!=1:raise e.Problem('Activación, aumento y puja requieren planes independientes.')
+        if {'pause_ad_group','enable_ad_group'}<=types or {'pause_keyword','enable_keyword'}<=types or {'pause_ad','enable_ad'}<=types or {'pause_campaign','enable_campaign'}<=types or {'increase_budget','reduce_budget'}<=types:raise e.Problem('Acciones incompatibles.')
+    if any(a['type'] in ({'increase_budget','enable_campaign','change_bidding'}|sa.SINGLE_ACTION) for a in out) and len(out)!=1:raise e.Problem('Activación, aumento y puja requieren planes independientes.')
+    if any(a['type']=='add_group_negative' for a in out) and len(out)!=1:raise e.Problem('Negativa de grupo requiere una propuesta independiente.')
     return {'title':e.txt(p.get('title'),120,'Título'),'objective':e.txt(p.get('objective'),800,'Objetivo'),'evaluation':e.txt(p.get('evaluation'),800,'Evaluación'),'actions':out}
 
 def inventory(c):
@@ -221,7 +236,8 @@ def build(c,p,inv):
     kws={r['adGroupCriterion']['resourceName']:r for r in inv['keyword_config']}
     ads={r['adGroupAd']['resourceName']:r for r in inv['ads']}
     byid={str(r['campaign']['id']):r for r in inv['campaign_config']}
-    ops=[];diff=[];target_snap=[]
+    ops=[];diff=[];target_snap=[];warnings=[]
+    if 'shared_negatives' in inv:target_snap.append(inv['shared_negatives'])
     exposure=None
     if any(a['type'] in ('increase_budget','enable_campaign','change_bidding') for a in p['actions']):
         exposure=budget_check(c,inv,p['actions'])
@@ -232,12 +248,21 @@ def build(c,p,inv):
         ops.append({t+'Operation':obj})
     for a in p['actions']:
         t=a['type'];target=a['target']
-        row=(cams if t in ('pause_campaign','enable_campaign','disable_partners','reduce_budget','increase_budget','change_bidding','add_negative') else groups if t in ('add_keyword','add_rsa') else kws if t=='pause_keyword' else ads).get(target)
+        new_index={'campaigns':cams,'adGroups':groups,'adGroupCriteria':kws,'adGroupAds':ads}
+        row=(new_index[sa.TARGETS[t]] if t in sa.TARGETS else cams if t in ('pause_campaign','enable_campaign','disable_partners','reduce_budget','increase_budget','change_bidding','add_negative') else groups if t in ('add_keyword','add_rsa') else kws if t=='pause_keyword' else ads).get(target)
         if not row:raise e.Problem('Recurso no existe en inventario actual: '+target)
         cid=str(row['campaign']['id']);cam=byid.get(cid)
         if not cam or cam['campaign'].get('advertisingChannelType')!='SEARCH':raise e.Problem('Solo se modifican campañas Search en esta versión.')
         target_snap.append(row);target_snap.append(cam)
-        if t=='pause_campaign':
+        notes=[]
+        def keyword_check(kind,key,gid,cid):
+            target_snap.extend(r for k in ('keyword_config','negatives') for r in inv[k] if str(r['campaign']['id'])==cid)
+            notes.extend(kg.check(inv,kind,key,gid,cid))
+        if t in sa.TARGETS:
+            if cam['campaign'].get('status')=='ENABLED' and t in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}):
+                exposure=budget_check(c,inv,[])
+            before,after=sa.make(c,a,row,cam,inv,target_snap,op,budget_check=budget_check,measurement_ready=mg.ready,keyword_check=keyword_check)
+        elif t=='pause_campaign':
             if row['campaign'].get('status')!='ENABLED':raise e.Problem('Campaña no habilitada.')
             op('campaign','update',{'resourceName':target,'status':'PAUSED'},'status');before='ENABLED';after='PAUSED'
         elif t=='enable_campaign':
@@ -246,8 +271,16 @@ def build(c,p,inv):
             ready_groups={str(r['adGroup']['id']) for r in inv['groups'] if str(r['campaign']['id'])==cid and r['adGroup'].get('status')=='ENABLED'}
             ready_ads={str(r['adGroup']['id']) for r in inv['ads'] if str(r['campaign']['id'])==cid and r['adGroupAd'].get('status')=='ENABLED' and r['adGroupAd'].get('policySummary',{}).get('approvalStatus')=='APPROVED'}
             ready_keywords={str(r['adGroup']['id']) for r in inv['keyword_config'] if str(r['campaign']['id'])==cid and r['adGroupCriterion'].get('status')=='ENABLED' and not r['adGroupCriterion'].get('negative')}
+            if any(str(r['campaign']['id'])==cid and str(r['adGroup']['id']) in ready_groups and r['adGroupAd'].get('status')=='ENABLED' and r['adGroupAd'].get('policySummary',{}).get('approvalStatus')!='APPROVED' for r in inv['ads']):raise e.Problem('Hay RSA habilitados sin aprobación plena; revisar políticas antes de activar automáticamente.')
             if not ready_groups or not ready_groups<=ready_ads & ready_keywords:raise e.Problem('Todos los grupos habilitados necesitan RSA aprobado y keyword positiva habilitada.')
             target_snap.extend(r for k in ('groups','ads','keyword_config') for r in inv[k] if str(r['campaign']['id'])==cid)
+            for kw in inv['keyword_config']:
+                if str(kw['campaign']['id'])==cid and str(kw['adGroup']['id']) in ready_groups and kw['adGroupCriterion'].get('status')=='ENABLED' and not kw['adGroupCriterion'].get('negative'):
+                    keyword_check('enable_keyword',kw['adGroupCriterion']['keyword'],str(kw['adGroup']['id']),cid)
+                    if row['campaign'].get('biddingStrategyType')=='MANUAL_CPC':
+                        bid=sa.amount(kw['adGroupCriterion'].get('effectiveCpcBidMicros'))
+                        if bid<=0 or bid>sa.amount(row['campaignBudget'].get('amountMicros')):raise e.Problem('CPC efectivo de keyword fuera de límites o desconocido.')
+
             op('campaign','update',{'resourceName':target,'status':'ENABLED'},'status');before='PAUSED';after='ENABLED'
         elif t=='change_bidding':
             if not profile(c)['verified_measurement']:raise e.Problem('Medición de leads no verificada.')
@@ -287,37 +320,23 @@ def build(c,p,inv):
             target_snap.extend(siblings);op('adGroupAd','update',{'resourceName':target,'status':'PAUSED'},'status');before='ENABLED';after='PAUSED'
         elif t in ('add_keyword','add_negative'):
             key={'text':a['text'],'matchType':a['match']}
-            related=[r for r in inv['keyword_config'] if str(r['campaign']['id'])==cid]
-            neg=[r for r in inv['negatives'] if str(r['campaign']['id'])==cid]
-            target_snap.extend(related+neg)
-            def same(k):return k.get('text','').casefold()==a['text'].casefold()
-            def blocks(negative,positive):
-                n=negative.get('text','').casefold().split();pos=positive.get('text','').casefold().split()
-                if not n:return False
-                mt=negative.get('matchType')
-                return (n==pos if mt=='EXACT' else set(n)<=set(pos) if mt=='BROAD' else any(pos[i:i+len(n)]==n for i in range(len(pos))))
-            if t=='add_negative':
-                if any(same(r['campaignCriterion']['keyword']) for r in neg):raise e.Problem('Negativa ya existe.')
-                if any(not r['adGroupCriterion'].get('negative') and blocks(key,r['adGroupCriterion'].get('keyword',{})) for r in related):raise e.Problem('Negativa en conflicto con keyword positiva de campaña.')
-                op('campaignCriterion','create',{'campaign':target,'negative':True,'keyword':key})
-            else:
-                gid=str(row['adGroup']['id'])
-                if any(str(r['adGroup']['id'])==gid and not r['adGroupCriterion'].get('negative') and same(r['adGroupCriterion']['keyword']) and r['adGroupCriterion']['keyword'].get('matchType')==a['match'] for r in related):raise e.Problem('Keyword ya existe en grupo.')
-                if any(blocks(r['campaignCriterion']['keyword'],key) for r in neg) or any(r['adGroupCriterion'].get('negative') and str(r['adGroup']['id'])==gid and blocks(r['adGroupCriterion']['keyword'],key) for r in related):raise e.Problem('Keyword bloqueada por negativa existente.')
-                # New keywords remain paused until deliberately activated outside MVP.
-                op('adGroupCriterion','create',{'adGroup':target,'status':'PAUSED','keyword':key})
+            gid=str(row.get('adGroup',{}).get('id',''))
+            keyword_check(t,key,gid,cid)
+            if t=='add_negative':op('campaignCriterion','create',{'campaign':target,'negative':True,'keyword':key})
+            else:op('adGroupCriterion','create',{'adGroup':target,'status':'PAUSED','keyword':key})
             before='No existe';after=key
         else:
             gid=str(row['adGroup']['id']);siblings=[r for r in inv['ads'] if str(r['adGroup']['id'])==gid];target_snap.extend(siblings)
-            if len(siblings)>=3:raise e.Problem('Grupo ya tiene 3 RSA no retirados; revisar antes de añadir.')
+            if len(siblings)+sum(1 for other in p['actions'] if other['type']=='add_rsa' and other['target']==target)>3:raise e.Problem('Grupo ya tiene 3 RSA no retirados; revisar antes de añadir.')
             ad={'finalUrls':[a['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in a['headlines']],'descriptions':[{'text':x} for x in a['descriptions']]}}
             op('adGroupAd','create',{'adGroup':target,'status':'PAUSED','ad':ad});before='No existe';after=ad
-        diff.append({'action':t,'campaign_id':cid,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
+        if notes:warnings.extend(notes)
+        diff.append({'campaign_status':cam['campaign'].get('status'),'warnings':list(dict.fromkeys(notes)),'action':t,'campaign_id':cid,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
     # Detect opposing proposed positive and negative keywords in same campaign conservatively.
-    if any(a['type']=='add_negative' for a in p['actions']) and any(a['type']=='add_keyword' for a in p['actions']):raise e.Problem('Separa altas de positivas y negativas en lotes distintos.')
+    if any(a['type'] in ('add_negative','add_group_negative') for a in p['actions']) and any(a['type']=='add_keyword' for a in p['actions']):raise e.Problem('Separa altas de positivas y negativas en lotes distintos.')
     # Stable canonical fingerprint from actual state, account and operations, not metrics.
     stamp=hashlib.sha256(json.dumps({'customer':e.customer(c),'rows':sorted(json.dumps(x,sort_keys=True,ensure_ascii=False) for x in target_snap),'ops':ops,'exposure':exposure},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-    return {'operations':ops,'diff':diff,'fingerprint':stamp,'exposure':exposure}
+    return {'operations':ops,'diff':diff,'fingerprint':stamp,'exposure':exposure,'warnings':list(dict.fromkeys(warnings))}
 def autonomous_preflight(c,p,grant,inv):
     """Fail closed: only a specifically delegated campaign/action; no budget mutation."""
     p=action_plan(c,p)
@@ -380,16 +399,47 @@ def autonomous_preflight(c,p,grant,inv):
 def validate(c,p):
     for url in {x['landing'] for x in p.get('actions',[]) if x.get('type')=='add_rsa'}:
         if check_landing(c,url)['status']!=200:raise e.Problem('Landing RSA final no disponible.')
-    a=build(c,p,inventory(c))
+    inv=inventory(c)
+    if any(x['type'] in sa.KEYWORD_TYPES for x in p.get('actions',[])):inv['shared_negatives']=kg.read_shared(c)
+    a=build(c,p,inv)
+    live_urls=set()
+    for action in p.get('actions',[]):
+        if action['type']=='enable_ad':
+            matched=[r['adGroupAd'] for r in inv['ads'] if r['adGroupAd']['resourceName']==action['target']]
+        elif action['type']=='enable_ad_group':
+            gid=action['target'].rsplit('/',1)[-1]
+            matched=[r['adGroupAd'] for r in inv['ads'] if str(r['adGroup']['id'])==gid and r['adGroupAd'].get('status')=='ENABLED']
+        else:continue
+        if not matched or any(not ad.get('ad',{}).get('finalUrls') for ad in matched):raise e.Problem('Landing RSA no verificada.')
+        live_urls.update(url for ad in matched for url in ad['ad']['finalUrls'])
+    if len(live_urls)>20:raise e.Problem('Demasiadas landings en una activación de grupo; revisa destinos.')
+    for url in live_urls:
+        if check_landing(c,url)['status']!=200:raise e.Problem('Landing RSA final no disponible.')
     e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':True})
     return a
-def execute(c,p,stamp,*,budget_consent=False):
+def execute(c,p,stamp,*,budget_consent=False,reviewed_diff=False):
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     if any(x['type']=='increase_budget' for x in p.get('actions',[])) and budget_consent is not True:raise e.Problem('Aumento de presupuesto exige consentimiento explícito.')
+    if any(x['type'] in sa.DIFF_REQUIRED for x in p.get('actions',[])) and reviewed_diff is not True:raise e.Problem('Revisión y consentimiento explícito del diff Search requeridos.')
     a=validate(c,p)
     if a['fingerprint']!=stamp:raise e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')
     for action in p.get('actions',[]):
         if action['type'] in ('enable_campaign','change_bidding'):mg.check(c,action['target'],read)
+        elif action['type'] in (sa.ENABLE_TYPES|{'set_group_cpc','set_keyword_cpc'}):
+            reviewed=next(d for d in a['diff'] if d['target']==action['target'])
+            cid=reviewed['campaign_id']
+            rows=read(c,'campaign_config',campaign_id=cid)
+            if len(rows)!=1 or rows[0]['campaign'].get('status')!=reviewed['campaign_status']:raise e.Problem('Estado de campaña cambió después de la validación; vuelve a validar.')
+            if rows[0]['campaign'].get('status')=='ENABLED':
+                mg.check(c,'customers/'+e.customer(c)+'/campaigns/'+cid,read)
+                cam=rows[0]['campaign']
+                if action['type'] in sa.ENABLE_TYPES:
+                    locations=read(c,'locations',campaign_id=cid)
+                    actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if not r['campaignCriterion'].get('negative')}
+                    if len(locations)>=500 or not actual or not actual<=set(map(str,c.get('geo_ids',[]))) or cam.get('geoTargetTypeSetting',{}).get('positiveGeoTargetType')!='PRESENCE':raise e.Problem('Ubicaciones positivas no autorizadas o no verificables.')
+                    net=cam.get('networkSettings',{})
+                    if net.get('targetGoogleSearch') is not True or any(net.get(k) for k in ('targetSearchNetwork','targetPartnerSearchNetwork','targetContentNetwork')):raise e.Problem('Red Search principal exclusiva no verificada.')
+            elif rows[0]['campaign'].get('status')!='PAUSED':raise e.Problem('Estado de campaña no verificable.')
     account=e.report(c,'account')
     if len(account)!=1 or str(account[0].get('customer',{}).get('id'))!=e.customer(c) or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     return e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':False,'responseContentType':'MUTABLE_RESOURCE'})
@@ -405,8 +455,16 @@ def verify(c,p,response):
     results=response.get('mutateOperationResponses',[])
     for i,a in enumerate(p['actions']):
         t=a['type'];target=a['target'];item=indexed.get(target,{})
-        if t in ('pause_campaign','pause_keyword','pause_ad'):ok=item.get('status')=='PAUSED'
-        elif t=='enable_campaign':ok=item.get('status')=='ENABLED'
+        if t in ('pause_campaign','pause_keyword','pause_ad','pause_ad_group'):ok=item.get('status')=='PAUSED'
+        elif t in ('enable_campaign','enable_ad_group','enable_keyword','enable_ad'):
+            ok=item.get('status')=='ENABLED'
+            if t=='enable_ad' and ok:
+                row=next((x for x in inv['ads'] if x['adGroupAd'].get('resourceName')==target),{})
+                cam=next((x['campaign'] for x in inv['campaign_config'] if str(x['campaign']['id'])==str(row.get('campaign',{}).get('id'))),{})
+                try:sa.policy_check(item,cam.get('status')=='PAUSED')
+                except e.Problem:ok=False
+        elif t=='set_manual_cpc':ok=item.get('biddingStrategyType')=='MANUAL_CPC' and item.get('status')=='PAUSED'
+        elif t in ('set_group_cpc','set_keyword_cpc'):ok=str(item.get('cpcBidMicros'))==sa.micros(a['cpc_eur'])
         elif t=='change_bidding':
             ok=item.get('biddingStrategyType')==a['strategy']
             if a['strategy']=='TARGET_CPA':ok=ok and str(item.get('targetCpa',{}).get('targetCpaMicros'))==str(int(Decimal(a['target_cpa'])*1000000))
@@ -418,6 +476,11 @@ def verify(c,p,response):
             if t in ('reduce_budget','increase_budget'):
                 budget=next((r.get('campaignBudget',{}) for r in inv['campaign_config'] if r['campaign'].get('resourceName')==target),{})
                 ok=bool(item) and rn==budget.get('resourceName') and Decimal(item.get('amountMicros','-1'))==Decimal(a['daily_eur'])*1000000
+            elif t=='create_ad_group':
+                row=next((r for r in inv['groups'] if r['adGroup'].get('resourceName')==rn),{})
+                ok=bool(row and rn and rn.startswith('customers/'+e.customer(c)+'/adGroups/')) and str(row.get('campaign',{}).get('id'))==target.rsplit('/',1)[-1] and item.get('name')==a['name'] and item.get('status')=='PAUSED' and item.get('type')=='SEARCH_STANDARD' and ('cpc_eur' not in a or str(item.get('cpcBidMicros'))==sa.micros(a['cpc_eur']))
+            elif t=='add_group_negative':
+                ok=bool(item and rn and rn.startswith(target.replace('/adGroups/','/adGroupCriteria/')+'~')) and item.get('negative') is True and kg.same(item.get('keyword'),{'text':a['text'],'matchType':a['match']})
             elif t=='add_rsa':
                 ad=item.get('ad',{});rsa=ad.get('responsiveSearchAd',{})
                 group_prefix=target.replace('/adGroups/','/adGroupAds/')+'~'

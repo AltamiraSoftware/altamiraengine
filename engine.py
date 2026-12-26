@@ -191,9 +191,20 @@ def validate_plan(c,p):
             if not isinstance(item,dict) or item.get('match') not in ('EXACT','PHRASE'):raise Problem('Solo EXACT y PHRASE.')
             k.append({'text':txt(item.get('text'),80,'Keyword'),'match':item['match']})
         if len({(i['text'].casefold(),i['match']) for i in k})!=len(k):raise Problem('Keywords duplicadas.')
-        normalized.append({'name':txt(g.get('name'),100,'Grupo'),'keywords':k,'headlines':strings(g.get('headlines'),3,15,30,'Titulares'),'descriptions':strings(g.get('descriptions'),2,4,90,'Descripciones')})
+        item={'name':txt(g.get('name'),100,'Grupo'),'keywords':k,'headlines':strings(g.get('headlines'),3,15,30,'Titulares'),'descriptions':strings(g.get('descriptions'),2,4,90,'Descripciones')}
+        if 'landing' in g:
+            group_url=txt(g['landing'],500,'Landing de grupo')
+            parsed=urllib.parse.urlsplit(group_url)
+            if parsed.scheme!='https' or parsed.hostname not in {domain,'www.'+domain} or parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
+                raise Problem('Landing de grupo HTTPS del dominio autorizado, sin parámetros ni fragmentos.')
+            item['landing']=group_url
+        normalized.append(item)
     if len({x['name'].casefold() for x in normalized})!=len(normalized):raise Problem('Grupos duplicados.')
-    return {'name':txt(p.get('name'),100,'Campaña'),'monthly_budget':str(monthly),'daily_budget':str(daily),'max_cpc':str(bid),'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':strings(p.get('negatives',[]),0,100,80,'Negativas'),'groups':normalized}
+    negatives=strings(p.get('negatives',[]),0,100,80,'Negativas')
+    from keyword_guard import blocks
+    if any(blocks({'text':negative,'matchType':'PHRASE'},{'text':kw['text'],'matchType':kw['match']}) for negative in negatives for group in normalized for kw in group['keywords']):
+        raise Problem('Conflicto léxico entre negativa y keyword positiva del borrador.')
+    return {'name':txt(p.get('name'),100,'Campaña'),'monthly_budget':str(monthly),'daily_budget':str(daily),'max_cpc':str(bid),'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':negatives,'groups':normalized}
 
 def operations(c,p):
     p=validate_plan(c,p); base='customers/'+customer(c); budget=base+'/campaignBudgets/-1'; campaign=base+'/campaigns/-2'
@@ -207,7 +218,7 @@ def operations(c,p):
         group=base+'/adGroups/-'+str(i)
         ops.append(op('adGroup',{'resourceName':group,'campaign':campaign,'name':g['name'],'status':'ENABLED','type':'SEARCH_STANDARD','cpcBidMicros':micros(p['max_cpc'])}))
         for k in g['keywords']:ops.append(op('adGroupCriterion',{'adGroup':group,'status':'ENABLED','keyword':{'text':k['text'],'matchType':k['match']}}))
-        ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[p['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
+        ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[g.get('landing',p['landing'])],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
     return ops
 
 def validate_remote(c,p):
@@ -329,7 +340,7 @@ def tool(name,description,props,required):
 TOOLS=[
  tool('read_research','Lee el estudio local de keywords importado por el usuario para este cliente, hasta 150 filas.',{},[]),
  tool('read_ads','Consulta datos agregados reales de la cuenta actual. No modifica nada.',{'kind':{'type':'string','enum':['campaigns','keywords','conversions','account','inventory','geo']},'days':{'type':'integer','minimum':1,'maximum':90}},['kind','days']),
- tool('prepare_campaign','Prepara un borrador local de campaña Search pausada; no crea recursos Google Ads.',{'plan':{'type':'object','properties':{'name':{'type':'string'},'monthly_budget':{'type':'number'},'max_cpc':{'type':'number'},'landing':{'type':'string'},'geo_ids':{'type':'array','items':{'type':'string'}},'negatives':{'type':'array','items':{'type':'string'}},'groups':{'type':'array','items':{'type':'object','properties':{'name':{'type':'string'},'keywords':{'type':'array','items':{'type':'object','properties':{'text':{'type':'string'},'match':{'type':'string','enum':['EXACT','PHRASE']}},'required':['text','match'],'additionalProperties':False}},'headlines':{'type':'array','items':{'type':'string'}},'descriptions':{'type':'array','items':{'type':'string'}}},'required':['name','keywords','headlines','descriptions'],'additionalProperties':False}}},'required':['name','monthly_budget','max_cpc','landing','geo_ids','negatives','groups'],'additionalProperties':False}},['plan'])
+ tool('prepare_campaign','Prepara un borrador local de campaña Search pausada; no crea recursos Google Ads.',{'plan':{'type':'object','properties':{'name':{'type':'string'},'monthly_budget':{'type':'number'},'max_cpc':{'type':'number'},'landing':{'type':'string'},'geo_ids':{'type':'array','items':{'type':'string'}},'negatives':{'type':'array','items':{'type':'string'}},'groups':{'type':'array','items':{'type':'object','properties':{'name':{'type':'string'},'landing':{'type':'string'},'keywords':{'type':'array','items':{'type':'object','properties':{'text':{'type':'string'},'match':{'type':'string','enum':['EXACT','PHRASE']}},'required':['text','match'],'additionalProperties':False}},'headlines':{'type':'array','items':{'type':'string'}},'descriptions':{'type':'array','items':{'type':'string'}}},'required':['name','keywords','headlines','descriptions'],'additionalProperties':False}}},'required':['name','monthly_budget','max_cpc','landing','geo_ids','negatives','groups'],'additionalProperties':False}},['plan'])
 ]
 def chat(c,messages,save_plan):
     from context_service import outbound_messages, sanitize
