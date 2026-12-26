@@ -279,3 +279,23 @@ solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
 - Validar en cuenta de prueba o borrador comercial real, inicialmente
   validateOnly. No crear negativas ficticias para probar (no hay eliminación
   en el motor). La elegibilidad limitada requiere revisión humana en Google.
+
+
+## H-13 — espacio del cliente
+
+- El panel Contexto y la pestaña seleccionada se cargan al entrar/actualizar.
+  Seguimiento (cohortes, aprendizaje, SEO/CRO, revisiones) no consulta sus
+  endpoints de panel hasta abrirlo; la memoria y archivos cargan al seleccionarlos.
+  Las peticiones concurrentes del mismo panel comparten promesa; invalidar
+  mientras carga no refresca una pestaña oculta hasta solicitarla. La protección
+  por cliente y generación sigue activa.
+- Pendientes equivale a DRAFT, VALIDATED, VALIDATING y REVIEW_REQUIRED de la
+  cuenta vigente. No cuenta registros históricos sin cuenta ni estados finales.
+  Se puede cambiar a Todas para recuperar resultados y evidencias guardados.
+- El formulario guiado ofrece CPC individual, grupo nuevo, estados y negativa
+  de grupo, y URL específica por grupo para campaña nueva. La validación y la
+  autorización permanecen exclusivamente en backend.
+- Pruebas de VM/Node sobre carga perezosa, invalidación concurrente y campos;
+  smoke Playwright ampliado para navegador real. En este entorno el wrapper
+  Chromium está instalado pero falta su ejecutable, por lo que dicho smoke
+  queda pendiente del piloto.

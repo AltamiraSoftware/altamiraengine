@@ -121,6 +121,17 @@ class ProposalTests(unittest.TestCase):
                 self.assertEqual(item['title'], '  Exacto Á € / 123  ')
                 self.assertEqual(item['confirmation'], item['title'])
 
+    def test_pending_filter_only_current_account_and_unresolved_states(self):
+        for status in ('DRAFT','VALIDATING','REVIEW_REQUIRED','VERIFIED','SUPERSEDED','FAILED'):
+            self.insert('fixture-'+status,status=status)
+        self.insert('legacy-pending',account=None,status='DRAFT')
+        self.insert('foreign-pending',account='9999999999',status='DRAFT')
+        result=self.service.list({'status':'PENDING','limit':20})
+        self.assertEqual({x['id'] for x in result['items']},{'alpha-plan','alpha-work','fixture-DRAFT','fixture-VALIDATING','fixture-REVIEW_REQUIRED'})
+        self.assertEqual(result['total'],5)
+        self.accounts['ALPHA_ADS_CUSTOMER_ID']=''
+        self.assertEqual(self.service.list({'status':'PENDING'})['total'],0)
+
     def test_account_switch_existing_service(self):
         self.insert('other', account='9999999999')
         self.assertEqual(self.service.list()['total'], 2)

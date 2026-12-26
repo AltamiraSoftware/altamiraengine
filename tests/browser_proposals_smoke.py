@@ -33,9 +33,13 @@ def main():
             browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda error: errors.append(str(error)))
+            requests=[]
+            page.on('request',lambda req: requests.append(req.url))
             page.goto(f'http://127.0.0.1:{fixture.port}/')
             page.locator('#prompt').wait_for()
             expect(page.locator('#mode')).to_contain_text('Solo lectura')
+            expect(page.locator('#send')).to_be_enabled()
+            assert not any('/api/business?' in url or '/api/reviews?' in url for url in requests), requests
 
             # Emergency stop is visible even in read-only mode; explicit rearm.
             page.locator('#runtime-stop').click()
@@ -75,6 +79,7 @@ def main():
             proposal = page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')
             expect(proposal).to_contain_text('DRAFT')
             expect(proposal.locator('.chat-run')).to_be_disabled()
+            expect(page.locator('#count')).to_have_text('1')
             status, records = fixture.req('/api/proposals?client=daniela')
             assert status == 200 and records['total'] == 1, records
             ident = records['items'][0]['id']
@@ -117,12 +122,14 @@ def main():
             form.locator('[name="monthly_budget"]').fill('60')
             form.locator('[name="max_cpc"]').fill('1')
             form.locator('[name="group_name"]').fill('Grupo de prueba')
+            form.locator('[name="group_landing"]').fill('https://'+fixture.clients[0]['domain']+'/servicio')
             form.locator('[name="keywords"]').fill('servicio de prueba')
             form.locator('[name="headlines"]').fill('Servicio de prueba\nConsulta información\nSolicita disponibilidad')
             form.locator('[name="descriptions"]').fill('Información del servicio de prueba.\nConsulta la disponibilidad del servicio de prueba.')
             form.get_by_role('button', name='Guardar propuesta', exact=True).click()
             expect(page.locator('#task-list .proposal-card')).to_contain_text('Fixture campaña guiada')
             expect(page.locator('#task-list .proposal-card')).to_contain_text('Titulares')
+            expect(page.locator('#task-list .proposal-card')).to_contain_text('/servicio')
             status, saved = fixture.req('/api/proposals?client=daniela&kind=plans')
             assert status == 200 and saved['total'] == 1, saved
             plan_id = saved['items'][0]['id']

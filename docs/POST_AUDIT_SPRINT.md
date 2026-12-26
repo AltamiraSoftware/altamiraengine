@@ -70,7 +70,12 @@ a main antes de verificar.
   Pendiente comprobar GAQL y cobertura efectiva en cuenta real.
 - H-10: evitar lecturas y validaciones duplicadas conservando recaptura
   inmediatamente anterior a escritura, huella y verificación posterior.
-- H-13: carga perezosa, contador de pendientes y flujo de aprobación en chat.
+- H-13 (implementado; pendiente smoke de navegador real): carga de pestañas
+  a demanda con invalidación tras un turno/actualización, deduplicación de
+  lecturas concurrentes, filtro Pendientes por cuenta y contador coherente
+  de DRAFT/VALIDATED/VALIDATING/REVIEW_REQUIRED, formularios guiados para
+  las nuevas acciones Search y URL por grupo; tras ejecución ver resultado
+  guardado. Historial y datos no se eliminan.
 - H-15/H-23: minimizar retención de datos y respaldo de configuración local
   sin secretos; antes de escalar, comprobar tratamiento de información
   sanitaria y restauración en entorno separado.

@@ -40,7 +40,7 @@ const fmt=x=>new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(x);
 function err(el,e){el.innerHTML='<div class="error">'+esc(e.message)+'</div>'}
 function on(id,fn){const el=$('#'+id);if(el)el.addEventListener('click',fn)}
 async function run(btn,fn){btn.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{btn.disabled=false}}
-async function count(){try{const id=current;const p=await api('/api/proposals?client='+encodeURIComponent(id)+'&limit=1');if(id===current)$('#count').textContent=p.total||''}catch{}}
+async function count(){const id=current,mine=seq;try{const p=await api('/api/proposals?client='+encodeURIComponent(id)+'&status=PENDING&limit=1');if(id===current&&mine===seq){$('#count').textContent=p.total||'';const tab=$('#count-actions');if(tab)tab.textContent=p.total?' '+p.total:''}}catch{if(id===current&&mine===seq)$('#count').textContent=''}}
 function refreshHeader(){ const frozen=boot.runtime?.frozen===true;$('#mode').textContent=frozen?'Escrituras bloqueadas':boot.write?'Escritura autorizable':'Solo lectura';$('#mode').className='pill'+(boot.write||frozen?' warn':'');const stop=$('#runtime-stop');stop.textContent=frozen?'Rearmar escrituras':'Parada de emergencia';stop.classList.toggle('frozen',frozen);stop.disabled=false;$('#crumb').textContent=labels[page];document.querySelectorAll('#nav button').forEach(x=>{const active=x.dataset.page===page;x.classList.toggle('active',active);if(active){x.setAttribute('aria-current','page');const group=x.closest('details');if(group)group.open=true}else x.removeAttribute('aria-current')});}
 function go(p){page=p;seq++;refreshHeader();count();render()}
 async function overview(){
@@ -75,11 +75,12 @@ function renderProposals(host,items,cid,mine,reload){
    // Read the exact target back before presenting a successful local transition.
    await api('/api/proposals/get?'+new URLSearchParams({client:cid,id:rec.id,kind:rec.kind}));
    if(mine!==seq||cid!==current)return;
-   notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+done.status);await reload();
+   if(action!=='validate'&&host.id==='chatApprovals'&&$('#proposal-status')?.value==='PENDING'&&!['DRAFT','VALIDATED','VALIDATING','REVIEW_REQUIRED'].includes(done.status))$('#proposal-status').value='';
+   count();notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+done.status);await reload();
   }catch(e){
    if(mine!==seq||cid!==current)return;
    // Any action can leave uncertain state: refresh the record after an error, never repeat the operation.
-   try{await reload()}catch{}
+   try{await reload();count()}catch{}
    if(mine!==seq||cid!==current)return;
    const card=host.querySelectorAll('.proposal-card')[Number(b.dataset.i)]||host;
    card.insertAdjacentHTML('beforeend',AltamiraView.error('Propuesta '+rec.title+' · '+(rec.payload.actions?.[0]?.target||rec.payload.landing||rec.id)+': '+e.message));
@@ -185,16 +186,18 @@ async function assistant(){
  ['Memoria estratégica','Revisa mis objetivos, decisiones y experimentos vigentes. Contrástalos con los resultados guardados e indica qué aprendizaje conviene registrar.']
  ];
  content.innerHTML='<div class="workspace-head"><div><h1>Asistente de marketing</h1><p>'+esc(c().name)+' · '+esc(c().domain)+'</p></div><div class="workspace-status"><span class="chip">'+esc(boot.ai?(boot.ai_provider?.provider||'IA')+(boot.ai_provider?.tools?' · herramientas':' · solo texto'):'IA sin configurar')+'</span><span class="chip">'+esc(c().automation_measurement_ready?'Medición declarada para automatización':c().measurement_declared_by_operator?'Reconfirmar acciones Ads':'Medición pendiente')+'</span><button type="button" class="secondary" id="workspace-refresh">Actualizar contexto</button></div></div>'+
- '<div class="workspace-layout"><section class="card chat workspace-chat"><div class="chat-top"><div><strong>Conversación</strong><small>'+esc(boot.model||'Modelo sin configurar')+'</small></div><button type="button" class="secondary" id="clearchat">Limpiar chat</button></div><div id="messages" class="messages" role="log" aria-live="polite"><div class="empty">Recuperando conversación…</div></div><div class="quick-prompts" aria-label="Consultas sugeridas">'+suggestions.map(([label,prompt])=>'<button type="button" class="secondary suggestion" data-prompt="'+esc(prompt)+'">'+esc(label)+'</button>').join('')+'</div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="Analiza, planifica o propón cambios…" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send" disabled>Enviar ↗</button></form><div class="composer-tools"><button type="button" id="openfiles" class="secondary">＋ Archivos</button><details class="execution-option"><summary>Opciones de ejecución</summary><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar propuestas elegibles de la siguiente petición. Sin aumentos; activación y puja requieren delegación.</label></details><small>Sin datos clínicos ni secretos.</small></div><div id="chat-state" class="chat-state" role="status"></div></section>'+
+ '<div class="workspace-layout"><section class="card chat workspace-chat"><div class="chat-top"><div><strong>Conversación</strong><small>'+esc(boot.model||'Modelo sin configurar')+'</small></div><button type="button" class="secondary" id="clearchat">Limpiar chat</button></div><div id="messages" class="messages" role="log" aria-live="polite"><div class="empty">Recuperando conversación…</div></div><div class="quick-prompts" aria-label="Consultas sugeridas">'+suggestions.map(([label,prompt])=>'<button type="button" class="secondary suggestion" data-prompt="'+esc(prompt)+'">'+esc(label)+'</button>').join('')+'</div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="Analiza, planifica o propón cambios…" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send" disabled>Enviar ↗</button></form><div class="composer-tools"><button type="button" id="openfiles" class="secondary">＋ Archivos</button><details class="execution-option"><summary>Opciones de ejecución</summary><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar propuestas elegibles de la siguiente petición. Sin aumentos ni cambios con diff obligatorio; activación de campaña y puja delegada requieren autorización específica.</label></details><small>Sin datos clínicos ni secretos.</small></div><div id="chat-state" class="chat-state" role="status"></div></section>'+
  '<aside class="card workspace-panel"><div class="panel-top"><h2>Espacio del cliente</h2><nav class="workspace-tabs" role="tablist" aria-label="Contexto y acciones">'+Object.entries(workspaceTabs).map(([key,label])=>'<button type="button" role="tab" id="tab-'+key+'" data-panel="'+key+'" aria-controls="panel-'+key+'" aria-selected="false">'+label+'<small class="tab-count" id="count-'+key+'"></small></button>').join('')+'</nav></div>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-context" aria-labelledby="tab-context"><div id="context-summary"></div><div class="row chat-tools"><label>Periodo<select id="chat-diagnostic-days"><option>7</option><option selected>30</option><option>90</option></select></label>'+button('Ejecutar diagnóstico','chat-diagnose','secondary')+'</div><div id="shared-context"><p class="muted">Recuperando evidencia local…</p></div></section>'+
- '<section class="workspace-pane" role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden><div class="section-head"><h2>Propuestas de Ads</h2>'+button('Nueva propuesta','chat-create','secondary')+'</div><p class="muted">Valida y aprueba el cambio exacto. Los aumentos necesitan consentimiento específico.</p><label class="proposal-filter">Estado <select id="proposal-status"><option value="">Todas</option><option value="DRAFT">Borradores</option><option value="VALIDATED">Validadas</option><option value="REVIEW_REQUIRED">Requieren revisión</option><option value="VERIFIED">Verificadas</option></select></label><div id="chat-editor"></div><div id="chatApprovals"></div><div id="chat-measurement"></div><button type="button" class="secondary" id="chatplans">Abrir todas las tareas</button></section>'+
+ '<section class="workspace-pane" role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden><div class="section-head"><h2>Propuestas de Ads</h2>'+button('Nueva propuesta','chat-create','secondary')+'</div><p class="muted">Valida y aprueba el cambio exacto. Los aumentos necesitan consentimiento específico.</p><label class="proposal-filter">Estado <select id="proposal-status"><option value="PENDING" selected>Pendientes</option><option value="">Todas</option><option value="DRAFT">Borradores</option><option value="VALIDATED">Validadas</option><option value="REVIEW_REQUIRED">Requieren revisión</option><option value="VERIFIED">Verificadas</option></select></label><div id="chat-editor"></div><div id="chatApprovals"></div><div id="chat-measurement"></div><button type="button" class="secondary" id="chatplans">Abrir todas las tareas</button></section>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-memory" aria-labelledby="tab-memory" hidden><div id="workspace-memory"><p class="muted">Recuperando memoria local…</p></div></section>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden><div id="workspace-documents"></div><div class="section"><h3>Investigación de palabras clave</h3><div id="research-meta" class="muted"></div><label class="upload-label">CSV, TSV o JSON<input id="chatfile" type="file" multiple accept=".csv,.tsv,.json,text/csv,text/tab-separated-values,application/json"></label><button type="button" class="secondary" id="chatimport">Incorporar estudios</button><p class="muted" id="attachstatus">Las filas se añaden al estudio normalizado local.</p></div></section>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-follow" aria-labelledby="tab-follow" hidden><div id="workspace-business"></div><div id="workspace-sources"></div><div id="workspace-experiments"></div><div id="workspace-knowledge"></div><div id="workspace-learning"></div><div id="workspace-cro"></div><div id="workspace-seo"></div><div id="workspace-follow"></div><div class="row section">'+button('Configurar revisiones','openreviews','secondary')+button('Auditar medición','openmeasurement','secondary')+'</div></section></aside></div>';
  const el=$('#messages'),form=$('#chatForm'),prompt=$('#prompt'),send=$('#send'),state=$('#chat-state');
  let historyReady=false,recoveryChecked=false;
- const panel=(name,focus=false)=>{if(!valid()||!workspaceTabs[name])return;selectedPanel.set(cid,name);for(const key of Object.keys(workspaceTabs)){const active=key===name;$('#panel-'+key).hidden=!active;const tab=$('#tab-'+key);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus()}};
+ let panelsReady=false;
+ const panels=AltamiraView.lazyPanels(loadPanel,valid);
+ const panel=(name,focus=false)=>{if(!valid()||!workspaceTabs[name])return;selectedPanel.set(cid,name);for(const key of Object.keys(workspaceTabs)){const active=key===name;$('#panel-'+key).hidden=!active;const tab=$('#tab-'+key);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus()}if(panelsReady)void panels.show(name)};
  panel(selectedPanel.get(cid)||'context');content.querySelectorAll('[data-panel]').forEach(b=>{b.onclick=()=>panel(b.dataset.panel);b.onkeydown=ev=>{const keys=Object.keys(workspaceTabs),i=keys.indexOf(b.dataset.panel);let j;if(ev.key==='ArrowRight')j=(i+1)%keys.length;else if(ev.key==='ArrowLeft')j=(i+keys.length-1)%keys.length;else if(ev.key==='Home')j=0;else if(ev.key==='End')j=keys.length-1;else return;ev.preventDefault();panel(keys[j],true)}});
  prompt.value=draftMessages.get(cid)||'';prompt.oninput=()=>draftMessages.set(cid,prompt.value);
  content.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{prompt.value=b.dataset.prompt;draftMessages.set(cid,prompt.value);prompt.focus()});
@@ -214,7 +217,7 @@ async function assistant(){
   try{
    const ctx=await api('/api/context?client='+encodeURIComponent(cid));if(!valid())return;
    const d=ctx.latest_diagnosis,m=d?.current||{},pending=ctx.pending_proposals.total;
-   $('#count-actions').textContent=pending?' '+pending:'';
+   $('#count-actions').textContent=pending?' '+pending:'';$('#count').textContent=pending||'';
    $('#context-summary').innerHTML='<div class="mini-stats"><div><small>Propuestas pendientes</small><strong>'+esc(pending)+'</strong></div><div><small>Último diagnóstico</small><strong>'+esc(d?.period?.[1]||'—')+'</strong></div></div>'+(d?'<div class="source-period">Diagnóstico guardado · '+esc(d.period?.join(' → ')||'Sin periodo')+'</div><div class="mini-stats"><div><small>Clics</small><strong>'+esc(m.clicks??'—')+'</strong></div><div><small>Conversiones Ads</small><strong>'+esc(m.conversions??'—')+'</strong></div></div>':'<p class="muted">Sin diagnóstico guardado. Ejecuta uno para que el asistente disponga de evidencia.</p>');
    $('#research-meta').textContent=ctx.research.available?ctx.research.rows+' filas normalizadas · '+(ctx.research.modified_at||'Fecha desconocida'):'Sin estudio importado.';
    const host=$('#shared-context');
@@ -231,9 +234,19 @@ async function assistant(){
    host.innerHTML='<h3>Revisiones programadas</h3><p class="muted">'+(r.schedule.enabled?'Activas · cada '+esc(r.schedule.interval_days)+' día(s)':'Desactivadas')+'</p><p>Próxima: '+esc(r.schedule.next_due||'—')+'</p>'+(latest?'<h3>Última revisión</h3><p>'+esc(latest.status)+' · '+esc(latest.started)+'</p>'+(mon?.flags||[]).map(f=>'<p class="warning">'+esc(f.message)+'</p>').join(''):'<p class="muted">Aún no hay resultados guardados.</p>')+'<p class="muted">El servidor local debe permanecer encendido.</p>';
   }catch(e){if(valid())err(host,e)}
  }
+ async function loadPanel(name){
+  if(!valid())return;
+  if(name==='context')return refreshContext();
+  if(name==='actions')return Promise.allSettled([chatApprovals(cid,mine),measurementCards($('#chat-measurement'),cid,mine,true)]);
+  if(name==='files')return workspaceDocuments(cid,mine);
+  if(name==='memory')return workspaceMemory(cid,mine);
+  if(name==='follow')return Promise.allSettled([workspaceLearning(cid,mine,refreshContext),workspaceSEO(cid,mine,refreshContext),workspaceCRO(cid,mine,refreshContext),workspaceBusiness(cid,mine,refreshContext),workspaceSources(cid,mine,refreshContext),workspaceExperiments(cid,mine,refreshContext),workspaceKnowledge(cid,mine,refreshContext),refreshFollow()]);
+ }
  async function refreshPanels(){
   if(!valid())return;
-  await Promise.allSettled([refreshContext(),chatApprovals(cid,mine),measurementCards($('#chat-measurement'),cid,mine,true),workspaceDocuments(cid,mine),workspaceMemory(cid,mine),workspaceLearning(cid,mine,refreshContext),workspaceSEO(cid,mine,refreshContext),workspaceCRO(cid,mine,refreshContext),workspaceBusiness(cid,mine,refreshContext),workspaceSources(cid,mine,refreshContext),workspaceExperiments(cid,mine,refreshContext),workspaceKnowledge(cid,mine,refreshContext),refreshFollow()]);
+  panelsReady=true;panels.invalidate(Object.keys(workspaceTabs));
+  const active=selectedPanel.get(cid)||'context';
+  await Promise.allSettled([...new Set(['context',active])].map(name=>panels.show(name)));
  }
  on('workspace-refresh',ev=>run(ev.currentTarget,async()=>{await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid()){try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job));busy();notify('Contexto local actualizado')}catch(e){notify(e.message,true)}}}));
  on('chat-diagnose',ev=>run(ev.currentTarget,async()=>{
@@ -255,11 +268,11 @@ async function assistant(){
   if(activeChats.has(cid))return;const token={};activeChats.set(cid,token);busy();draw();
   try{const job=await jobPromise;const result=await waitChatJob(cid,job);
    if(result.memory_changes?.length)selectedPanel.set(cid,'memory');
-   if(result.changes?.length||result.plans?.length||result.measurement_changes?.length){selectedPanel.set(cid,'actions');if(valid())$('#proposal-status').value='';}
+   if(result.changes?.length||result.plans?.length||result.measurement_changes?.length){selectedPanel.set(cid,'actions');if(valid())$('#proposal-status').value=result.autonomous?.length?'':'PENDING';}
   }catch(e){if(current===cid&&page==='assistant')notify(e.message,true)}
   finally{
    if(activeChats.get(cid)===token)activeChats.delete(cid);
-   if(current===cid&&page==='assistant'){if(valid()){busy();panel(selectedPanel.get(cid)||'context');await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid())busy()}else go('assistant')}
+   if(current===cid&&page==='assistant'){if(valid()){busy();panelsReady=false;panel(selectedPanel.get(cid)||'context');await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid())busy()}else go('assistant')}
   }
  }
  form.onsubmit=ev=>{

@@ -100,9 +100,14 @@ class ProposalService:
                        + ' WHERE client=?')
                 if kind == 'work':
                     sql += " AND kind='optimization'"
-                if 'status' in args:
-                    sql += ' AND status=?'
-                params = (self.c['id'], args['status']) if 'status' in args else (self.c['id'],)
+                params=(self.c['id'],)
+                if args.get('status')=='PENDING':
+                    from context_service import PENDING
+                    sql+=' AND status IN ('+','.join('?' for _ in PENDING)+')'
+                    params+=tuple(PENDING)
+                elif 'status' in args:
+                    sql+=' AND status=?'
+                    params+=(args['status'],)
                 for row in connection.execute(sql, params):
                     payload = _json(row['payload'], {})
                     if not isinstance(payload, dict):
@@ -111,6 +116,8 @@ class ProposalService:
                     legacy = not account
                     if account and account != customer:
                         continue
+                    if legacy and args.get('status')=='PENDING':
+                        legacy_excluded+=1;continue
                     if legacy and customer and not args.get('include_legacy', False):
                         legacy_excluded += 1
                         continue

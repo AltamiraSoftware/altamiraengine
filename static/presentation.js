@@ -193,5 +193,27 @@
     }
     return out;
   }
-  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText});
+  // Per-workspace lazy load with shared in-flight promises and revision
+  // counters: a refresh during a request queues one fresh read, never a write.
+  function lazyPanels(load, valid) {
+    const versions=new Map(), ready=new Map(), pending=new Map();
+    const version=k=>versions.get(k)||0;
+    async function show(k) {
+      if(!valid() || ready.get(k)===version(k))return;
+      if(pending.has(k)) {
+        try{await pending.get(k)}catch(_){}
+        if(valid() && ready.get(k)!==version(k))return show(k);
+        return;
+      }
+      const v=version(k);
+      const job=Promise.resolve().then(()=>valid()&&load(k));
+      pending.set(k,job);
+      try { await job; if(valid())ready.set(k,v); }
+      catch (_) { if(valid())ready.set(k,v); } // panel renderer shows its error; refresh retries
+      finally { if(pending.get(k)===job)pending.delete(k); }
+    }
+    function invalidate(keys) { for(const k of keys)versions.set(k,version(k)+1); }
+    return Object.freeze({show,invalidate});
+  }
+  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText,lazyPanels});
 });

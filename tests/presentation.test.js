@@ -139,3 +139,54 @@ test('new CPC and serving actions have human diff review, never a shortcut', () 
     assert.match(main(html),/Requiere revisar el diff/);
   }
 });
+test('workspace loads only displayed panels and deduplicates reads', async () => {
+  const calls=[];let release;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(k==='actions'&&calls.filter(x=>x===k).length===1)return new Promise(r=>release=r)},()=>true);
+  await loader.show('context');
+  assert.deepEqual(calls,['context']);
+  const a=loader.show('actions'), b=loader.show('actions');
+  await Promise.resolve();
+  assert.deepEqual(calls,['context','actions']);
+  release();await Promise.all([a,b]);
+  await loader.show('actions');
+  assert.deepEqual(calls,['context','actions']);
+  loader.invalidate(['context','actions','memory']);
+  await loader.show('context');
+  assert.deepEqual(calls,['context','actions','context']);
+  await loader.show('memory');
+  assert.deepEqual(calls,['context','actions','context','memory']);
+});
+test('refresh during an in-flight load schedules exactly one fresh requested read', async () => {
+  const calls=[];let release;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(calls.length===1)return new Promise(r=>release=r)},()=>true);
+  const old=loader.show('context');await Promise.resolve();
+  loader.invalidate(['context']);
+  const refresh=loader.show('context'), duplicate=loader.show('context');
+  release();await Promise.all([old,refresh,duplicate]);
+  assert.deepEqual(calls,['context','context']);
+});
+test('invalidated hidden panels do not reload until displayed again', async () => {
+  const calls=[];let release,valid=true;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(calls.length===1)return new Promise(r=>release=r)},()=>valid);
+  const old=loader.show('follow');await Promise.resolve();
+  loader.invalidate(['follow']);release();await old;
+  assert.deepEqual(calls,['follow']);
+  valid=false;await loader.show('follow');
+  assert.deepEqual(calls,['follow']);
+});
+test('guided Search editor emits CPC and group landing without requiring JSON', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('actionFields()',context),/set_keyword_cpc/);
+  assert.match(vm.runInContext('groupFields()',context),/group_landing/);
+  const elem=(values,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(values,key)?{value:values[key]}:null},querySelectorAll:selector=>children[selector]||[]});
+  const action=elem({type:'set_group_cpc',target:'customers/1111111111/adGroups/12',reason:'Revisión',cpc_eur:'0.80'});
+  context.form=elem({title:'CPC',objective:'Ajustar',evaluation:'Comparar'},{'.task-action':[action]});
+  const p=vm.runInContext('collectProposal(form,"work")',context);
+  assert.equal(p.actions[0].cpc_eur,'0.80');
+  const group=elem({group_name:'Grupo',group_landing:'https://example.com/servicio',keywords:'fisio',match:'EXACT',headlines:'Uno\nDos\nTres',descriptions:'Primera\nSegunda'});
+  context.form=elem({name:'Search',monthly_budget:'60',max_cpc:'0.50',landing:'https://example.com/',geo_ids:'1',negatives:''},{'.task-group':[group]});
+  const campaign=vm.runInContext('collectProposal(form,"plans")',context);
+  assert.equal(campaign.groups[0].landing,'https://example.com/servicio');
+});
