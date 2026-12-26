@@ -89,6 +89,42 @@ def split_metrics(rows, campaign_id, periods, approved=None):
     return {key: o.metrics([{'metrics': x} for x in data]) if data else None for key, data in result.items()}
 
 
+def aggregate_metrics(rows, campaign_id):
+    """Only assert zeros after Google returns the matching aggregate resource."""
+    if not rows:
+        return None
+    if len(rows) != 1 or str(rows[0].get('campaign', {}).get('id')) != campaign_id:
+        raise ValueError('Agregado de campaña no verificable.')
+    metrics = rows[0].get('metrics', {})
+    fields = ('impressions', 'clicks', 'costMicros', 'conversions', 'allConversions')
+    return o.metrics([{'metrics': {name: numeric(metrics.get(name, 0)) for name in fields}}])
+
+
+def delivery_summary(rows, campaign_id):
+    counts, reasons = Counter(), Counter()
+    seen, campaign_signals = set(), set()
+    for row in rows:
+        campaign, group = row['campaign'], row['adGroup']
+        group_id = str(group.get('id', ''))
+        status = group.get('status')
+        if (str(campaign.get('id')) != campaign_id or not re.fullmatch(r'[0-9]{1,20}', group_id)
+                or group_id in seen or status not in ('ENABLED', 'PAUSED')):
+            raise ValueError('Inventario de grupos sin identidad o estado verificables.')
+        seen.add(group_id)
+        counts[status] += 1
+        primary_status = enum(campaign.get('primaryStatus'))
+        campaign_reasons = tuple(sorted({enum(value) for value in campaign.get('primaryStatusReasons', [])}))
+        campaign_signals.add((primary_status, campaign_reasons))
+        if status == 'ENABLED':
+            reasons.update({enum(value) for value in group.get('primaryStatusReasons', [])})
+    if len(campaign_signals) > 1:
+        raise ValueError('Estado de entrega de campaña inconsistente en la captura.')
+    signal, campaign_reasons = next(iter(campaign_signals), ('UNKNOWN', ()))
+    return {'groups_enabled': counts['ENABLED'], 'groups_paused': counts['PAUSED'],
+            'campaign_primary_status': signal, 'campaign_primary_reasons': list(campaign_reasons),
+            'enabled_group_reasons': dict(reasons.most_common(5))}
+
+
 def changes(rows, base, valid_scope, start, end):
     selected, seen = [], set()
     for row in rows:
@@ -214,6 +250,29 @@ def review(c, campaign_id, days=12, *, db=None, at=None):
     where = f" WHERE campaign.id = {campaign_id} AND segments.date BETWEEN '{start}' AND '{end}'"
     perf = fetch('performance', f"SELECT campaign.id, segments.date, {o.M} FROM campaign{where} LIMIT {LIMIT}",
                  lambda rows: split_metrics(rows, campaign_id, periods))
+    # GAQL suppresses rows with all zero metrics when date is selected.
+    # A missing daily row is not a recorded zero. Try the same window without
+    # a date dimension and only count exact, validated aggregate rows.
+    performance_origin = {}
+    if sources['performance']['status'] == 'read_ok':
+        for name, (window_start, window_end) in periods.items():
+            if perf[name] is not None:
+                performance_origin[name] = 'daily'
+                continue
+            query = (f"SELECT campaign.id, {o.M} FROM campaign WHERE campaign.id = {campaign_id}"
+                     f" AND segments.date BETWEEN '{window_start}' AND '{window_end}' LIMIT 2")
+            perf[name] = fetch('aggregate_' + name, query, lambda rows: aggregate_metrics(rows, campaign_id), cap=2)
+            if perf[name] is not None:
+                performance_origin[name] = 'aggregate'
+    delivery = fetch(
+        'delivery',
+        "SELECT campaign.id, campaign.primary_status, campaign.primary_status_reasons,"
+        " ad_group.id, ad_group.status, ad_group.primary_status_reasons FROM ad_group"
+        f" WHERE campaign.id = {campaign_id} AND ad_group.status IN (ENABLED, PAUSED) LIMIT {LIMIT}",
+        lambda rows: delivery_summary(rows, campaign_id),
+    )
+    if sources['delivery']['status'] != 'read_ok':
+        delivery = None
     recommendations = fetch('recommendations', RECOMMENDATIONS, lambda rows: recommendation_rows(rows, target, budget_ref, base))
     history_start = datetime.combine(now.date() - timedelta(days=29), datetime.min.time())
     until = now.replace(microsecond=0)
@@ -230,14 +289,17 @@ def review(c, campaign_id, days=12, *, db=None, at=None):
         sources['budget_history'] = {'status': 'budget_unconfirmed'}
 
     approved = []
+    measurement_reason = 'profile_not_declared' if c.get('verified_measurement') is not True else 'profile_binding_invalid'
     if o.mg.ready(c):
+        measurement_reason = 'live_goals_require_review'
         try:
             def read_goals(client, kind):
                 return o.read(client, kind, campaign_id=campaign_id if kind != 'account_goals' else None)
             approved = o.mg.check(c, target, read_goals)['approved_actions']
         except e.Problem:
             pass
-    sources['measurement'] = {'status': 'goals_verified' if approved else 'requires_review'}
+    sources['measurement'] = ({'status': 'goals_verified'} if approved else
+                              {'status': 'requires_review', 'reason': measurement_reason})
     leads = None
     if approved:
         values = ', '.join(f"'{x}'" for x in o.mg.resources(approved))
@@ -262,11 +324,24 @@ def review(c, campaign_id, days=12, *, db=None, at=None):
     timeline = sorted(events.values(), key=lambda x: x['at'], reverse=True)
     in_windows = [x for x in timeline if x['at'][:10] >= periods['previous'][0]]
     since_cutoff = [x for x in timeline if x['at'][:10] > periods['current'][1]]
+    current = (perf or {}).get('current')
+    previous = (perf or {}).get('previous')
+    no_current_traffic = current is None or not current['impressions']
     blockers = []
-    if sources['recommendations']['status'] != 'read_ok':
-        blockers.append('La captura de sugerencias de Google está incompleta. Revisa también la cuenta en Ads.')
+    if campaign['status'] != 'ENABLED':
+        blockers.append('La campaña está pausada. Confirma la intención operativa antes de preparar una activación.')
+    elif delivery is not None and not delivery['groups_enabled']:
+        blockers.append('La campaña está habilitada y no tiene grupos habilitados en la captura actual. Confirma si la pausa de los grupos es intencionada.')
+    elif delivery is not None and delivery['campaign_primary_status'] in ('NOT_ELIGIBLE', 'MISCONFIGURED', 'PENDING', 'PAUSED', 'ENDED', 'REMOVED'):
+        blockers.append('Revisa el estado de publicación y los motivos que devuelve Google antes de tocar pujas o presupuesto.')
+    elif no_current_traffic:
+        blockers.append('Comprueba la entrega actual de los grupos y la elegibilidad de sus anuncios antes de plantear un ensayo.')
+    if sources['delivery']['status'] != 'read_ok':
+        blockers.append('La lectura de entrega y grupos está incompleta.')
     if not approved:
         blockers.append('Verifica el envío real y las acciones primarias de lead antes de evaluar pujas.')
+    if sources['recommendations']['status'] != 'read_ok':
+        blockers.append('La captura de sugerencias de Google está incompleta. Revisa también la cuenta en Ads.')
     if any(sources[name]['status'] != 'read_ok' for name in ('performance', 'campaign_history', 'budget_history')):
         blockers.append('Completa rendimiento e historial antes de interpretar el antes/después.')
     if periods['previous'][0] < history_start.date().isoformat():
@@ -274,18 +349,20 @@ def review(c, campaign_id, days=12, *, db=None, at=None):
     if since_cutoff:
         blockers.append('Espera al cierre de un periodo medido tras los cambios recientes.')
     elif in_windows:
-        blockers.append('Hay cambios durante la comparación. Contrasta sus hipótesis con un ensayo controlado.')
+        blockers.append('Hay cambios dentro de las ventanas; la comparación no aísla sus efectos.')
     if db is not None and sources['local_experiments']['status'] != 'read_ok':
         blockers.append('No se pudo verificar si existe un experimento protegido.')
     if in_experiment:
         blockers.append('Existe un experimento protegido. Evita cambios paralelos en esta campaña.')
-    if campaign['status'] != 'ENABLED':
-        blockers.append('La campaña está pausada. Los resultados históricos no justifican reactivarla.')
-    current = (perf or {}).get('current')
-    enough_clicks = bool(current and current['clicks'] >= min_clicks)
-    enough_leads = bool(leads and all(x is not None and x >= 10 for x in leads.values()))
-    if not (enough_clicks and enough_leads):
-        blockers.append(f'Muestra insuficiente para comparar conversiones: referencia de {min_clicks} clics actuales y 10 leads Ads verificados por periodo.')
+    if current is None or previous is None:
+        blockers.append('Faltan métricas de uno o ambos periodos; el volumen no se puede evaluar.')
+    elif not no_current_traffic:
+        if current['clicks'] < min_clicks:
+            blockers.append(f"Muestra de clics por debajo de la referencia: {current['clicks']} de {min_clicks}.")
+        if approved and (leads is None or any(x is None for x in leads.values())):
+            blockers.append('Faltan datos de leads verificados para comparar los periodos.')
+        elif approved and any(x < 10 for x in leads.values()):
+            blockers.append('Menos de 10 conversiones Ads de acciones de lead verificadas en al menos un periodo.')
     classified = []
     for item in recommendations or []:
         decision, reason = decide(item['type'], blockers)
@@ -320,7 +397,8 @@ def review(c, campaign_id, days=12, *, db=None, at=None):
         'periods': periods, 'conversion_lag_days': lag,
         'budget': {'resource': budget_ref, 'avg_daily': float(daily) if daily is not None else None,
                    'monthly_cap': c.get('monthly_cap'), 'shared': budget.get('explicitlyShared')},
-        'sources': sources, 'performance': perf, 'approved_lead_conversions_ads': leads,
+        'sources': sources, 'performance': perf, 'performance_origin': performance_origin,
+        'delivery': delivery, 'approved_lead_conversions_ads': leads,
         'approved_lead_efficiency': efficiency, 'approved_lead_actions': approved,
         'history': {'from': history_start.date().isoformat(), 'events_in_capture': len(timeline),
                     'events_since_comparison_end': len(since_cutoff), 'recent': timeline[:8]},
@@ -338,17 +416,43 @@ def render(result):
     budget = result['budget']
     if budget['avg_daily'] is not None:
         lines.append(f"Presupuesto medio diario configurado: {budget['avg_daily']:.2f} {result['currency']}.")
+    delivery = result.get('delivery')
+    if delivery is not None:
+        status = delivery['campaign_primary_status']
+        detail = f" Estado de publicación de Google: {status}." if status != 'UNKNOWN' else ''
+        lines.append(f"Grupos ahora: {delivery['groups_enabled']} habilitados y {delivery['groups_paused']} pausados.{detail}")
+        if delivery['campaign_primary_reasons']:
+            lines.append('Motivos de publicación: ' + ', '.join(delivery['campaign_primary_reasons']) + '.')
+        if delivery['enabled_group_reasons']:
+            lines.append('Motivos en grupos habilitados: ' + ', '.join(delivery['enabled_group_reasons']) + '.')
     for name, label in (('current', 'Actual'), ('previous', 'Anterior')):
         start, end = result['periods'][name]
         metrics = (result['performance'] or {}).get(name)
         leads = (result['approved_lead_conversions_ads'] or {}).get(name)
-        figures = f"{metrics['clicks']} clics · {metrics['cost']:.2f} {result['currency']} · {metrics['conversions']:g} conversiones Ads" if metrics else 'sin filas de rendimiento verificables'
+        if metrics is not None:
+            figures = (f"{metrics['impressions']} impresiones · {metrics['clicks']} clics · "
+                       f"{metrics['cost']:.2f} {result['currency']} · {metrics['conversions']:g} conversiones Ads")
+            if result.get('performance_origin', {}).get(name) == 'aggregate':
+                figures += ' (agregado de campaña)'
+        elif result['sources']['performance']['status'] == 'read_ok':
+            aggregate = result['sources'].get('aggregate_' + name, {})
+            figures = ('Google Ads no devolvió filas diarias ni agregadas' if aggregate.get('status') == 'read_ok'
+                       else 'sin filas diarias; agregado no disponible')
+        else:
+            figures = 'consulta de rendimiento no disponible'
         lead_status = f'{leads:g}' if leads is not None else 'sin dato confirmado'
         efficiency = result['approved_lead_efficiency'].get(name, {})
         cpa = efficiency.get('cost_per_approved_lead')
         extra = f" · coste por lead Ads {cpa:.2f} {result['currency']}" if cpa is not None else ''
         lines.append(f"- **{label} ({start} a {end}):** {figures}. Leads Ads de acciones verificadas: {lead_status}{extra}.")
     lines += ['', '#### Decisiones', *('- ' + x for x in result['plan']['blockers'])]
+    measurement = result['sources']['measurement'].get('reason')
+    if measurement == 'profile_not_declared':
+        lines.append('Medición: las acciones de lead todavía no se han certificado en el perfil del cliente.')
+    elif measurement == 'profile_binding_invalid':
+        lines.append('Medición: la certificación guardada requiere reconfirmación con la configuración actual del cliente.')
+    elif measurement == 'live_goals_require_review':
+        lines.append('Medición: no se pudo confirmar en vivo la correspondencia entre objetivos de puja y acciones certificadas.')
     recommendations = result['recommendations']
     if recommendations['items']:
         lines.extend(f"- **{x['type']} · {x['decision'].replace('_', ' ').lower()}:** {x['reason']}" for x in recommendations['items'][:5])
@@ -361,10 +465,13 @@ def render(result):
     lines.extend(f"- {x['at']} · {x['resource_type']} · {x['operation']}" + (f" · {', '.join(x['fields'][:4])}" if x['fields'] else '') for x in history['recent'][:4])
     labels = {'recommendations': 'recomendaciones', 'campaign_history': 'historial de campaña',
               'budget_history': 'historial de presupuesto', 'performance': 'rendimiento',
-              'approved_lead_metrics': 'leads de Ads', 'local_experiments': 'experimentos locales'}
+              'approved_lead_metrics': 'leads de Ads', 'local_experiments': 'experimentos locales',
+              'delivery': 'entrega y grupos', 'aggregate_current': 'agregado actual', 'aggregate_previous': 'agregado anterior'}
     partial = [labels.get(name, name) for name, row in result['sources'].items()
                if row['status'] not in ('read_ok', 'goals_verified', 'requires_review')]
     if partial:
         lines.append('Fuentes incompletas: ' + ', '.join(partial) + '.')
-    lines += ['', result['plan']['next_step'], result['limitations'], 'Revisión de solo lectura.']
+    if result['plan']['next_step'] not in result['plan']['blockers']:
+        lines += ['', result['plan']['next_step']]
+    lines += ['', result['limitations'], 'Revisión de solo lectura.']
     return '\n'.join(lines)

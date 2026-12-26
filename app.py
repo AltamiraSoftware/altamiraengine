@@ -570,7 +570,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if not write_permitted:
                 result['answer']+='\n\nParada de emergencia activa o autorización invalidada durante el turno. No se han iniciado nuevas ejecuciones automáticas.'
-            if document_turn:
+            if document_turn and not read_only_turn:
                 result['answer']+='\n\nEsta consulta ha utilizado evidencia que exige revisión humana (incluido texto externo o histórico). Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
             if read_only_turn and not result.get('read_only'):
                 result['answer']+='\n\nTu solicitud de solo lectura bloquea la ejecución automática de cualquier propuesta de este turno.'

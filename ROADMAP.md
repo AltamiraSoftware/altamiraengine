@@ -293,3 +293,13 @@ más amplias.
   https://developers.google.com/google-ads/api/fields/v26/recommendation
   https://developers.google.com/google-ads/api/docs/change-event
   https://developers.google.com/google-ads/api/fields/v26/change_event
+
+### Ajuste tras la primera lectura real de Daniela
+
+La revisión de Search recibió cero filas diarias en las dos ventanas. La
+lectura agregada por campaña se usa como respaldo para distinguir ceros
+devueltos por Google, ventanas sin filas y fuentes con error. La revisión de
+entrega muestra por separado grupos habilitados y pausados, así como los
+motivos de publicación disponibles en Ads. El diagnóstico de medición precisa
+si falta certificación local o la comprobación en vivo. Las revisiones de solo
+lectura conservan la trazabilidad y omiten el aviso de propuestas.

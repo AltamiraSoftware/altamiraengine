@@ -91,6 +91,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(ep.review_sources([{'tool':'read_detail:campaign_config'},{'tool':'read_ads'}]),[])
         for name in ('get_cro_scan','get_seo_scan','get_diagnosis','read_gsc','capture_seo_scan','keyword_planner','future_tool'):
             self.assertEqual(ep.review_sources([{'tool':name,'status':'error'}]),[name])
+    def test_read_only_review_keeps_evidence_gate_without_proposal_footer(self):
+        fx=integration.ContextHTTP();fx.setUp();self.addCleanup(fx.tearDown)
+        result={'answer':'Revisión de solo lectura.', 'completion':'local', 'read_only':True,
+                'trace':[{'tool':'review_ads_optimization','status':'ok'}], 'plans':[], 'changes':[], 'audits':[]}
+        with patch.object(ai,'chat',return_value=result),patch.object(app,'auto_apply') as auto,patch.object(app,'execute_chat_drafts') as exe:
+            status,out=fx.req('/api/chat',{'message':'/revisar-ads 12','execute_validated':True})
+        self.assertEqual(status,200,out)
+        self.assertEqual(out['answer'],'Revisión de solo lectura.')
+        self.assertEqual(out['autonomous'],[])
+        auto.assert_not_called();exe.assert_not_called()
+
     def test_preloaded_context_preserves_counts_but_not_remote_error_prose(self):
         raw={'latest_diagnosis':{'id':'fixture','current':{'clicks':37},'errors':{'ads':'UNTRUSTED_REMINDER'}},'sources':[{'error':'UNTRUSTED_REMINDER'}]}
         out=ep.model_summary(raw)

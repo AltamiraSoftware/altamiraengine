@@ -53,6 +53,9 @@ class AdsOptimizationReviewTests(unittest.TestCase):
         self.own_events = []
         self.budget_events = []
         self.perf = [metric(CURRENT), metric(PREVIOUS)]
+        self.aggregate = {'current': [], 'previous': []}
+        self.groups = [{'campaign': {'id': CID, 'primaryStatus': 'ELIGIBLE'},
+                        'adGroup': {'id': '11', 'status': 'ENABLED', 'primaryStatusReasons': []}}]
         self.leads = [{**metric(day), 'segments':{'date':day, 'conversionAction':LEAD}, 'metrics':{'conversions':10}} for day in (CURRENT,PREVIOUS)]
         self.error_source = None
 
@@ -61,6 +64,11 @@ class AdsOptimizationReviewTests(unittest.TestCase):
         self.assertNotIn('old_resource', statement)
         self.assertNotIn('new_resource', statement)
         self.assertNotIn('user_email', statement)
+        if 'FROM ad_group WHERE' in statement:
+            return self.groups
+        if 'FROM campaign WHERE' in statement and 'segments.date,' not in statement:
+            self.assertNotIn('segments.date',statement.split(' FROM ')[0])
+            return self.aggregate['current' if "'2026-12-22'" in statement else 'previous']
         for marker, rows in (
             ('FROM recommendation', self.recs), ('change_event.campaign =', self.own_events),
             ('change_event.change_resource_type =', self.budget_events), ('segments.conversion_action IN', self.leads),
@@ -130,6 +138,43 @@ class AdsOptimizationReviewTests(unittest.TestCase):
         self.assertEqual(r['recommendations']['matches_in_capture'],review.LIMIT)
         self.assertLessEqual(len(r['recommendations']['items']),8)
         self.assertIn('Fuentes incompletas',review.render(r))
+
+    def test_no_daily_rows_uses_aggregate_and_checks_disabled_groups(self):
+        self.perf = []
+        self.aggregate['current'] = [{'campaign': {'id': CID}}]
+        self.groups = [
+            {'campaign': {'id': CID, 'primaryStatus':'NOT_ELIGIBLE', 'primaryStatusReasons':['HAS_ADGROUPS_PAUSED']},
+             'adGroup': {'id':'11', 'status':'PAUSED'}},
+            {'campaign': {'id': CID, 'primaryStatus':'NOT_ELIGIBLE', 'primaryStatusReasons':['HAS_ADGROUPS_PAUSED']},
+             'adGroup': {'id':'12', 'status':'PAUSED'}},
+        ]
+        r = self.capture()
+        self.assertEqual(r['sources']['performance']['rows'],0)
+        self.assertEqual(r['performance']['current']['impressions'],0)
+        self.assertEqual(r['performance_origin'],{'current':'aggregate'})
+        self.assertIsNone(r['performance']['previous'])
+        self.assertIsNone(r['approved_lead_conversions_ads'])
+        self.assertEqual(r['delivery']['groups_paused'],2)
+        self.assertIn('no tiene grupos habilitados',r['plan']['next_step'])
+        text = review.render(r)
+        self.assertIn('0 impresiones',text)
+        self.assertIn('no devolvió filas diarias ni agregadas',text)
+        self.assertIn('acciones de lead todavía no se han certificado',text)
+        self.assertNotIn('Muestra insuficiente',text)
+
+    def test_no_delivery_inventory_does_not_infer_pause_or_zeroes(self):
+        self.perf = []
+        self.groups = [{'campaign': {'id': 'otra'}, 'adGroup': {'id':'11','status':'PAUSED'}}]
+        self.aggregate['current'] = [{'campaign': {'id': 'otra'}, 'metrics': {}}]
+        r = self.capture()
+        self.assertEqual(r['sources']['delivery']['status'],'unavailable')
+        self.assertEqual(r['sources']['aggregate_current']['status'],'unavailable')
+        self.assertIsNone(r['delivery'])
+        self.assertIsNone(r['performance']['current'])
+        text = review.render(r)
+        self.assertNotIn('0 impresiones',text)
+        self.assertNotIn('no tiene grupos habilitados',text)
+        self.assertIn('agregado no disponible',text)
 
     def test_long_baseline_and_protected_experiment_limit_plan(self):
         with patch('experiments.blocked',return_value='draft-experiment'):
