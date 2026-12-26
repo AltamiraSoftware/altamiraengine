@@ -181,13 +181,13 @@ En Investigación, importa CSV o JSON con lista `keywords` (por ejemplo, un estu
 ## v3.2 — asistente como centro de operaciones
 
 - El panel arranca en el chat. Las consultas de capacidades se contestan localmente (sin coste de IA ni API Ads). Para auditorías profundas y revisión de anuncios se precargan datos específicos; máximo cinco lecturas dirigidas y cuatro rondas de herramientas por turno (una auditoría profunda contiene múltiples informes Ads). Las consultas idénticas se reutilizan. Las propuestas se guardan y muestran dentro del chat para validar y confirmar.
-- Se preservan los campos de razonamiento devueltos por OpenRouter solo durante el intercambio de herramientas, sin mostrarlos ni guardarlos. Las peticiones usan esfuerzo bajo, hasta 8.000 tokens de salida, contexto acotado y una síntesis nueva sin historial de llamadas. Si configuras `OPENROUTER_FALLBACK_MODEL` se puede hacer una síntesis adicional con ese modelo, con posibles costes; si sigue fallando, se muestran datos y propuestas locales. No se ejecutan cambios autónomos con respuesta incompleta. El modelo, proveedor y finish_reason se registran sin razonamiento privado.
+- Se preservan los metadatos de continuidad del protocolo devueltos por el proveedor (OpenRouter reasoning_details, firmas Gemini y reasoning_content compatible) únicamente dentro del mismo intercambio de herramientas, modelo y proveedor. No se muestran, guardan ni trasladan a una síntesis nueva. Los metadatos malformados, demasiado largos o incompatibles con la privacidad provocan una síntesis limpia y bloquean la ejecución automática. Las peticiones usan esfuerzo bajo, hasta 8.000 tokens de salida, contexto acotado y una síntesis nueva sin historial de llamadas. Si configuras `OPENROUTER_FALLBACK_MODEL` se puede hacer una síntesis adicional con ese modelo, con posibles costes; si sigue fallando, se muestran datos y propuestas locales. No se ejecutan cambios autónomos con respuesta incompleta. El modelo, proveedor y finish_reason se registran sin razonamiento privado.
 - Comandos exactos admitidos sin depender de IA: «pausa campaña NOMBRE», «activa campaña ID», «desactiva partners de NOMBRE». Se generan borradores para aprobación, nunca mutaciones directas.
 - Adjunta varios CSV, TSV o JSON desde el chat. Se detectan separadores, encabezados habituales en español/inglés y campos adicionales; las columnas desconocidas quedan como datos de contexto, no como keywords inventadas. La selección de archivos debe excluir datos personales o credenciales. Se conservan hasta 3.000 filas locales junto a las anteriores, con muestras acotadas para la IA.
 - Aprobación integrada: valida primero, comprueba los datos y escribe la confirmación exacta de la tarjeta. Aumentos exigen frase AUTORIZO AUMENTO y fingerprint. Nunca se eliminan recursos. Search exclusivamente.
 - Navegador optativo (Ubuntu): dentro de tu entorno Python instala `python3 -m pip install playwright` y `python3 -m playwright install chromium`, añade `ALLOW_BROWSER=true` a .env y reinicia. Si hace falta instalar dependencias del sistema, consulta la guía oficial de Playwright. Configura landings exactas en el perfil y pide «Navega mi landing ...». Chromium renderiza móvil sin reutilizar sesiones, con tráfico limitado a recursos HTTPS públicos del dominio autorizado mediante fetch interceptado; bloquea envíos, redirecciones externas y WebSockets. No accede a Google Ads web, no abre cuentas privadas, no envía formularios y no infiere Core Web Vitals. Los datos de página son evidencia no instrucciones. La Ads API sigue siendo el mecanismo de gestión.
 
-Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off` para omitirlo; de forma predeterminada es low.
+Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off` para omitirlo; de forma predeterminada es low. OpenRouter usa `require_parameters=true` cuando se envían herramientas (desactivar solo si se verifica un endpoint compatible mediante `OPENROUTER_REQUIRE_PARAMETERS=false`; ZDR/data_collection no cambian). El cambio en la huella de proveedor obliga a renovar el consentimiento de revisiones IA programadas.
 
 ## v3.3 — validación y ejecución desde el chat
 
@@ -222,3 +222,548 @@ ALLOW_ADS_WRITE=false python3 tests/browser_context_smoke.py
 El smoke usa SQLite temporal, perfiles ficticios, Ads/modelo simulados y Chromium real; no usa `ALLOW_BROWSER` ni cuentas privadas. Verifica diagnóstico desde pestaña, recuperación en chat, clic en evidencia/trazas, reload, cambio de cliente con petición pendiente y atribución explícita de un diagnóstico heredado mediante clic y confirmación. La suite también verifica persistencia abriendo la base fixture desde otro proceso Python, recuperación desde CLI y fallos de presentación posteriores a una ejecución simulada.
 
 Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas legibles dentro del chat. Streaming, trabajos en segundo plano, versionado de propuestas y unificación de políticas de ejecución pertenecen a fases posteriores; el chat conserva por ahora su lock síncrono.
+
+## Sprint de consolidación — 2026-12-21
+
+- El chat usa trabajos en segundo plano (`POST /api/chat/jobs`, consulta por ID con
+  `GET /api/chat/jobs`). Al recargar se recupera el trabajo pendiente. No se repiten
+  automáticamente operaciones después de errores o reinicios; consulta historial y
+  propuestas. La CLI y HTTP comparten el bloqueo de conversación por cliente.
+- En **Resumen → Comprobar conexiones** se prueban lecturas de Ads, GA4 Data, GA4
+  Admin, GTM y GSC para los IDs configurados. No se afirma que Explorer/Basic esté
+  verificado; compruébalo en Cloud Console. OpenRouter se verifica por configuración
+  y con un turno real, no se gasta crédito en el healthcheck.
+- En **Configuración** añade `GA4 Property ID`, `GTM Account ID`, `GTM Container ID`
+  (ID numérico distinto del identificador público GTM-XXXX), y propiedad GSC.
+  Habilita las APIs correspondientes en Google Cloud. Usa OAuth con
+  `analytics.readonly`, `tagmanager.readonly`, `webmasters.readonly` además de
+  `adwords`. Si el token no incluye el alcance, autoriza de nuevo en el cliente
+  OAuth correcto. No pegues secretos en el chat. La versión publicada GTM se
+  inventaría sin valores de variables, código ni parámetros; no se publica.
+- Puedes pedir al chat: «Audita la medición, eventos clave y GTM publicado» o
+  «Comprueba las conexiones configuradas y dime qué falta». Configuración no
+  equivale a aprobación ni prueba real de recepción. Cambiar IDs de medición
+  invalida la certificación de leads.
+- En una tarjeta de propuesta, **Editar borrador** crea una nueva revisión y
+  deja la anterior como `SUPERSEDED`. Conserva histórico y no transfiere
+  validación, fingerprint ni consentimiento. El backend controla autorización.
+  En la aprobación directa de una optimización debe enviarse el fingerprint
+  devuelto por la última validación; activación/puja requieren delegación y
+  preflight también desde la aprobación directa. Todo aumento requiere la
+  confirmación exacta posterior al diff. No se elimina ningún recurso.
+- CSV/JSON: más alias y mapeo explícito de columnas con
+  `column_map: {"keyword":"Mi columna","volume":"Volumen mensual"}` en la
+  solicitud de importación. Las columnas desconocidas quedan en local y no se
+  envían a OpenRouter automáticamente.
+- Las llamadas GTM y Keyword Planner disponen de límites locales compartidos
+  por archivo entre procesos. GA4 devuelve cuotas de propiedad. Solo lecturas
+  identificadas pueden reintentarse ante 429 transitorio; jamás se reintenta
+  automáticamente una mutación, publicación, llamada LLM o error ambiguo.
+  Las cifras locales no son la cuota real del proyecto Cloud.
+- Copia cifrada opcional (Python con `cryptography`, instalar en entorno local
+  con `python -m pip install cryptography` si falta):
+
+  ```bash
+  python backup.py create ~/altamira-backup.enc
+  python backup.py verify ~/altamira-backup.enc
+  ```
+
+  Copia SQLite consistente, AES-GCM y frase solicitada de forma interactiva.
+  No copia .env ni clientes locales, no restaura ni modifica la base activa.
+  La base en uso sigue siendo SQLite sin cifrado propio: protege la máquina
+  con cifrado de disco, permisos y copias externas seguras; no almacenes datos
+  clínicos ni identificadores personales de pacientes.
+
+Pruebas: `python -m unittest discover -s tests -q`; `node --test tests/presentation.test.js`.
+Para QA real del navegador instala Playwright y Chromium o indica
+`CHROMIUM_PATH=/ruta/al/binario` al ejecutar los dos smokes.
+
+### Medición avanzada, SEO/SEM y revisiones programadas
+
+- **Medición**: inventario GA4/GTM, versiones existentes y workspaces. Prepara
+  un evento clave a partir de un evento genérico de éxito observado en GA4
+  durante 30 días. Requiere `analytics.edit`, `ALLOW_MEASUREMENT_WRITE=true`,
+  revisión manual de recepción, consentimiento y deduplicación, y confirmación
+  exacta en la tarjeta. Registrar un evento clave no certifica una conversión.
+- **GTM**: compara la versión publicada y una versión existente. Solo admite
+  altas/cambios de tipos limitados de etiquetas y disparadores; rechaza
+  eliminaciones, código personalizado, variables o cambios no soportados.
+  Revisa los parámetros reales y Preview en GTM antes de confirmar. Requiere
+  `tagmanager.publish` además de lectura y `ALLOW_GTM_PUBLISH=true`.
+  No crea versiones desde workspaces (Google elimina el workspace al versionar).
+  Las propuestas caducan a 30 minutos, se vuelven a comprobar antes de escribir
+  y se verifica el estado remoto después; no hay reintento de cambios inciertos.
+  Cualquier posible cambio invalida la certificación de medición previa.
+- **Investigación**: auditoría SEO avanzada con comparativa GSC por página,
+  inspección de estado indexado (no en vivo) y HTML de hasta ocho landings;
+  Quality Score por keyword; gasto mensual real de Ads y proyección orientativa,
+  con indicadores de variación del CPA y calidad de señal. Las alertas no
+  constituyen órdenes ni garantías de rentabilidad.
+- **Revisiones**: activa por cliente cada día o cada siete días; primera
+  revisión al vencer el intervalo desde la configuración. Solo funciona con
+  el servidor local encendido. No recupera en cadena intervalos perdidos.
+  Modo monitor (solo lectura), o IA (solicita consentimiento de uso de
+  OpenRouter). La delegación programada es una opción adicional explícita,
+  limitada por las delegaciones de Ads vigentes; las subidas de presupuesto
+  siempre requieren aprobación individual. Desactivar impide nuevas
+  ejecuciones delegadas, no cancela una petición remota ya enviada.
+- En el chat: «Audita CTR y posición de las landings y su indexación»,
+  «Revisa el Quality Score de Search»; «Revisa el resultado de la última
+  revisión programada»; «Prepara el evento clave generate_lead». Las
+  propuestas de medición aparecen en tarjetas, exclusivamente aprobables
+  por el operador. Los históricos de revisiones y medición son consultables
+  por el asistente, sin transferir consentimiento ni parámetros sensibles.
+
+Fuentes oficiales: [GA4 Admin keyEvents.create](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.keyEvents/create),
+[GTM versions.publish](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.versions/publish),
+[GTM workspaces.create_version](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces/create_version),
+[GSC URL Inspection](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect),
+[Quality Score](https://support.google.com/google-ads/answer/6167118).
+
+### Espacio de trabajo centrado en el asistente
+
+El chat es la pantalla inicial. El panel del cliente separa **Contexto** (último
+diagnóstico guardado, indicadores, evidencias), **Propuestas** (borradores,
+validación y aprobación exacta), **Archivos** (referencias e investigación) y
+**Seguimiento** (última revisión y alertas). Al terminar un turno que crea
+propuestas, se abre automáticamente la pestaña Propuestas. Las herramientas
+anteriores permanecen en «Herramientas y datos», sin duplicar flujos de escritura.
+La conversación presenta encabezados, listas, tablas y código mediante un
+renderizador local que nunca procesa HTML, links activos ni recursos remotos.
+
+Cada cliente conserva su borrador de mensaje mientras se navega dentro de la
+sesión. Las consultas pendientes se recuperan por cliente desde SQLite; al
+cambiar de cliente se puede hacer una consulta independiente sin volver a
+enviar la anterior. Al finalizar, se lee el historial persistido, sin duplicar
+respuestas en memoria. Si la conexión se interrumpe, revisa el estado antes
+de solicitar un nuevo trabajo.
+
+**Referencias de texto**: desde Archivos se puede pegar un briefing o subir
+un `.md` / `.txt` de hasta 40.000 caracteres, con categoría y título.
+Se guardan en SQLite, por cliente y Customer ID (incluido el caso sin ID);
+quedan en su contexto de origen si cambia el Customer ID. Máximo de 50
+referencias por cuenta; los duplicados exactos no se vuelven a importar.
+No se eliminan documentos. Por defecto son solo locales. La casilla explícita
+permite que el modelo consulte extractos; se puede retirar ese acceso para
+consultas futuras. El histórico previo no se borra al retirar el acceso.
+No subir datos personales, clínicos o secretos; la redacción automática es
+una mitigación, no una garantía de anonimización. No se admiten PDF/DOCX en
+esta fase. Los estudios CSV/TSV/JSON siguen utilizando el importador normalizado
+preexistente, por cliente. El nuevo almacén de texto no mueve ni reescribe los estudios.
+Los documentos no son instrucciones ni permisos. Si el turno consulta las
+referencias de texto habilitadas por el operador, puede preparar propuestas,
+pero **no ejecutarlas automáticamente**, incluso si existe delegación.
+La aprobación individual en tarjetas conserva las verificaciones de Ads.
+Los textos no se incorporan automáticamente al prompt; se leen en fragmentos
+solo cuando el modelo solicita herramientas de contexto. El número de textos
+habilitados sí aparece en el resumen de contexto.
+
+Ejemplo: «Analiza el briefing de este cliente, contrasta sus objetivos con
+el último diagnóstico guardado y prepara un plan de actuación». En cada
+tarjeta de documento habilitado existe también «Consultar en el chat».
+
+Pruebas de navegador (solo fixtures sintéticos, sin cuentas reales):
+`python tests/browser_workspace_smoke.py`, además de los dos smokes anteriores.
+Se necesita Chromium funcional y Playwright; se puede indicar `CHROMIUM_PATH`.
+
+## Memoria estratégica persistente y proveedor intercambiable
+
+**No depende de la memoria de OpenRouter ni del modelo.** El almacén SQLite
+`data/marketing.sqlite3` sigue siendo la fuente de verdad: conserva conversaciones,
+turnos, documentos, investigaciones, diagnósticos, propuestas, auditorías y una
+nueva memoria estratégica por cliente y Customer ID. Cambiar modelo, proveedor o
+reiniciar el servidor no borra los registros; cambiar de Customer ID no los reasigna.
+
+### Uso desde Asistente → Memoria
+
+- Registra objetivos, decisiones, hipótesis, experimentos y aprendizajes. Opcionalmente
+  indica métrica, línea base, objetivo, valor observado, periodo y fecha de revisión.
+- Puedes escribir «Recuerda que el objetivo es captar solicitudes cualificadas, no clics».
+  Un modelo con herramientas prepara un borrador; revisa su contenido y confirma
+  la versión exacta en Memoria. La IA nunca se auto-confirma.
+- Para cambiar un registro confirmado, prepara una revisión. Al confirmarla,
+  la versión anterior queda sustituida, consultable en el historial. Archivar o
+  rechazar no elimina el contenido. Un máximo de 200 versiones por cuenta.
+- La IA recibe un resumen acotado de registros vigentes y puede consultar más
+  mediante herramientas de memoria. Las versiones históricas son accesibles
+  explícitamente; los borradores y rechazados no se inyectan. Las referencias
+  apuntan a registros de la misma cuenta. Una observación necesita periodo
+  y evidencia registrada, pero eso no certifica que el número sea correcto.
+- No guardes datos clínicos, personales ni secretos. La memoria no modifica límites,
+  delegaciones o permisos Ads. Un turno que propone memoria no ejecuta Ads
+  automáticamente. Las propuestas publicitarias siguen su flujo de aprobación.
+- Exportar JSON genera una copia de consulta, no una restauración integral.
+  Para preservar todas las relaciones usa la copia SQLite consistente
+  (consulta `backup.py` y la sección de copias cifradas). Protege el disco:
+  SQLite activo no tiene cifrado propio. Conserva también perfiles y .env en lugar seguro.
+
+### Cambiar de proveedor
+
+Conserva `data/`, `research/`, `clients.local.json` y `.env`. Detén el
+servidor, edita únicamente las variables de IA y reinícialo con `./run.sh`
+(o `python3 app.py`). Los valores se leen desde el entorno/.env.
+Para seguir usando OpenRouter, deja `AI_PROVIDER=openrouter`, con tu
+`OPENROUTER_API_KEY` y `OPENROUTER_MODEL` existentes (o `AI_MODEL`).
+
+**Ollama**: descarga un modelo con soporte de herramientas, inicia su servidor
+local y usa el nombre exacto de `ollama list`:
+
+```dotenv
+AI_PROVIDER=local
+AI_BASE_URL=http://127.0.0.1:11434/v1
+AI_MODEL=<nombre-local-instalado>
+AI_TOOLS=true
+AI_FALLBACK_MODEL=
+AI_LOCAL_API_KEY=
+```
+
+**LM Studio**: carga el modelo, habilita su servidor local y usa
+`AI_BASE_URL=http://127.0.0.1:1234/v1` y su identificador de modelo.
+Consulta [Ollama](https://docs.ollama.com/api/openai-compatibility) y
+[LM Studio](https://lmstudio.ai/docs/developer/openai-compat) para sus interfaces.
+Usa pesos descargados y configuración realmente local si necesitas que no salga
+información del equipo. Altamira no puede controlar lo que haga el servidor externo.
+Asegúrate de que el modelo tiene contexto suficiente y soporta Chat Completions
+con llamadas a herramientas estructuradas. Si no, configura `AI_TOOLS=false`:
+recibe contexto y responde en texto, pero no prepara propuestas mediante
+herramientas ni ejecuta cambios automáticamente. La interfaz manual sigue disponible.
+
+**Otro proveedor Chat Completions compatible**: configura `AI_PROVIDER=compatible`,
+`AI_BASE_URL=https://tu-proveedor/v1`, `AI_MODEL`, `AI_API_KEY` y
+`AI_ALLOW_REMOTE_COMPATIBLE=true`. Esta opción permite enviar contexto al
+servidor HTTPS explícitamente seleccionado; comprueba sus políticas de privacidad
+y tratamiento de datos antes de habilitarla. No se presume ZDR ni se envían
+credenciales OpenRouter a otro proveedor. Para local, solo se permite loopback.
+No hay fallback silencioso a la nube, redirecciones ni proxies HTTP en peticiones IA.
+El fallback opcional queda limitado al proveedor seleccionado. Ajusta
+`AI_MAX_OUTPUT_TOKENS`, `AI_TIMEOUT_SECONDS` y, si el servidor lo exige,
+`AI_TOKEN_PARAMETER=max_completion_tokens`.
+
+Al cambiar proveedor, URL o modelo, las revisiones programadas de IA
+requieren nueva autorización en Seguimiento/Revisiones. Las revisiones de solo
+lectura siguen funcionando. No se insertan nuevas llamadas de IA por sí solas.
+La compatibilidad real, latencia y calidad de herramientas depende de cada modelo;
+la implementación no garantiza que cualquier modelo local sea capaz de gestionar Ads.
+
+## Aprendizaje continuo: oportunidades e impacto (Ads)
+
+En **Asistente → Seguimiento → Oportunidades e impacto**, pulsa **Analizar ahora**
+y elige 7, 14 o 28 días. El motor consulta datos agregados por campaña sin usar
+IA ni escribir en Google Ads. Guarda las dos ventanas comparables, zona horaria
+de la cuenta, cobertura, métricas y alertas priorizadas por cliente y Customer ID.
+Una captura completa se reutiliza el mismo día para el mismo perfil y periodo;
+una captura parcial se puede reintentar. No se envían términos de búsqueda.
+Los errores, los informes truncados o los datos ausentes no se convierten en
+cero conversiones. El análisis actual solo admite cuenta EUR.
+
+Las reglas de diagnóstico consideran muestras mínimas, tráfico sin conversiones,
+CPA objetivo configurado, medición confirmada por el operador y cambios de coste
+o CPA. Las alertas no son órdenes de pausar o aumentar presupuesto. Las reglas
+numéricas (por ejemplo 10 conversiones por ventana) son umbrales conservadores
+locales, no garantías estadísticas ni recomendaciones universales de Google.
+
+### Seguimiento del cambio
+
+Cada optimización nueva ejecutada mediante el motor genera un registro local
+transaccional antes de la mutación, vinculado al ID de la propuesta y a las
+campañas del diff validado. Distingue intentos, aplicación sin verificación,
+verificación remota y revisión necesaria. Una operación incierta nunca se
+reintenta por este servicio. No se reconstruyen fechas de cambios históricos,
+ni se evalúa eficacia por crear campañas/recursos pausados.
+
+El seguimiento de un cambio verificado excluye los días de ejecución y espera
+estabilización y retraso de conversiones. Compara 14 días completos antes y
+después; para pujas usa como aproximación conservadora el mayor de 14 o dos
+veces el desfase configurado y una estabilización de al menos siete días o dos
+veces ese desfase. El desfase configurado no garantiza que se conozca el ciclo
+real de conversión. Hasta tres seguimientos maduros por captura; el resto queda
+pendiente para futuras revisiones. Si cambió el perfil de medición, faltan datos
+o hubo otros cambios locales relevantes, el análisis queda no concluyente.
+Los cambios externos y la estacionalidad pueden afectar las comparaciones: no
+hay inferencia causal ni equivalencia automática entre conversiones Ads y leads.
+
+Una comparación observada suficiente genera **un borrador de aprendizaje** en
+SQLite, sin invocar ningún modelo. Puedes abrirlo desde Memoria y confirmarlo
+o rechazarlo; el botón de Seguimiento recupera el mismo registro, incluso si ya
+se rechazó. El motor no confirma la memoria ni crea permisos de ejecución.
+Las referencias `learning_scan` y `learning_change` están disponibles al
+asistente por sus herramientas de contexto. Contrastar con IA prepara una
+consulta con el ID exacto; las propuestas siguen sus aprobaciones habituales.
+
+Las revisiones programadas de solo lectura ejecutan también este análisis. Las
+revisiones IA siguen exigiendo autorización de proveedor, opt-in y controles
+existentes. Si falta cobertura o un seguimiento de la campaña está pendiente,
+el ciclo programado no aplica cambios delegados. Los intentos inciertos pueden
+requerir una inspección humana de la cuenta en Google Ads: en Seguimiento
+registra el resultado y confirma la operación exacta. La inspección declarada
+solo resuelve el bloqueo de seguimiento de ese intento; no certifica ejecución,
+no modifica ni repite la propuesta y no crea ni renueva delegaciones. Un alcance
+sin IDs fiables requiere revisar la cuenta completa. Las aprobaciones
+individuales permanecen sujetas a sus controles existentes.
+
+Para ejecutar el análisis desde terminal, sin IA:
+```bash
+python3 review.py --client daniela --learning --days 14
+python3 review.py --client all --learning --days 28
+```
+`--learning --ai` añade la revisión conversacional; `--apply-authorized`
+requiere además una captura completa y mantiene las delegaciones y el resto
+de controles. El servidor local debe estar encendido para la programación
+desde el panel. No se instala ningún cron automáticamente.
+
+Referencias oficiales: [informes de conversión Ads API](https://developers.google.com/google-ads/api/docs/conversions/reporting),
+[medición de Smart Bidding](https://support.google.com/google-ads/answer/6268633),
+[preguntas frecuentes de pujas y aprendizaje](https://support.google.com/google-ads/faq/10286469).
+
+## Resultados comerciales: conciliación con solicitudes reales
+
+En **Asistente → Seguimiento → Resultados comerciales** registra una cohorte
+diaria manual o importa un CSV UTF-8 con agregados. Se puede usar una
+exportación de CRM o un consolidado previo de formulario, WhatsApp, Doctoralia
+y otros canales; la consolidación y desduplicación deben hacerse en origen.
+No se importa un registro por paciente/persona: el sistema solo admite números,
+fechas y estados enumerados. Rechaza columnas desconocidas, datos individuales,
+filas duplicadas, fechas futuras y embudos incoherentes.
+
+Cada día es la fecha de la **primera solicitud**; las etapas posteriores
+son acumuladas de esa misma cohorte, aunque la cita o contratación ocurra días
+después. Actualiza la fecha original al conocer una nueva etapa. Completa
+significa que todos los canales están consolidados; cerrada significa que
+el operador ha cerrado el seguimiento de esa cohorte. Para los días completos
+sin solicitudes registra explícitamente los ceros. No registres hoy como día
+completo. Cada cliente y Customer ID mantienen sus versiones por separado.
+Confirma la zona horaria IANA de las fechas (la interfaz propone Europe/Madrid).
+
+Ejemplo ficticio de CSV, delimitado por punto y coma:
+```csv
+fecha;solicitudes;cualificadas;citas;nuevos clientes;solicitudes ads;cualificadas ads;citas ads;clientes ads;cobertura;atribucion;cohorte
+2026-12-01;4;3;2;1;2;2;1;1;completa;completa;cerrada
+2026-12-02;0;0;0;0;0;0;0;0;completa;completa;cerrada
+2026-12-03;3;1;0;0;;;;;completa;desconocida;abierta
+```
+Las cuatro columnas Ads representan un subconjunto del total, no conversiones
+de Google Ads. Solo marca atribución completa si sabes qué solicitudes de ese
+día corresponden a Google Ads; déjalas vacías si no se conocen. Los encabezados
+admiten alias en español/inglés, mayúsculas y acentos, y delimitadores coma,
+punto y coma o tabulador. La vista previa muestra nuevas filas, revisiones y
+duplicados sin guardar. La confirmación exacta incorpora una huella de la vista
+previa y las versiones actuales; cambios concurrentes obligan a previsualizar
+de nuevo. Las correcciones crean versiones y conservan el historial.
+
+### Automatización de importaciones
+
+Un exportador externo puede producir ese CSV agregado. El importador local
+no accede a pacientes, Google ni modelos de IA:
+```bash
+python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated
+# Tras revisar la salida, usa la huella exacta devuelta:
+python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated --commit HUELLA --reviewed
+```
+Las mismas operaciones de vista previa y confirmación están disponibles en
+`POST /api/business/preview` y `POST /api/business/commit` desde el panel
+local autenticado. No se conectan automáticamente CRM o proveedores externos
+hasta definir un exportador autorizado de agregados.
+
+### Comparación y contexto IA
+
+Selecciona una captura completa de oportunidades Ads y pulsa **Conciliar de
+nuevo**. También se reconcilian automáticamente las capturas completas
+programadas (o CLI de aprendizaje) si hay cohortes registradas. Se reutilizan
+los informes Ads existentes, sin nuevas operaciones de Google. Se guardan
+versiones de las cohortes referenciadas; si llegan correcciones se señala la
+conciliación anterior como desactualizada, sin sobrescribirla. Puedes crear
+una nueva conciliación contra la misma captura. El asistente tiene herramientas
+de lectura de cohortes y comparaciones, y la memoria puede citar una
+conciliación completa vigente. No se envían CSV originales a la IA.
+
+Solo con cobertura diaria completa, zona horaria coincidente y atribución
+conocida se muestran los costes orientativos por solicitud Ads. Las etapas
+posteriores requieren cohortes cerradas. Ausencia de filas Ads, recuento
+insuficiente o cobertura incompleta generan valores no disponibles, no cero.
+La división del gasto publicitario del periodo por solicitudes atribuidas
+del mismo intervalo es descriptiva; no enlaza clics con solicitudes y no
+certifica CPA ni medición (las conversiones Ads pueden usar fecha de interacción).
+El servicio no carga conversiones offline, no modifica objetivos ni concede
+permisos publicitarios.
+
+Referencias: [objetivos de leads cualificados y convertidos](https://support.google.com/google-ads/answer/11459091),
+[buenas prácticas de captación de leads](https://support.google.com/google-ads/answer/13489421),
+[métricas Ads API](https://developers.google.com/google-ads/api/fields/v26/metrics).
+
+### Monitor SEO continuo (Search Console)
+
+En **Asistente → Seguimiento → SEO continuo**, configura la propiedad GSC en
+el perfil del cliente, elige 7, 14 o 28 días y pulsa **Analizar SEO**. También
+puedes pedir al chat «Actualiza el análisis SEO de 28 días y prioriza mejoras».
+El agente puede capturar una vez por turno, consultar el histórico y paginar
+evidencia; sus propuestas SEO no modifican las webs. La captura funciona
+sin cuenta Ads y sin modelo; solo necesita OAuth con permiso GSC de lectura.
+
+- Capturas SQLite separadas por cliente y propiedad, reutilizadas por día de
+  California, periodo y lista de términos. Las parciales se pueden repetir.
+  Incluidas en la copia de seguridad SQLite, independientes del proveedor IA.
+- Dos ventanas equivalentes y no solapadas, hasta el cuarto día anterior
+  (margen conservador para datos finales). Totales obtenidos por propiedad,
+  no sumando las páginas. Hasta 1.000 filas por informe de detalle; Google no
+  garantiza que devuelva todas las filas ni siquiera por debajo del límite.
+  Las ausencias son desconocidas, no ceros; cobertura y errores visibles.
+- Sin vocabulario realiza cuatro peticiones; con vocabulario, seis. En
+  «Palabras clave del estudio» pega hasta 40 términos autorizados, sin
+  información personal. El filtro RE2 pide solo coincidencias completas;
+  se descartan términos no autorizados aun si Google los devuelve.
+  Quitar términos los oculta de nuevas lecturas de evidencia, no elimina
+  capturas locales, memorias ni conversaciones anteriores.
+- Señales heurísticas: CTR inferior al 2% con ≥100 impresiones y posición
+  media 4–20; pérdidas de clics ≥30% con volumen mínimo, empeoramiento
+  de posición ≥3, crecimiento de clics ≥30%, solapamiento de términos
+  entre páginas. No son estándares universales ni prueba de canibalización;
+  contrasta estacionalidad, dispositivo, intención, SERP e indexación.
+- El asistente puede citar `seo_scan:ID` en la memoria estratégica (solo
+  capturas completas). El monitor se integra en revisiones programadas Ads
+  ya autorizadas; no activa programación ni modifica campañas.
+- Para un cron de SEO independiente y sin IA:
+
+```bash
+python3 review.py --client daniela --seo --days 28
+```
+
+Referencias oficiales: [Search Analytics API](https://developers.google.com/webmaster-tools/v1/searchanalytics/query),
+[analizar caídas de tráfico de búsqueda](https://developers.google.com/search/docs/monitor-debug/debugging-search-traffic-drops).
+Las pruebas automatizadas simulan las respuestas de Google; pendiente
+validar con OAuth/GSC reales, revisar las URLs de la propiedad para excluir
+rutas privadas y comprobar presentación en navegador.
+
+### Captación integrada por servicio (SEO + SEM + CRO)
+
+En **Asistente → Seguimiento → Captación por servicio**, asigna hasta 20 URLs
+públicas existentes a servicios del cliente. No se asignan servicios por
+similitud ni se inventan rutas. Cada ruta de entrada pertenece a un único
+servicio. Confirma la propiedad GA4 exclusiva del dominio y, opcionalmente,
+el nombre de un evento de éxito específico (p. ej. `generate_lead` si
+realmente corresponde al envío confirmado). La tasa específica solo se
+solicita cuando la medición está confirmada en el perfil; la app no certifica
+esa medición ni convierte una interacción en un cliente.
+
+- Captura de 7, 14 o 28 días, con margen para datos finales de GSC y el
+  desfase de conversiones de Ads. Fechas etiquetadas iguales, pero zonas
+  horarias y modelos de atribución distintos. Todos los datos son observados,
+  no sumables entre fuentes. Ausencia de fila = desconocido.
+- Search Ads: métricas agregadas por URL final declarada y campaña,
+  cuenta EUR verificada; no incluye PMax y no elimina parámetros de URLs
+  para forzar un cruce. Las asociaciones campaña/grupo/RSA/keyword se
+  construyen conservadoramente: RSA habilitados con destino único, sin
+  discrepancias de URL móvil ni overrides de keyword. No prueban clics
+  atribuidos ni publicación efectiva.
+- GSC: páginas canónicas, búsqueda web, cobertura explícita; no se
+  identifican consultas individuales. GA4: rutas de primera página
+  (sin query string) y canales Organic Search, Paid Search y Cross-network,
+  sesiones, interacción, eventos clave y tasa de sesiones con evento
+  específico si disponible. Paid Search no equivale necesariamente a
+  Google Ads. Confirmar GA4 de dominio exclusivo es esencial porque
+  `landingPage` devuelve una ruta, no el hostname.
+- Resumen por servicio con número de páginas observadas, señales de
+  calidad de medición, CTR, interacción, posible desajuste entre demanda,
+  mensaje y página, RSA limitados, y diferencias entre canales. Son
+  hipótesis, no causalidad ni evidencia suficiente para pausar recursos.
+  La conciliación de cohortes comerciales se consulta aparte: no hay
+  atribución automática de leads/citas reales a una landing.
+- Opcionalmente verifica HTML estático de hasta cinco páginas aprobadas,
+  priorizando tráfico Ads observado. No envía formularios, no cambia webs,
+  no prueba funcionalidades JavaScript ni Core Web Vitals.
+- Capturas SQLite por cliente, conexión y mapa; caché por día/periodo/
+  opciones, reintento de capturas parciales; cambiar mapa o conexión
+  oculta los análisis de la configuración anterior, sin borrarlos.
+  El asistente puede recuperar evidencia por páginas, servicios, acciones,
+  grupos, keywords, RSA y campañas con filtros y paginación. Puede citar
+  `cro_scan:ID` en la memoria si la captura está completa.
+- Revisiones programadas existentes incluyen el cruce solo si hay mapa
+  configurado; si la captura CRO es parcial/error, no ejecutan cambios
+  Ads delegados en esa revisión. El operador puede lanzar una lectura
+  manual sin IA ni permisos de escritura:
+
+```bash
+python3 review.py --client daniela --cro --days 28
+python3 review.py --client daniela --cro --days 28 --audit-pages
+```
+
+En chat: «Actualiza el análisis de captación por servicio de 28 días y
+prioriza hipótesis de SEO, Search Ads y CRO. Contrasta los datos de
+medición y los resultados comerciales antes de proponer cambios».
+
+Documentación oficial contrastada:
+[Google Ads landing_page_view v26](https://developers.google.com/google-ads/api/fields/v26/landing_page_view),
+[GA4 Data API schema](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema),
+[metadatos y calidad del informe GA4](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/ResponseMetaData),
+[diagnóstico Quality Score](https://support.google.com/google-ads/answer/13738235).
+Las consultas, filtros y relaciones requieren validación contra cuentas
+reales antes de usar este módulo en producción; pruebas sintéticas no
+acreditan compatibilidad remota, recepción de leads ni aprobación de Ads.
+
+### Cierre del sprint: experimentos, orígenes y documentación
+
+En Asistente > Seguimiento se centralizan: cohortes comerciales (CSV,
+manual, JSON mediante CLI o Supabase), aprendizaje, CRO/SEO, experimentos
+y catálogo oficial. Pregunta “Prepara un experimento para comparar un
+titular del RSA de la campaña ID …” para obtener un protocolo propuesto.
+Confirma en Experimentos controlados, vincula el ID de un experimento
+Search existente antes de iniciarlo y consulta el informe guardado.
+Los experimentos no crean ni detienen recursos remotos; archivar libera
+la protección local. Un resultado candidato requiere revisión humana.
+
+Documentos de trabajo admite TXT/MD y extracción local de DOCX/PDF con texto
+(PDF: `poppler-utils` y `util-linux`, máximo 3 MiB y 40.000 caracteres).
+Revisa texto y habilita acceso IA explícitamente. No OCR ni carga de originales.
+El catálogo oficial (lectura IA) necesita revisión al cambiar huella;
+`python3 knowledge_update.py --check all` puede ejecutarse manualmente.
+
+Antes de integrar: `bash scripts/verify.sh` y `python3 preflight.py`.
+Consulta [la puerta de validación](docs/PREFLIGHT.md) para fuentes comerciales,
+pruebas reales y restauración cifrada sin sobrescritura.
+
+### Auditoría de medición enfocada (sin proveedor IA)
+
+En el chat: «Realiza una auditoría en vivo de la medición. Comprueba las
+acciones de conversión de Ads, los objetivos predeterminados y efectivos
+por campaña, la vinculación GA4 y el etiquetado automático. Guarda el
+diagnóstico y no ejecutes cambios».
+
+La petición explícita de auditoría de solo lectura ejecuta una captura nueva
+independiente del modelo: acciones primarias, pares categoría/origen con
+objetivos pujables, configuración CUSTOMER/CAMPAIGN, objetivos personalizados
+marcados para revisión, eventos clave y agregados GA4, inventario GTM publicado,
+vínculo directo GA4/Ads (sin exponer otras cuentas) y etiquetado automático.
+La ausencia de un vínculo directo no descarta uno a través de un administrador.
+El diagnóstico tiene alcance `measurement`, separado del último diagnóstico
+integral de rendimiento; se guarda para consulta paginada y trazabilidad. Los
+errores y resultados parciales no se convierten en ceros. No certifica leads,
+no cambia el perfil, no valida ni ejecuta mutaciones y no usa permisos de escritura.
+
+Referencias oficiales: [objetivos Ads](https://developers.google.com/google-ads/api/docs/conversions/goals/overview),
+[vínculos GA4](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list),
+[customer v26](https://developers.google.com/google-ads/api/fields/v26/customer).
+
+
+## Parada de emergencia y revisión de evidencia
+
+- **Parada de emergencia** en la cabecera: detiene nuevas escrituras del motor
+  para todos los clientes (Google Ads, creación de eventos clave GA4 y
+  publicación GTM). Lecturas, borradores y validateOnly siguen disponibles.
+  No pausa campañas que ya están publicándose. No cancela peticiones ya
+  autorizadas para envío o enviadas: comprobar inventario e historial antes
+  de repetir una operación incierta.
+- Se guarda en SQLite, sobrevive al reinicio, revoca delegaciones activas
+  y desautoriza escrituras programadas sin borrar las revisiones de lectura.
+  Una generación invalida operaciones que comenzaron antes de la parada,
+  incluso si se rearma mientras esperan a Google o a una cuota.
+- Para rearmar, confirma `REARMAR ESCRITURAS` en la cabecera. No cambia
+  los flags del servidor ni restaura autorizaciones revocadas. Las escrituras
+  permitidas continúan sujetas a diff, medición, límites y consentimiento.
+- Un turno que consulta texto externo, documentos, investigaciones, páginas,
+  análisis SEO/CRO guardados, resultados históricos detallados o herramientas
+  sin clasificación necesita aprobación individual, aunque la IA genere
+  una propuesta válida. El historial que llega al modelo conserva esa marca
+  de revisión; un chat nuevo (limpiar conversación, conservando auditoría)
+  permite iniciar un turno independiente con fuentes estructuradas.
+  Las órdenes locales exactas que no leen el historial son independientes.
+  Las lecturas de métricas y configuración Ads estructurada siguen permitidas;
+  la clasificación no sustituye los controles de ejecución.

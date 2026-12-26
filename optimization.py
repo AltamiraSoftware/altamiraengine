@@ -4,6 +4,8 @@ from datetime import date,timedelta,datetime,timezone
 from decimal import Decimal
 from html.parser import HTMLParser
 import engine as e
+import measurement as measurement_api
+import measurement_gate as mg
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -15,6 +17,7 @@ QUERY={
  'locations':"SELECT campaign.id, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type = LOCATION AND campaign_criterion.status != REMOVED LIMIT 500",
  'goals':"SELECT campaign_conversion_goal.campaign, campaign_conversion_goal.category, campaign_conversion_goal.origin, campaign_conversion_goal.biddable FROM campaign_conversion_goal LIMIT 500",
  'assets':"SELECT campaign.id, campaign_asset.field_type, campaign_asset.status, asset.id, asset.name FROM campaign_asset WHERE campaign_asset.status != REMOVED LIMIT 500",
+ 'goal_config':"SELECT conversion_goal_campaign_config.campaign, conversion_goal_campaign_config.goal_config_level, conversion_goal_campaign_config.custom_conversion_goal FROM conversion_goal_campaign_config LIMIT 500",
  'account_goals':"SELECT customer_conversion_goal.category, customer_conversion_goal.origin, customer_conversion_goal.biddable FROM customer_conversion_goal LIMIT 100",
 }
 
@@ -23,9 +26,48 @@ def date_window(days,offset=0):
     end=date.today()-timedelta(days=1+offset)
     return (end-timedelta(days=days-1)).isoformat(),end.isoformat()
 
-def read(c,kind,days=30,offset=0):
-    if kind in QUERY:return e.query(c,QUERY[kind],1000)
-    if kind in ('account','conversions','geo'):return e.report(c,kind,days)
+CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
+                       'negatives','ads','ad_performance','locations','goals','assets',
+                       'goal_config','device','daily','conversion_breakdown'}
+
+def _scope_campaign(c,kind,query,campaign_id):
+    """Filter at the API before LIMIT/order, never filter a truncated account sample."""
+    if campaign_id is None:return query
+    if not isinstance(campaign_id,str) or not re.fullmatch(r'[0-9]{1,20}',campaign_id):
+        raise e.Problem('campaign_id debe ser un ID numérico de campaña, sin prefijo ni otros caracteres.')
+    if kind not in CAMPAIGN_DETAIL_KINDS:raise e.Problem('Este informe no admite filtro por campaña.')
+    if kind in ('goals','goal_config'):
+        field='campaign_conversion_goal.campaign' if kind=='goals' else 'conversion_goal_campaign_config.campaign'
+        condition=field+" = 'customers/"+e.customer(c)+"/campaigns/"+campaign_id+"'"
+    else:condition='campaign.id = '+campaign_id
+    # All queries are fixed internal templates, never model-provided GAQL.
+    head,tail=re.split(r'(?= ORDER BY | LIMIT )',query,maxsplit=1)
+    return head+(' AND ' if ' WHERE ' in head else ' WHERE ')+condition+tail
+
+def _normalize_live_goals(kind,rows):
+    # v26 CampaignConversionGoal and CustomerConversionGoal declare biddable
+    # as a non-optional proto3 bool. ProtoJSON may omit its default false.
+    # Both fixed GAQL queries SELECT biddable explicitly. Interpret only
+    # fresh rows with a complete goal identity, never historical/foreign
+    # payloads or explicit null/malformed values.
+    key={'goals':'campaignConversionGoal','account_goals':'customerConversionGoal'}.get(kind)
+    if not key or (e.env('GOOGLE_ADS_API_VERSION') or 'v26')!='v26':return rows
+    result=[]
+    for row in rows:
+        g=row.get(key,{})
+        if (isinstance(g,dict) and mg.valid_goal_pair(g) and 'biddable' not in g
+                and (kind!='goals' or isinstance(g.get('campaign'),str) and re.fullmatch(r'customers/[0-9]{10}/campaigns/[0-9]{1,20}',g['campaign']))):
+            row={**row,key:{**g,'biddable':False,'biddableSource':'proto3_default_v26'}}
+        result.append(row)
+    return result
+
+def read(c,kind,days=30,offset=0,*,campaign_id=None):
+    if kind in QUERY:
+        rows=e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
+        return _normalize_live_goals(kind,rows)
+    if kind in ('account','conversions','geo'):
+        if campaign_id is not None:raise e.Problem('Este informe no admite filtro por campaña.')
+        return e.report(c,kind,days)
     a,b=date_window(days,offset); where=f"segments.date BETWEEN '{a}' AND '{b}'"
     specs={
       'campaign_performance':f"SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, {M} FROM campaign WHERE {where} AND campaign.status != REMOVED ORDER BY metrics.cost_micros DESC LIMIT 500",
@@ -38,7 +80,7 @@ def read(c,kind,days=30,offset=0):
       'conversion_breakdown':f"SELECT campaign.id, segments.conversion_action, metrics.conversions, metrics.all_conversions FROM campaign WHERE {where} LIMIT 500",
     }
     if kind not in specs:raise e.Problem('Informe no autorizado.')
-    return e.query(c,specs[kind],500)
+    return e.query(c,_scope_campaign(c,kind,specs[kind],campaign_id),500)
 
 def metrics(rows):
     vals=[sum(float(x.get('metrics',{}).get(k,0) or 0) for x in rows) for k in ('impressions','clicks','costMicros','conversions','allConversions')]
@@ -51,11 +93,11 @@ def profile(c):
       'fisioterapia':'Priorizar intención transaccional local; comprobar modalidad, precio, disponibilidad y zona de servicio.',
       'coaching':'Alinear intención, servicio y landing; distinguir solicitudes de clics de contacto. Evitar promesas garantizadas.'
     }
-    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':bool(c.get('verified_measurement',False)),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site','')}
+    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c),'approved_lead_actions':c.get('approved_lead_actions',[]),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container','')}
 
 def diagnosis(c,days=30):
     p=profile(c); lag=p['conversion_lag_days']; data={};errors={}
-    for k in ('account','campaign_config','campaign_performance','keyword_performance','term_performance','conversions','goals','account_goals','ads','groups','negatives','locations','assets','device','landing','conversion_breakdown'):
+    for k in ('account','campaign_config','campaign_performance','keyword_config','keyword_performance','term_performance','conversions','goals','goal_config','account_goals','ads','groups','negatives','locations','assets','device','landing','conversion_breakdown'):
         try:data[k]=read(c,k,days,lag if 'performance' in k or k in ('device','landing','conversion_breakdown') else 0)
         except e.Problem as ex:errors[k]=str(ex)
     try:previous=metrics(read(c,'campaign_performance',days,days+lag))
@@ -126,7 +168,7 @@ def budget_check(c,inv,actions):
     return {'daily':str(daily),'monthly_estimate':str(monthly),'cap':str(cap)}
 
 def action_plan(c,p):
-    if not isinstance(p,dict):raise e.Problem('Plan inválido.')
+    if not isinstance(p,dict):raise e.Problem('Plan inválido: se requiere un objeto con title, objective, evaluation y actions (lista de operaciones).')
     actions=p.get('actions')
     if not isinstance(actions,list) or not 1<=len(actions)<=20:raise e.Problem('De 1 a 20 acciones por lote.')
     out=[]
@@ -270,7 +312,7 @@ def build(c,p,inv):
             if len(siblings)>=3:raise e.Problem('Grupo ya tiene 3 RSA no retirados; revisar antes de añadir.')
             ad={'finalUrls':[a['landing']],'responsiveSearchAd':{'headlines':[{'text':x} for x in a['headlines']],'descriptions':[{'text':x} for x in a['descriptions']]}}
             op('adGroupAd','create',{'adGroup':target,'status':'PAUSED','ad':ad});before='No existe';after=ad
-        diff.append({'action':t,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
+        diff.append({'action':t,'campaign_id':cid,'campaign':cam['campaign'].get('name'),'target':target,'before':before,'after':after,'reason':a['reason']})
     # Detect opposing proposed positive and negative keywords in same campaign conservatively.
     if any(a['type']=='add_negative' for a in p['actions']) and any(a['type']=='add_keyword' for a in p['actions']):raise e.Problem('Separa altas de positivas y negativas en lotes distintos.')
     # Stable canonical fingerprint from actual state, account and operations, not metrics.
@@ -283,9 +325,9 @@ def autonomous_preflight(c,p,grant,inv):
     a=p['actions'][0];t=a['type']
     if t not in ('enable_campaign','change_bidding') or grant['action']!=t or grant['target']!=a['target']:raise e.Problem('Sin autorización autónoma específica.')
     if grant['customer']!=e.customer(c):raise e.Problem('Cuenta distinta a la autorizada.')
-    if not profile(c)['verified_measurement']:raise e.Problem('Medición no verificada.')
+    if not mg.ready(c):raise e.Problem('Medición no confirmada para automatización: revisa las acciones Ads de lead real en el perfil.')
     acc=e.report(c,'account')
-    if not acc or acc[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
+    if len(acc)!=1 or str(acc[0].get('customer',{}).get('id'))!=e.customer(c) or acc[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     row=next((x for x in inv['campaign_config'] if x['campaign']['resourceName']==a['target']),None)
     if not row:raise e.Problem('Campaña no encontrada.')
     if row['campaignBudget'].get('explicitlyShared') is not False:raise e.Problem('Presupuesto compartido o desconocido; autonomía bloqueada.')
@@ -303,15 +345,8 @@ def autonomous_preflight(c,p,grant,inv):
     spent=Decimal(cost[0].get('metrics',{}).get('costMicros',0) if cost else 0)/1000000
     projected=spent+Decimal(exposure['daily'])*Decimal((next_month-today).days+1)
     if projected>Decimal(exposure['cap']):raise e.Problem('Gasto acumulado más proyección conservadora supera techo mensual.')
-    primary=e.report(c,'conversions')
-    if len(primary)>=100 or not any(r.get('conversionAction',{}).get('status')=='ENABLED' and r['conversionAction'].get('primaryForGoal') for r in primary):raise e.Problem('Acción de conversión primaria no confirmada.')
-    # Check live location targeting rather than blindly resuming an old campaign.
     cid=str(row['campaign']['id'])
-    goals=read(c,'goals')
-    if len(goals)>=500:raise e.Problem('Objetivos de campaña posiblemente truncados.')
-    biddable={r['campaignConversionGoal'].get('category') for r in goals if r.get('campaignConversionGoal',{}).get('campaign')==a['target'] and r['campaignConversionGoal'].get('biddable')}
-    primary_categories={r['conversionAction'].get('category') for r in primary if r.get('conversionAction',{}).get('primaryForGoal') and r['conversionAction'].get('status')=='ENABLED'}
-    if not biddable or not biddable<=primary_categories:raise e.Problem('Objetivos pujables de campaña no confirmados contra conversiones primarias.')
+    measurement=mg.check(c,a['target'],read)
     if t=='enable_campaign':
         locations=read(c,'locations')
         actual={r['campaignCriterion']['location']['geoTargetConstant'].split('/')[-1] for r in locations if str(r['campaign']['id'])==cid and not r['campaignCriterion'].get('negative')}
@@ -326,12 +361,21 @@ def autonomous_preflight(c,p,grant,inv):
         rows=read(c,'campaign_performance',30,lag)
         if len(rows)>=500:raise e.Problem('Muestra de rendimiento truncada.')
         m=metrics([r for r in rows if str(r['campaign']['id'])==cid])
+        # Historical aggregates may include old page_view goals. Use only
+        # conversions attributed to currently verified biddable lead actions.
+        breakdown=read(c,'conversion_breakdown',30,lag)
+        if len(breakdown)>=500:raise e.Problem('Desglose de conversiones posiblemente truncado.')
+        verified=set(measurement['approved_actions'])
+        lead_count=sum(float(r.get('metrics',{}).get('conversions',0) or 0) for r in breakdown
+                       if str(r.get('campaign',{}).get('id'))==cid and r.get('segments',{}).get('conversionAction') in verified)
+        if not math.isfinite(lead_count) or lead_count<0:raise e.Problem('Recuento de leads inválido.')
+        m['conversions']=lead_count;m['cpa']=round(m['cost']/lead_count,2) if lead_count else None
         if m['conversions']<30 or m['clicks']<profile(c)['min_clicks'] or not m['cpa']:raise e.Problem('Muestra insuficiente para cambios autónomos de puja (regla local: 30 conversiones maduras).')
         if a['strategy']=='TARGET_CPA':
             target=Decimal(a['target_cpa']);actual=Decimal(str(m['cpa']))
             if not actual*Decimal('.8')<=target<=actual*Decimal('1.2'):raise e.Problem('CPA propuesto fuera de ±20% del CPA histórico.')
         if m['cpa']>float(c['target_cpa'])*1.2:raise e.Problem('CPA histórico demasiado alejado del objetivo; revisión humana.')
-    return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected)}
+    return {'exposure':exposure,'spent_mtd':str(spent),'projected':str(projected),'measurement':measurement}
 
 def validate(c,p):
     for url in {x['landing'] for x in p.get('actions',[]) if x.get('type')=='add_rsa'}:
@@ -344,8 +388,10 @@ def execute(c,p,stamp,*,budget_consent=False):
     if any(x['type']=='increase_budget' for x in p.get('actions',[])) and budget_consent is not True:raise e.Problem('Aumento de presupuesto exige consentimiento explícito.')
     a=validate(c,p)
     if a['fingerprint']!=stamp:raise e.Problem('Estado de Google Ads ha cambiado; vuelve a validar el plan.')
+    for action in p.get('actions',[]):
+        if action['type'] in ('enable_campaign','change_bidding'):mg.check(c,action['target'],read)
     account=e.report(c,'account')
-    if not account or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
+    if len(account)!=1 or str(account[0].get('customer',{}).get('id'))!=e.customer(c) or account[0].get('customer',{}).get('currencyCode')!='EUR':raise e.Problem('Cuenta EUR no confirmada.')
     return e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':False,'responseContentType':'MUTABLE_RESOURCE'})
 
 def verify(c,p,response):
@@ -369,23 +415,39 @@ def verify(c,p,response):
         else:
             result=results[i] if i<len(results) else {};rn=next((v.get('resourceName') for v in result.values() if isinstance(v,dict) and v.get('resourceName')),None)
             item=indexed.get(rn,{})
-            if t in ('reduce_budget','increase_budget'):ok=bool(item) and Decimal(item.get('amountMicros','-1'))==Decimal(a['daily_eur'])*1000000
-            elif t=='add_rsa':ok=item.get('status')=='PAUSED' and a['landing'] in item.get('ad',{}).get('finalUrls',[])
-            else:ok=bool(item) and item.get('keyword',{}).get('text','').casefold()==a['text'].casefold() and item.get('keyword',{}).get('matchType')==a['match'] and (t=='add_negative' or item.get('status')=='PAUSED')
+            if t in ('reduce_budget','increase_budget'):
+                budget=next((r.get('campaignBudget',{}) for r in inv['campaign_config'] if r['campaign'].get('resourceName')==target),{})
+                ok=bool(item) and rn==budget.get('resourceName') and Decimal(item.get('amountMicros','-1'))==Decimal(a['daily_eur'])*1000000
+            elif t=='add_rsa':
+                ad=item.get('ad',{});rsa=ad.get('responsiveSearchAd',{})
+                group_prefix=target.replace('/adGroups/','/adGroupAds/')+'~'
+                ok=bool(rn and rn.startswith(group_prefix)) and item.get('status')=='PAUSED' and ad.get('finalUrls',[])==[a['landing']] and sorted(x.get('text','') for x in rsa.get('headlines',[]))==sorted(a['headlines']) and sorted(x.get('text','') for x in rsa.get('descriptions',[]))==sorted(a['descriptions'])
+            else:
+                prefix=target.replace('/campaigns/','/campaignCriteria/')+'~' if t=='add_negative' else target.replace('/adGroups/','/adGroupCriteria/')+'~'
+                ok=bool(item and rn and rn.startswith(prefix)) and item.get('keyword',{}).get('text','').casefold()==a['text'].casefold() and item.get('keyword',{}).get('matchType')==a['match'] and (t=='add_negative' or item.get('status')=='PAUSED')
         checks.append({'type':t,'target':target,'verified':bool(ok)})
     return {'checks':checks,'all_verified':all(x['verified'] for x in checks)}
 def ga4(c,days):
     prop=profile(c)['ga4_property']
     if not re.fullmatch(r'\d+',str(prop)):raise e.Problem('Configura GA4 Property ID.')
     a,b=date_window(days)
-    return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100'},{'Authorization':'Bearer '+e.token()})
-def measurement_audit(c,days):
+    return e.request(f'https://analyticsdata.googleapis.com/v1beta/properties/{prop}:runReport',{'dateRanges':[{'startDate':a,'endDate':b}],'dimensions':[{'name':'sessionDefaultChannelGroup'},{'name':'eventName'}],'metrics':[{'name':'eventCount'},{'name':'keyEvents'}],'limit':'100','returnPropertyQuota':True},{'Authorization':'Bearer '+e.token()})
+def measurement_audit(c,days,*,ads_diagnosis=None):
     data={};errors={}
-    for kind in ('conversions','goals','account_goals','conversion_breakdown'):
+    for kind in ('conversions','goals','goal_config','account_goals','conversion_breakdown'):
+        if ads_diagnosis is not None:
+            if kind in ads_diagnosis['data']:data[kind]=ads_diagnosis['data'][kind]
+            else:errors[kind]=ads_diagnosis.get('errors',{}).get(kind,'No disponible en la captura Ads.')
+            continue
         try:data[kind]=read(c,kind,days)
         except e.Problem as ex:errors[kind]=str(ex)
     try:data['ga4']=ga4(c,days)
     except e.Problem as ex:errors['ga4']=str(ex)
+    try:data['ga4_key_events']=measurement_api.key_events(c)
+    except e.Problem as ex:errors['ga4_key_events']=str(ex)
+    if c.get('gtm_account') or c.get('gtm_container'):
+        try:data['gtm_live']=measurement_api.gtm_live(c)
+        except e.Problem as ex:errors['gtm_live']=str(ex)
     # Check registration only; do not expose arbitrary form_name values or clinical data.
     prop=profile(c)['ga4_property']
     if prop:
@@ -403,7 +465,7 @@ def measurement_audit(c,days):
         a=row.get('conversionAction',{})
         key=a.get('resourceName') or 'customers/'+e.customer(c)+'/conversionActions/'+str(a.get('id'))
         actions.append({**a,'observed':totals.get(key)})
-    return {'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
+    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
 def gsc(c,days):
     site=profile(c)['gsc_site']
     if not site:raise e.Problem('Configura propiedad GSC.')

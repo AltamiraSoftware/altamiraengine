@@ -20,3 +20,5 @@ clients.local.tmp
 *.sqlite3
 *.sqlite3-*
 *.zip
+*.enc
+*.sqlite3.enc

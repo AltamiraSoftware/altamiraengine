@@ -102,3 +102,23 @@ test('trace follows turn_store tools and evidence IDs, JSON only in details', ()
   assert.match(html,/<details[^>]*>[\s\S]*<pre>/);
   assert.ok(!main(html).includes('<pre>'));
 });
+test('model answer formatting is readable and never interprets untrusted HTML or links', () => {
+  const html=view.chatText('## Estrategia\n\n**Prioridad**: `lead`\n- Revisar\n- Validar\n\n| Acción | Estado |\n| --- | --- |\n| Pausar | Pendiente |\n\n<script>alert(1)</script>\n[enlace](javascript:alert(1))\n```html\n<img src=x onerror=alert(1)>\n```');
+  assert.match(html,/<h4>Estrategia<\/h4>/);
+  assert.match(html,/<strong>Prioridad<\/strong>/);
+  assert.match(html,/<ul><li>Revisar<\/li><li>Validar<\/li><\/ul>/);
+  assert.match(html,/<th>Acción<\/th>/);
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(!/<script|<img|<a\b/.test(html));
+});
+test('integrated saved diagnosis distinguishes source coverage from measurement certification', () => {
+  const html = main(view.diagnosis({integrated:{sources:{ga4:'read_ok',gtm_live:'error',ga4_metadata:'not_available'},measurement_declared_at_capture:false,measurement_actions_received:10,ga4_period:['2026-11-22','2026-12-21'],ga4_coverage:{rows:5},gtm_counts:{tags:0}},datasets:{ga4_events:5,gtm_tags:0}}));
+  for (const t of ['Medición y cobertura multicanal','GA4 Data','Leído en la captura','Tag Manager publicado','Error de lectura','No disponible','no conexión en vivo','No (false)','data-dataset="ga4_events"','data-dataset="gtm_tags"']) assert.ok(html.includes(t),t);
+  assert.ok(!html.includes('<script'));
+});
+test('measurement diagnosis labels its scope and keeps effective goal dataset accessible', () => {
+  const html = main(view.diagnosis({scope:'measurement',current:null,integrated:{sources:{ads_link:'read_ok',auto_tagging:'read_ok'},ads_link:{status:'direct_link_found'},auto_tagging:{enabled:false},effective_goals_coverage:[]},datasets:{effective_goals:2}}));
+  for(const text of ['Diagnóstico de medición guardado','Vinculación directa GA4–Ads','Etiquetado automático','direct_link_found','No (false)','Objetivos efectivos por campaña','data-dataset="effective_goals"']) assert.ok(html.includes(text),text);
+  assert.ok(!html.includes('Periodo guardado'));
+});

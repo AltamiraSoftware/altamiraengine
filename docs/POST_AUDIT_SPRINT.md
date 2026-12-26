@@ -1,0 +1,85 @@
+# Cierre operativo tras auditoría externa (26/12/2026)
+
+Referencia auditada: `ad024b025ac8ead95259b6e04631d0807e601e89`
+(PR #1, rama feat/assistant-sprint-consolidation). Dictamen: piloto Search
+supervisado, no autonomía desatendida todavía. Mantener escrituras y
+publicaciones desactivadas salvo prueba expresamente autorizada; no merge
+a main antes de verificar.
+
+## Puerta operativa
+
+- H-01: cierre explícito de conexiones transaccionales y prueba concurrente.
+  WAL únicamente con SQLite corregido (3.51.3+ o backports oficiales
+  3.44.6/3.50.7); SQLite 3.46.1 mantiene DELETE. Copia cifrada portable
+  verificada con WAL sin checkpoint. Ver QA_RELEASE.
+- H-02 (implementado y validado con fixtures; falta prueba real): continuidad de protocolo del proveedor únicamente dentro de un turno,
+  preservando metadatos opacos necesarios sin incluirlos en memoria, trazas,
+  síntesis, UI ni llamadas a otro modelo; test con fixtures y pruebas reales.
+  require_parameters activo por defecto con tools.
+- H-03 (implementado y validado sintéticamente): parada de emergencia persistente en backend (manual y delegado,
+  Ads, GA4 y GTM); revocar delegaciones, suspender escritura programada y
+  bloquear al borde de cada mutación. No prometer cancelar una petición ya
+  enviada; verificar resultado incierto sin reintentar. Rearme humano explícito;
+  no resucitar delegaciones revocadas.
+- H-11 (implementado y validado sintéticamente): clasificación central de procedencia de evidencia. Documentos,
+  navegador y texto externo (incluidas lecturas guardadas) no autorizan
+  ejecuciones por sí mismos. No bloquear indiscriminadamente decisiones
+  sustentadas solo en métricas estructuradas.
+- H-05/H-06: confirmar envío único, ausencia de conversión en error de
+  validación y consentimiento. Revisar GA4 y Ads efectivos y la privacidad
+  sanitaria. No migrar automáticamente el evento `form_submit` que ya existe;
+  no inferir atribución publicitaria de una visita de prueba directa.
+- Pruebas reales: preflight, backup, lectura, DRAFT -> VALIDATED
+  con validateOnly, primera pausa de campaña existente explícitamente
+  aprobada, lectura posterior. No añadir negativas ficticias para probar:
+  una alta de negativa no es reversible por este motor (eliminación prohibida).
+  No crear campañas ficticias en la cuenta real. Usar una cuenta de prueba
+  o un borrador comercial legítimo pausado.
+- H-08: probar estrategia v26 en validateOnly antes de cambiar pujas.
+  30 conversiones es un umbral de delegación local y una recomendación
+  de evaluación, no requisito universal para empezar Smart Bidding.
+  No rebajarlo automáticamente ni usar page_view como señal de optimización.
+
+## Producto: siguiente paquete, tras validar primera mutación
+
+- H-04: enrutamiento de herramientas por propósito y contexto compacto con
+  expansión si falta evidencia; medir consumo y calidad en tareas reales
+  (no imponer el límite de herramientas como fin en sí mismo).
+- H-07/H-09: Search de bajo presupuesto: CPC de grupo/keyword con diff,
+  límites y medición, landing por grupo, anuncios RSA, recursos, negativas
+  exactas y de frase, gestión de grupos. Distinguir APPROVED_LIMITED
+  de disapproved; admitir solo revisión y aprobación explícita cuando
+  los motivos y el alcance lo permitan. Nunca eludir políticas.
+- H-12: comparar texto y concordancia, incluir negativas compartidas.
+  No equiparar automáticamente tildes: Google documenta que las negativas
+  acentuadas y no acentuadas pueden ser distintas. Señalar similitud como
+  aviso, no como prueba de bloqueo.
+- H-10: evitar lecturas y validaciones duplicadas conservando recaptura
+  inmediatamente anterior a escritura, huella y verificación posterior.
+- H-13: carga perezosa, contador de pendientes y flujo de aprobación en chat.
+- H-15/H-23: minimizar retención de datos y respaldo de configuración local
+  sin secretos; antes de escalar, comprobar tratamiento de información
+  sanitaria y restauración en entorno separado.
+
+## Después del piloto
+
+- H-14/H-19/H-20/H-21/H-22: mantenimiento, documentación vigente, nombres
+  de presupuesto idempotentes, diagnóstico de fallos scheduler y backups.
+- H-16/H-17: paginación y FTS5 si cobertura/recuperación del piloto lo exigen.
+- H-18: Playwright y CWV/PSI, análisis CRO y handoff a repos web de clientes.
+- Incorporar Borja y Diana con cuentas, medición, presupuesto y objetivos
+  verificados independientemente. Verificar continuidad de memoria al cambiar
+  de proveedor antes de autorizar autonomía multicliente.
+
+## Fuentes de las decisiones que matizan la auditoría
+
+- https://sqlite.org/wal.html#the_wal_reset_bug
+- https://docs.python.org/3/library/sqlite3.html#how-to-use-the-connection-context-manager
+- https://support.google.com/google-ads/answer/7065882
+- https://support.google.com/google-ads/answer/2453972
+- https://developers.google.com/ads/blog/posts/2026/06/updates-to-smart-bidding-strategy
+
+Reglas invariantes: aumentos de presupuesto solo tras consentimiento específico
+del diff vigente; eliminación de recursos prohibida; ninguna acreditación de
+leads a partir de una configuración de etiquetas; no exponer datos de pacientes;
+no reintentar mutaciones inciertas. El merge no habilita escrituras.

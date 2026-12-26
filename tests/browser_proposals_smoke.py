@@ -4,6 +4,7 @@ Optional QA dependency: Playwright, never used by the app. No external Ads calls
 """
 import json
 import sys
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,11 +30,19 @@ def main():
             {'campaign': {'id': str(100+i), 'name': 'Fixture campaña '+str(i), 'status': 'PAUSED'},
              'metrics': {'costMicros': '19000000'}} for i in range(31)]
         with patch.object(o, 'diagnosis', return_value=fixture.diag), sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fixture.port}/')
             page.locator('#prompt').wait_for()
+            expect(page.locator('#mode')).to_contain_text('Solo lectura')
+
+            # Emergency stop is visible even in read-only mode; explicit rearm.
+            page.locator('#runtime-stop').click()
+            expect(page.locator('#mode')).to_contain_text('Escrituras bloqueadas')
+            expect(page.locator('#runtime-stop')).to_contain_text('Rearmar')
+            page.once('dialog', lambda dialog: dialog.accept('REARMAR ESCRITURAS'))
+            page.locator('#runtime-stop').click()
             expect(page.locator('#mode')).to_contain_text('Solo lectura')
 
             # Saved diagnosis, KPI comparison and filtered/paginated evidence in chat.
@@ -54,6 +63,7 @@ def main():
             expect(diagnostic.locator('pre').first).not_to_be_visible()
 
             # Create an optimization without editing JSON.
+            page.locator('#tab-actions').click()
             page.locator('#chat-create').click()
             form = page.locator('#proposal-form')
             form.locator('[name="title"]').fill('Fixture propuesta guiada')
@@ -95,8 +105,10 @@ def main():
             # The same component/state is used on the unified Tasks page.
             page.locator('[data-page="tasks"]').click()
             task = page.locator('#task-list .proposal-card').filter(has_text='Fixture propuesta guiada')
-            expect(task).to_contain_text('VALIDATED')
-            expect(task.locator('table')).to_contain_text('PAUSED')
+            expect(task).to_contain_text('DRAFT')
+            expect(task).to_contain_text('campaña no accesible')
+            expect(task.locator('.chat-apply')).to_have_count(0)
+            expect(task.locator('table')).to_have_count(0)
             page.locator('#task-kind').select_option('plans')
             expect(page.locator('#task-list .proposal-card')).to_have_count(0)
             page.locator('#new-task').click()
@@ -141,14 +153,17 @@ def main():
                 'fingerprint': 'fixture-increase', 'diff': [{'action': 'increase_budget', 'before': '2', 'after': '3'}]})
             page.reload()
             page.locator('#prompt').wait_for()
+            page.locator('#tab-actions').click()
             increase_card = page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture aumento')
             expect(increase_card.locator('.chat-run')).to_have_count(0)
             expect(increase_card).to_contain_text('AUTORIZO AUMENTO Fixture aumento')
             expect(increase_card.locator('.chat-apply')).to_be_disabled()
             # Reload retains both proposal kinds and exact validation status.
             expect(page.locator('#chatApprovals')).to_contain_text('Fixture campaña guiada')
-            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('VALIDATED')
-            page.screenshot(path='/workspace/.altamira-context-qa/phase2-chat.png', full_page=True)
+            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('DRAFT')
+            # Screenshot only when an explicit output directory is provided.
+            if os.environ.get('QA_SCREENSHOT_DIR'):
+                page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/'phase2-chat.png'), full_page=True)
             page.locator('#client').select_option('borja')
             expect(page.locator('#chatApprovals .proposal-card')).to_have_count(0)
             expect(page.locator('#shared-context')).not_to_contain_text('Fixture campaña')

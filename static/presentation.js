@@ -11,7 +11,7 @@
   const list = value => Array.isArray(value) ? value : [];
   const states = {DRAFT:'Borrador',VALIDATED:'Validada',APPLYING:'Aplicación en curso',CREATED_PAUSED:'Campaña creada pausada',VERIFIED_PAUSED:'Campaña pausada verificada según el registro',APPLIED:'Aplicada · pendiente de verificación',VERIFIED:'Verificada según el registro',REVIEW_REQUIRED:'Requiere revisión',FAILED:'Fallida',ERROR:'Error',RUNNING:'En curso',COMPLETED:'Completado',SUCCESS:'Completado',OK:'Correcto',PAUSED:'Pausada',ENABLED:'Habilitada'};
   const actions = {pause_campaign:'Pausar campaña',enable_campaign:'Habilitar campaña',disable_partners:'Desactivar redes adicionales',reduce_budget:'Reducir presupuesto',increase_budget:'Aumentar presupuesto',change_bidding:'Cambiar estrategia de puja',add_negative:'Añadir palabra clave negativa',pause_keyword:'Pausar palabra clave',add_keyword:'Añadir palabra clave',add_rsa:'Añadir anuncio adaptable de búsqueda (RSA)',pause_ad:'Pausar anuncio'};
-  const labels = {id:'ID',name:'Nombre',status:'Estado',campaign:'Campaña',adGroup:'Grupo de anuncios',adGroupAd:'Anuncio',adGroupCriterion:'Criterio',keyword:'Palabra clave',keywords:'Palabras clave',text:'Texto',match:'Concordancia',matchType:'Concordancia',headlines:'Titulares',descriptions:'Descripciones',responsiveSearchAd:'Anuncio adaptable de búsqueda (RSA)',finalUrls:'URL de destino',landing:'Página de destino',reason:'Justificación',target:'Recurso',strategy:'Estrategia',target_cpa:'CPA objetivo',daily_eur:'Presupuesto diario (EUR)',monthly_budget:'Presupuesto mensual (EUR)',max_cpc:'CPC máximo (EUR)',negatives:'Palabras clave negativas',geo_ids:'Ubicaciones (ID)',impressions:'Impresiones',clicks:'Clics',cost:'Coste',costMicros:'Coste',conversions:'Conversiones',allConversions:'Todas las conversiones',all_conversions:'Todas las conversiones',ctr:'CTR',ctr_pct:'CTR (%)',cpc:'CPC',averageCpc:'CPC medio',cpa:'CPA',costPerConversion:'Coste por conversión',cvr_pct:'Tasa de conversión (%)',date:'Fecha',metrics:'Métricas',segments:'Segmentos',account:'Cuenta',currencyCode:'Moneda',currency_code:'Moneda',daily:'Exposición diaria',monthly_estimate:'Exposición mensual estimada',cap:'Techo mensual',targetSearchNetwork:'Red de búsqueda adicional',targetPartnerSearchNetwork:'Partners de búsqueda',targetContentNetwork:'Red de contenido',message:'Mensaje',severity:'Gravedad',period:'Periodo',start:'Inicio',end:'Fin',from:'Desde',to:'Hasta',count:'Recuento',resourceName:'Nombre técnico del recurso'};
+  const labels = {id:'ID',name:'Nombre',status:'Estado',campaign:'Campaña',adGroup:'Grupo de anuncios',adGroupAd:'Anuncio',adGroupCriterion:'Criterio',keyword:'Palabra clave',keywords:'Palabras clave',text:'Texto',match:'Concordancia',matchType:'Concordancia',headlines:'Titulares',descriptions:'Descripciones',responsiveSearchAd:'Anuncio adaptable de búsqueda (RSA)',finalUrls:'URL de destino',landing:'Página de destino',reason:'Justificación',target:'Recurso',strategy:'Estrategia',target_cpa:'CPA objetivo',daily_eur:'Presupuesto diario (EUR)',monthly_budget:'Presupuesto mensual (EUR)',max_cpc:'CPC máximo (EUR)',negatives:'Palabras clave negativas',geo_ids:'Ubicaciones (ID)',impressions:'Impresiones',clicks:'Clics',cost:'Coste',costMicros:'Coste',conversions:'Conversiones',allConversions:'Todas las conversiones',all_conversions:'Todas las conversiones',ctr:'CTR',ctr_pct:'CTR (%)',cpc:'CPC',averageCpc:'CPC medio',cpa:'CPA',costPerConversion:'Coste por conversión',cvr_pct:'Tasa de conversión (%)',date:'Fecha',metrics:'Métricas',segments:'Segmentos',account:'Cuenta',currencyCode:'Moneda',currency_code:'Moneda',daily:'Exposición diaria',monthly_estimate:'Exposición mensual estimada',cap:'Techo mensual',targetSearchNetwork:'Red de búsqueda adicional',targetPartnerSearchNetwork:'Partners de búsqueda',targetContentNetwork:'Red de contenido',message:'Mensaje',severity:'Gravedad',period:'Periodo',start:'Inicio',end:'Fin',from:'Desde',to:'Hasta',count:'Recuento',resourceName:'Nombre técnico del recurso',goal_config:'Configuración de objetivos',measurement_actions:'Acciones de conversión auditadas',effective_goals:'Objetivos efectivos por campaña',ads_link:'Vinculación directa GA4–Ads',auto_tagging:'Etiquetado automático',effective_goals_coverage:'Fuentes de objetivos incompletas',measurement_actions_received:'Acciones de conversión recibidas',ga4_events:'Eventos GA4 agregados (muestra)',ga4_key_events:'Eventos clave GA4 (muestra)',gtm_tags:'Etiquetas GTM (muestra)',gtm_triggers:'Activadores GTM (muestra)',ads_period:'Periodo Ads',ga4_period:'Periodo de eventos GA4',measurement_declared_at_capture:'Declaración de medición en la captura',ga4_coverage:'Cobertura GA4',gtm_counts:'Recuento GTM',seo:'Captura SEO',cro:'Captura CRO'};
   const label = key => labels[key] || String(key).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ');
   const status = code => '<span class="chip">'+esc(states[code] || 'Estado registrado')+' <small>('+esc(code == null ? 'Sin estado' : code)+')</small></span>';
   function value(v) {
@@ -39,6 +39,8 @@
     const increase = r.requires_budget_consent === true || aa.some(a => a && a.type === 'increase_budget') || diff.some(d => d && d.action === 'increase_budget');
     let html = '<article class="approval-card proposal-card"><div class="section-head"><strong>'+esc(r.title ?? p.title ?? p.name ?? 'Propuesta')+'</strong>'+status(r.status)+'</div>';
     html += '<p class="muted">ID: '+esc(r.id ?? '—')+' · Fecha: '+esc(r.created ?? '—')+'</p>';
+    if (p.revision_of) html += '<p class="muted">Revisión '+esc(p.revision)+' · sustituye '+esc(p.revision_of)+'</p>';
+    if (r.status==='SUPERSEDED') html += '<p class="note">Sustituida por '+esc(result.superseded_by||'una revisión')+'; no ejecutable.</p>';
     if (p.objective != null) html += section('Objetivo', value(p.objective));
     if (p.evaluation != null) html += section('Evaluación', value(p.evaluation));
     if (aa.length) html += section('Acciones propuestas','<ol>'+aa.map(a => '<li><strong>'+esc(actions[a.type] || a.type || 'Acción sin especificar')+'</strong>'+fields(a,['target','reason','text','match','daily_eur','strategy','target_cpa','landing','headlines','descriptions'])+'</li>').join('')+'</ol>');
@@ -59,7 +61,7 @@
     if (r.legacy) html += '<p class="warning">Registro histórico sin atribución confirmada. Acciones no disponibles.</p>';
     const disabled = write === true ? '' : ' disabled', data = ' data-i="'+esc(index)+'"';
     if (!r.legacy && ['DRAFT','VALIDATED'].includes(r.status)) {
-      html += '<div class="actions"><button type="button" class="secondary chat-validate"'+data+'>Validar en Google · sin cambios</button>';
+      html += '<div class="actions"><button type="button" class="secondary chat-validate"'+data+'>Validar en Google · sin cambios</button><button type="button" class="secondary chat-revise"'+data+'>Editar borrador</button>';
       if (!increase) html += '<button type="button" class="primary chat-run"'+data+disabled+'>Autorizar validación y ejecución</button>';
       if (r.status === 'VALIDATED') {
         // Never reconstruct, trim, or prefill the backend's exact consent phrase.
@@ -77,11 +79,19 @@
   function diagnosis(result) {
     const r = result || {}, current = object(r.current) ? r.current : {}, previous = object(r.previous) ? r.previous : {};
     const keys = Array.from(new Set([...Object.keys(current),...Object.keys(previous)]));
-    let html = '<article class="diagnosis"><h3>Diagnóstico guardado</h3>'+metadata(r);
-    html += section('Indicadores',table(['Indicador','Periodo guardado','Periodo anterior'],keys.map(k => [esc(label(k)),value(current[k]),value(previous[k])])));
+    let html = '<article class="diagnosis"><h3>'+ (r.scope==='measurement'?'Diagnóstico de medición guardado':'Diagnóstico guardado')+'</h3>'+metadata(r);
+    if(r.scope!=='measurement'||keys.length) html += section('Indicadores',table(['Indicador','Periodo guardado','Periodo anterior'],keys.map(k => [esc(label(k)),value(current[k]),value(previous[k])])));
     if (r.previous_period != null) html += section('Periodo anterior',value(r.previous_period));
     if (r.lag_days != null) html += '<p>Retraso de conversión considerado (días): '+value(r.lag_days)+'</p>';
     html += section('Señales detectadas', rows(Array.isArray(r.flags) ? {items:r.flags} : r.flags || {items:[]}));
+    if (object(r.integrated)) {
+      const m = r.integrated, sourceNames = {conversions:'Acciones de conversión Ads',goals:'Objetivos de campaña',goal_config:'Configuración efectiva de objetivos',account_goals:'Objetivos de cuenta',conversion_breakdown:'Desglose de conversiones',ga4:'GA4 Data',ga4_key_events:'GA4 Admin',gtm_live:'Tag Manager publicado',ga4_metadata:'Metadatos GA4',campaign_config:'Campañas',ads_link:'Vinculación directa GA4–Ads',auto_tagging:'Etiquetado automático'};
+      const sourceStates = {read_ok:'Leído en la captura',error:'Error de lectura',not_available:'No disponible'};
+      html += section('Medición y cobertura multicanal',
+        '<p class="muted">Evidencia guardada, no conexión en vivo ni validación de recepción de leads.</p>'+
+        table(['Fuente','Estado en la captura'],Object.entries(m.sources || {}).map(([key,state])=>[esc(sourceNames[key] || label(key)),esc(sourceStates[state] || state)]))+
+        fields(m,['ads_period','ga4_period','measurement_declared_at_capture','measurement_actions_received','ga4_coverage','gtm_counts','ads_link','auto_tagging','effective_goals_coverage','seo','cro','errors']));
+    }
     html += section('Datos disponibles','<ul>'+Object.entries(r.datasets || {}).map(([key,count]) => '<li><button type="button" class="secondary" data-dataset="'+esc(key)+'">'+esc(label(key))+' ('+esc(count)+')</button></li>').join('')+'</ul>');
     if (r.candidates) html += section('Candidatos guardados',rows(r.candidates));
     if (r.errors && Object.keys(r.errors).length) html += section('Incidencias de fuentes',value(r.errors));
@@ -143,5 +153,37 @@
   function error(message) {
     return '<div class="error" role="alert"><strong>No se pudo completar la operación.</strong><p>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
   }
-  return Object.freeze({proposal,diagnosis,rows,trace,error});
+  // Safe, intentionally limited Markdown for model answers. Never interpret HTML,
+  // links, images, JS or remote embeds; only generate fixed structural tags.
+  function chatText(text) {
+    const lines=String(text??'').replace(/\r\n?/g,'\n').split('\n');
+    const inline=v=>esc(v).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g,(_,code,bold)=>code!==undefined?'<code>'+code+'</code>':'<strong>'+bold+'</strong>');
+    const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim());
+    const separator=line=>line && line.includes('|') && cells(line).every(v=>/^:?-{3,}:?$/.test(v));
+    let out='',i=0;
+    while(i<lines.length){
+      const l=lines[i];
+      if(!l.trim()){i++;continue}
+      if(/^\s*```/.test(l)){
+        const block=[];i++;while(i<lines.length&&!/^\s*```/.test(lines[i]))block.push(lines[i++]);
+        if(i<lines.length)i++;out+='<pre><code>'+esc(block.join('\n'))+'</code></pre>';continue
+      }
+      const heading=l.match(/^\s*(#{1,6})\s+(.+)$/);
+      if(heading){const level=Math.min(4,heading[1].length+2);out+='<h'+level+'>'+inline(heading[2])+'</h'+level+'>';i++;continue}
+      if(l.includes('|')&&separator(lines[i+1])){
+        const header=cells(l),rows=[];i+=2;
+        while(i<lines.length&&lines[i].includes('|')&&lines[i].trim()&&cells(lines[i]).length===header.length)rows.push(cells(lines[i++]));
+        out+='<div class="table-wrap"><table><thead><tr>'+header.map(v=>'<th>'+inline(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+inline(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';continue
+      }
+      const bullet=l.match(/^\s*([-*]|\d+\.)\s+(.+)$/);
+      if(bullet){
+        const ordered=/\d/.test(bullet[1]),tag=ordered?'ol':'ul';out+='<'+tag+'>';
+        while(i<lines.length){const match=lines[i].match(/^\s*([-*]|\d+\.)\s+(.+)$/);if(!match||/\d/.test(match[1])!==ordered)break;out+='<li>'+inline(match[2])+'</li>';i++}
+        out+='</'+tag+'>';continue
+      }
+      out+='<p>'+inline(l)+'</p>';i++;
+    }
+    return out;
+  }
+  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText});
 });

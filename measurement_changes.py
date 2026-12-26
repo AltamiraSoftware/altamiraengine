@@ -1,0 +1,190 @@
+"""Explicit, account-bound measurement proposals. No deletes or automatic writes.
+Only marks an observed successful lead event as GA4 key event, or publishes an
+already-created GTM version with narrowly supported changes, after human review.
+"""
+import hashlib
+import json
+from contextlib import closing
+import re
+import uuid
+from datetime import datetime,timezone,timedelta
+from urllib.parse import urlencode
+import engine as e
+import measurement as m
+import turn_store
+
+TTL=timedelta(minutes=30)
+SUCCESS_EVENTS={'generate_lead','form_submit_success','contact_form_success','lead_confirmed','appointment_booked','booking_confirmed','form_success','contact_success'}
+
+def now():return datetime.now(timezone.utc)
+def stamp():return now().isoformat()
+def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+def scope(c):
+    return {'customer':turn_store.customer(c),'ga4':str(c.get('ga4_property','')),'gtm_account':str(c.get('gtm_account','')),'gtm_container':str(c.get('gtm_container',''))}
+
+def parent(c):
+    return 'accounts/'+m.numeric(c.get('gtm_account',''),'GTM Account ID')+'/containers/'+m.numeric(c.get('gtm_container',''),'GTM Container ID')
+
+def gtm_versions(c):
+    out=m.get(m.GTM+parent(c)+'/version_headers?includeDeleted=false')
+    return {'rows':[{k:r[k] for k in ('containerVersionId','name','numTags','numTriggers','numVariables') if k in r}
+                    for r in out.get('containerVersionHeader',[])[:100] if not r.get('deleted')],
+            'truncated':bool(out.get('nextPageToken')) or len(out.get('containerVersionHeader',[]))>100}
+
+def gtm_workspaces(c):
+    out=m.get(m.GTM+parent(c)+'/workspaces')
+    return {'rows':[{k:r[k] for k in ('workspaceId','name') if k in r} for r in out.get('workspace',[])[:100]],
+            'truncated':bool(out.get('nextPageToken')) or len(out.get('workspace',[]))>100,
+            'note':'Solo inventario. Crear versión consume el workspace en Google; esta herramienta no lo hace.'}
+
+def _version(c,ident=None):
+    base=parent(c)
+    url=m.GTM+base+('/versions:live' if ident is None else '/versions/'+m.numeric(ident,'ID de versión'))
+    raw=m.get(url)
+    if not isinstance(raw,dict) or raw.get('deleted') or raw.get('path')!=base+'/versions/'+str(raw.get('containerVersionId','')) or not raw.get('fingerprint'):
+        raise e.Problem('Versión GTM no verificable.')
+    if ident is not None and str(raw['containerVersionId'])!=str(ident):raise e.Problem('Versión GTM no coincide.')
+    return raw
+
+ENTITIES={'tag':'tagId','trigger':'triggerId','variable':'variableId','folder':'folderId','builtInVariable':'type',
+          'customTemplate':'templateId','zone':'zoneId','client':'clientId','transformation':'transformationId'}
+SAFE_TAGS={'gaawe','googtag','gaawc'}
+SAFE_TRIGGERS={'customEvent','pageview','domReady','windowLoaded'}
+def _entities(raw,key,idkey):
+    result={}
+    for entity in raw.get(key,[]):
+        ident=str(entity.get(idkey,''))
+        if not ident or ident in result:raise e.Problem('Inventario GTM ambiguo.')
+        result[ident]=entity
+    return result
+
+def _entity_content(entity):
+    # GTM may replace administrative fingerprints/path when versioning an unchanged entity.
+    return {k:v for k,v in entity.items() if k not in ('path','fingerprint','tagManagerUrl','workspaceId','accountId','containerId')}
+
+def compare_versions(c,ident):
+    live=_version(c);target=_version(c,ident)
+    if live['containerVersionId']==target['containerVersionId']:raise e.Problem('Esa versión ya está publicada.')
+    changes=[];blockers=[]
+    # No hidden changes to unknown resource collections or container configuration.
+    meta={'path','accountId','containerId','containerVersionId','name','description','deleted','fingerprint','tagManagerUrl'}
+    for key in set(live)|set(target):
+        if key in meta or key in ENTITIES:continue
+        if key=='container':
+            if _entity_content(live.get(key,{ }))!=_entity_content(target.get(key,{ })):blockers.append('Configuración del contenedor modificada.')
+        elif live.get(key)!=target.get(key):blockers.append('Campo de versión no soportado: '+key)
+    for key,idkey in ENTITIES.items():
+        before=_entities(live,key,idkey);after=_entities(target,key,idkey)
+        if set(before)-set(after):blockers.append('Eliminación de entidades '+key+' bloqueada.')
+        for eid,value in after.items():
+            previous=before.get(eid)
+            if previous is not None and _entity_content(previous)==_entity_content(value):continue
+            changes.append({'entity':key,'id':eid,'operation':'add' if previous is None else 'change',
+                            'name':str(value.get('name',''))[:100],'type':str(value.get('type',''))[:80]})
+            if key=='tag':
+                if value.get('type') not in SAFE_TAGS or (previous and previous.get('type')!=value.get('type')):
+                    blockers.append('Etiqueta de tipo no admitido o cambio de tipo.')
+                # Disabling an existing tag also changes collection; require manual review outside this tool.
+                if previous and value.get('paused') is True and previous.get('paused') is not True: blockers.append('Desactivación de etiqueta bloqueada.')
+            elif key=='trigger':
+                if value.get('type') not in SAFE_TRIGGERS or (previous and previous.get('type')!=value.get('type')):
+                    blockers.append('Activador no admitido o cambio de tipo.')
+            else:blockers.append('Cambio en '+key+' requiere revisión y publicación manual en GTM.')
+    if not changes:blockers.append('No se detectó un cambio de medición compatible.')
+    if len(changes)>25:blockers.append('Demasiados cambios para una revisión segura.')
+    return {'live_version':str(live['containerVersionId']),'target_version':str(target['containerVersionId']),
+            'live_digest':digest(live),'target_digest':digest(target),'remote_fingerprint':target['fingerprint'],
+            'changes':changes[:25],'blockers':list(dict.fromkeys(blockers)),
+            'note':'Resumen sin código ni parámetros. Revisa los valores exactos, Preview, consentimiento, destinos y ausencia de PII en Google Tag Manager antes de aprobar.'}
+
+def key_preview(c,event):
+    if event not in SUCCESS_EVENTS:raise e.Problem('Solo nombres genéricos de éxito de lead admitidos; clics, page_view y datos clínicos no son conversiones certificables.')
+    prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+    current=m.key_events(c)
+    if current['truncated']:raise e.Problem('Inventario GA4 incompleto.')
+    if any(x.get('eventName')==event for x in current['rows']):raise e.Problem('El evento ya está marcado como clave.')
+    out=e.request('https://analyticsdata.googleapis.com/v1beta/properties/'+prop+':runReport',
+                  {'dateRanges':[{'startDate':'30daysAgo','endDate':'yesterday'}],'dimensions':[{'name':'eventName'}],
+                   'metrics':[{'name':'eventCount'}],'dimensionFilter':{'filter':{'fieldName':'eventName','stringFilter':{'matchType':'EXACT','value':event,'caseSensitive':True}}},
+                   'limit':'5','returnPropertyQuota':True},{'Authorization':'Bearer '+e.token()})
+    rows=out.get('rows',[])
+    if len(rows)!=1 or rows[0].get('dimensionValues',[{}])[0].get('value')!=event:
+        raise e.Problem('Evento no encontrado de forma inequívoca en GA4 en 30 días.')
+    try:count=int(rows[0]['metricValues'][0]['value'])
+    except (ValueError,TypeError,KeyError,IndexError):raise e.Problem('Evento sin recuento verificable.') from None
+    if count<=0:raise e.Problem('Sin recepción observada del evento.')
+    return {'event':event,'observed_count':count,'period':'30 días completos','countingMethod':'ONCE_PER_EVENT',
+            'inventory_digest':digest(sorted(current['rows'],key=lambda x:x.get('name',''))),
+            'note':'El recuento no certifica que sea un lead. Comprueba éxito real, deduplicación, consentimiento y ausencia de datos personales antes de aprobar.'}
+
+def preview(c,kind,value):
+    if kind=='ga4_key_event':
+        detail=key_preview(c,value)
+        # Recounts can increase naturally between validation and approval.
+        bound={k:v for k,v in detail.items() if k!='observed_count'}
+    elif kind=='gtm_publish':
+        detail=compare_versions(c,value);bound=detail
+    else:raise e.Problem('Tipo de cambio de medición no autorizado.')
+    return detail,digest({'scope':scope(c),'kind':kind,'value':value,'diff':bound})
+
+def ensure(db):
+    with closing(db()) as d,d:d.execute("""CREATE TABLE IF NOT EXISTS measurement_changes(
+        id TEXT PRIMARY KEY, client TEXT NOT NULL, scope TEXT NOT NULL, kind TEXT NOT NULL,
+        value TEXT NOT NULL, diff TEXT NOT NULL, fingerprint TEXT NOT NULL, status TEXT NOT NULL,
+        created TEXT NOT NULL, result TEXT)""")
+
+def present(r):
+    item=dict(r);item.pop('scope',None);item['diff']=json.loads(item['diff']);item['diff'].pop('remote_fingerprint',None)
+    item['result']=json.loads(item['result']) if item['result'] else None
+    item['confirmation']=('CREAR EVENTO '+item['value'] if item['kind']=='ga4_key_event' else 'PUBLICAR VERSION '+item['value'])
+    return item
+
+def list_changes(db,c):
+    ensure(db)
+    with closing(db()) as d,d:
+        return [present(r) for r in d.execute('SELECT * FROM measurement_changes WHERE client=? AND scope=? ORDER BY created DESC LIMIT 50',(c['id'],json.dumps(scope(c),sort_keys=True)))]
+
+def stage(db,c,kind,value):
+    if not isinstance(value,str):raise e.Problem('Identificador inválido.')
+    detail,fp=preview(c,kind,value)
+    ident=uuid.uuid4().hex;ensure(db)
+    status='BLOCKED' if detail.get('blockers') else 'VALIDATED'
+    with closing(db()) as d,d:
+        d.execute('INSERT INTO measurement_changes VALUES(?,?,?,?,?,?,?,?,?,NULL)',
+                  (ident,c['id'],json.dumps(scope(c),sort_keys=True),kind,value,json.dumps(detail,ensure_ascii=False),fp,status,stamp()))
+        return present(d.execute('SELECT * FROM measurement_changes WHERE id=?',(ident,)).fetchone())
+
+def _state(db,ident,status,result=None):
+    with closing(db()) as d,d:d.execute('UPDATE measurement_changes SET status=?,result=? WHERE id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,ident))
+
+def approve(db,c,ident,fp,confirm,reviewed,invalidate):
+    """Caller must hold the shared mutation lock. Never call from LLM/scheduler."""
+    ensure(db)
+    with closing(db()) as d,d:r=d.execute('SELECT * FROM measurement_changes WHERE id=? AND client=? AND scope=?',(ident,c['id'],json.dumps(scope(c),sort_keys=True))).fetchone()
+    if not r or r['status']!='VALIDATED':raise e.Problem('Propuesta no validada para esta cuenta.')
+    item=present(r)
+    if not fp or fp!=item['fingerprint'] or confirm!=item['confirmation'] or reviewed is not True:raise e.Problem('Revisa el diff exacto y confirma la comprobación manual.')
+    flag='ALLOW_MEASUREMENT_WRITE' if item['kind']=='ga4_key_event' else 'ALLOW_GTM_PUBLISH'
+    if e.env(flag).lower()!='true':raise e.Problem('Escritura deshabilitada: '+flag)
+    if now()-datetime.fromisoformat(item['created'])>TTL:_state(db,ident,'STALE');raise e.Problem('Validación caducada; prepara otra.')
+    try:detail,new_fp=preview(c,item['kind'],item['value'])
+    except e.Problem:_state(db,ident,'STALE');raise
+    if fp!=new_fp or detail.get('blockers'):_state(db,ident,'STALE');raise e.Problem('El estado remoto ha cambiado. Prepara otra propuesta.')
+    # Never leave previous measurement certification valid after a potential change.
+    invalidate(c)
+    _state(db,ident,'APPLYING')
+    try:
+        if item['kind']=='ga4_key_event':
+            prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+            e.request(m.ADMIN+'properties/'+prop+'/keyEvents',{'eventName':item['value'],'countingMethod':'ONCE_PER_EVENT'},{'Authorization':'Bearer '+e.token()})
+            verified=any(x.get('eventName')==item['value'] for x in m.key_events(c)['rows'])
+        else:
+            url=m.GTM+parent(c)+'/versions/'+item['value']+':publish?'+urlencode({'fingerprint':detail['remote_fingerprint']})
+            response=e.request(url,headers={'Authorization':'Bearer '+e.token()},method='POST')
+            verified=not response.get('compilerError') and str(_version(c)['containerVersionId'])==item['value']
+        _state(db,ident,'VERIFIED' if verified else 'REVIEW_REQUIRED',{'verified':verified,'measurement_certified':False})
+    except Exception:
+        _state(db,ident,'REVIEW_REQUIRED',{'message':'Resultado remoto incierto; no reintentar sin inspeccionar el estado actual.'})
+        raise e.Problem('Resultado incierto. Revisa Google antes de otra acción.') from None
+    with closing(db()) as d,d:return present(d.execute('SELECT * FROM measurement_changes WHERE id=?',(ident,)).fetchone())
