@@ -186,3 +186,37 @@ una copia WAL puede fallar. Se añade una regresión con WAL sin checkpoint,
 restauración y lectura concurrente (20 lectores y 2 escritores). Guardar
 copias cifradas y parar la instancia antigua antes de actualizar. No copiar
 solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
+
+
+## Auditoría independiente — H-02 / H-03 / H-11
+
+- Continuidad efímera por objeto de proveedor, modelo y turno, sin persistir
+  firmas ni razonamiento. Fixtures nativos para OpenRouter, Gemini compatible
+  y reasoning_content (p. ej. DeepSeek). El transporte normal ignora metadatos
+  de historial; si los argumentos firmados cambian por redacción, no se reenvían.
+  El fallback de síntesis usa contexto limpio sin firmas. Probar cada modelo real
+  en el piloto; no se presume compatibilidad universal. Ver documentación:
+  https://openrouter.ai/docs/use-cases/reasoning-tokens ,
+  https://openrouter.ai/docs/guides/routing/provider-selection ,
+  https://ai.google.dev/gemini-api/docs/thought-signatures ,
+  https://api-docs.deepseek.com/guides/thinking_mode .
+- La parada global persiste en SQLite; el endpoint protegido por el token local
+  no espera el bloqueo de mutaciones del motor. El transporte verifica el
+  permiso generacional tras reservar cuota y justo antes del envío para
+  Ads/GA4 Admin/GTM. No se reserva una segunda mutación al rearmar. Una solicitud
+  ya autorizada/reservada para envio no se puede retirar; el resultado incierto
+  exige revisión. No se relajan flags ni aprobaciones. Las propuestas se pueden
+  seguir preparando y validando sin mutar; las delegaciones y la autorización
+  de escritura programada no se restauran.
+- La clasificación central de procedencia incluye fuentes conocidas y falla
+  cerrada ante nuevas herramientas. Conserva revisión humana para texto
+  externo, informes históricos detallados y contexto derivado de esos turnos;
+  el botón Limpiar conversación conserva el historial de auditoría pero separa
+  el nuevo contexto. El resumen precargado conserva métricas y conteos de errores,
+  no mensajes libres de error; el detalle permanece en el registro. Lecturas
+  estructuradas de Ads no se bloquean por defecto.
+  No constituye garantía contra toda inyección: el motor sigue recalculando
+  huellas, cuenta, presupuesto y medición y exige los permisos existentes.
+- Regresiones: parada durante espera de cuota, bloqueo de Ads/GA4/GTM y
+  transporte sin permiso, validación/lectura permitida, persistencia/rearme,
+  HTTP sin esperar mutation_lock, chat detenido y fuente heredada.

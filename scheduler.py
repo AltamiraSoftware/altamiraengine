@@ -10,6 +10,7 @@ from contextlib import closing
 import engine as e
 import ai_provider as providers
 import turn_store
+import runtime_control as control
 
 _LOCK=threading.Lock()
 
@@ -59,6 +60,7 @@ def configure(db,c,body):
     ensure(db)
     with closing(db()) as d,d:
         d.execute('BEGIN IMMEDIATE')
+        if apply:control.check_on(d)
         if enabled and d.execute("SELECT 1 FROM review_runs WHERE client=? AND status='RUNNING'",(c['id'],)).fetchone():raise e.Problem('Revisión en curso; puedes desactivarla, no sustituirla todavía.')
         d.execute('INSERT OR REPLACE INTO review_schedules(client,customer,enabled,interval_days,lookback,mode,apply_authorized,next_due,updated,provider_binding) VALUES(?,?,?,?,?,?,?,?,?,?)',
                   (c['id'],account,int(enabled),interval,days,mode,int(apply),iso(now()+timedelta(days=interval)),iso(),binding))

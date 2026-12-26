@@ -16,13 +16,14 @@ class Provider:
     timeout:int=120
     effort:str='off'
     token_parameter:str='max_tokens'
+    require_parameters:bool=True
 
     def binding(self):
         # No secret is stored; an endpoint/model/fallback change requires renewed
         # scheduled consent. Interactive configuration is operator-controlled.
-        return hashlib.sha256(json.dumps([self.name,self.endpoint,self.model,self.fallback,self.tools,self.token_parameter]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([self.name,self.endpoint,self.model,self.fallback,self.tools,self.token_parameter,self.require_parameters]).encode()).hexdigest()
 
-    def ask(self,messages,payload=None,*,selected=None,synthesis=False):
+    def ask(self,messages,payload=None,*,selected=None,synthesis=False,continuity=None):
         from context_service import outbound_messages
         payload=dict(payload or {})
         if set(payload)-{'tools','tool_choice'}:raise e.Problem('Parámetros de IA no autorizados.')
@@ -30,9 +31,12 @@ class Provider:
         if self.name!='openrouter':payload.pop('tool_choice',None) # default auto, compatible servers differ
         if selected and selected not in (self.model,self.fallback):raise e.Problem('Modelo no configurado para este proveedor.')
         data={'model':selected or self.model,'messages':outbound_messages(messages),self.token_parameter:self.max_output,**payload}
+        if continuity is not None and not synthesis and payload.get('tools'):
+            continuity.attach(self,selected or self.model,messages,data['messages'],payload)
         headers={'Authorization':'Bearer '+self.key} if self.key else {}
         if self.name=='openrouter':
             data['provider']={'data_collection':'deny','zdr':True}
+            if payload.get('tools'):data['provider']['require_parameters']=self.require_parameters
             headers['X-Title']='Altamira Marketing Engine'
             if self.effort!='off':data['reasoning']={'effort':'minimal','exclude':True} if synthesis else {'effort':self.effort}
         # Never pass cloud credentials to a local or alternate provider; never
@@ -86,9 +90,11 @@ def configured():
     if len(model)>200 or len(fallback)>200 or any(ord(ch)<32 for ch in model+fallback):raise e.Problem('Identificador de modelo inválido.')
     param=e.env('AI_TOKEN_PARAMETER') or 'max_tokens'
     if param not in ('max_tokens','max_completion_tokens'):raise e.Problem('AI_TOKEN_PARAMETER inválido.')
+    required=(e.env('OPENROUTER_REQUIRE_PARAMETERS') or 'true').lower() if name=='openrouter' else 'true'
+    if required not in ('true','false'):raise e.Problem('OPENROUTER_REQUIRE_PARAMETERS debe ser true o false.')
     return Provider(name,model,endpoint,key,fallback,tools=='true',
                     _integer('AI_MAX_OUTPUT_TOKENS',2500 if name=='local' else 8000,256,16000),
-                    _integer('AI_TIMEOUT_SECONDS',180 if name=='local' else 120,15,600),effort,param)
+                    _integer('AI_TIMEOUT_SECONDS',180 if name=='local' else 120,15,600),effort,param,required=='true')
 
 def public_status():
     try:

@@ -181,13 +181,13 @@ En Investigación, importa CSV o JSON con lista `keywords` (por ejemplo, un estu
 ## v3.2 — asistente como centro de operaciones
 
 - El panel arranca en el chat. Las consultas de capacidades se contestan localmente (sin coste de IA ni API Ads). Para auditorías profundas y revisión de anuncios se precargan datos específicos; máximo cinco lecturas dirigidas y cuatro rondas de herramientas por turno (una auditoría profunda contiene múltiples informes Ads). Las consultas idénticas se reutilizan. Las propuestas se guardan y muestran dentro del chat para validar y confirmar.
-- Se preservan los campos de razonamiento devueltos por OpenRouter solo durante el intercambio de herramientas, sin mostrarlos ni guardarlos. Las peticiones usan esfuerzo bajo, hasta 8.000 tokens de salida, contexto acotado y una síntesis nueva sin historial de llamadas. Si configuras `OPENROUTER_FALLBACK_MODEL` se puede hacer una síntesis adicional con ese modelo, con posibles costes; si sigue fallando, se muestran datos y propuestas locales. No se ejecutan cambios autónomos con respuesta incompleta. El modelo, proveedor y finish_reason se registran sin razonamiento privado.
+- Se preservan los metadatos de continuidad del protocolo devueltos por el proveedor (OpenRouter reasoning_details, firmas Gemini y reasoning_content compatible) únicamente dentro del mismo intercambio de herramientas, modelo y proveedor. No se muestran, guardan ni trasladan a una síntesis nueva. Los metadatos malformados, demasiado largos o incompatibles con la privacidad provocan una síntesis limpia y bloquean la ejecución automática. Las peticiones usan esfuerzo bajo, hasta 8.000 tokens de salida, contexto acotado y una síntesis nueva sin historial de llamadas. Si configuras `OPENROUTER_FALLBACK_MODEL` se puede hacer una síntesis adicional con ese modelo, con posibles costes; si sigue fallando, se muestran datos y propuestas locales. No se ejecutan cambios autónomos con respuesta incompleta. El modelo, proveedor y finish_reason se registran sin razonamiento privado.
 - Comandos exactos admitidos sin depender de IA: «pausa campaña NOMBRE», «activa campaña ID», «desactiva partners de NOMBRE». Se generan borradores para aprobación, nunca mutaciones directas.
 - Adjunta varios CSV, TSV o JSON desde el chat. Se detectan separadores, encabezados habituales en español/inglés y campos adicionales; las columnas desconocidas quedan como datos de contexto, no como keywords inventadas. La selección de archivos debe excluir datos personales o credenciales. Se conservan hasta 3.000 filas locales junto a las anteriores, con muestras acotadas para la IA.
 - Aprobación integrada: valida primero, comprueba los datos y escribe la confirmación exacta de la tarjeta. Aumentos exigen frase AUTORIZO AUMENTO y fingerprint. Nunca se eliminan recursos. Search exclusivamente.
 - Navegador optativo (Ubuntu): dentro de tu entorno Python instala `python3 -m pip install playwright` y `python3 -m playwright install chromium`, añade `ALLOW_BROWSER=true` a .env y reinicia. Si hace falta instalar dependencias del sistema, consulta la guía oficial de Playwright. Configura landings exactas en el perfil y pide «Navega mi landing ...». Chromium renderiza móvil sin reutilizar sesiones, con tráfico limitado a recursos HTTPS públicos del dominio autorizado mediante fetch interceptado; bloquea envíos, redirecciones externas y WebSockets. No accede a Google Ads web, no abre cuentas privadas, no envía formularios y no infiere Core Web Vitals. Los datos de página son evidencia no instrucciones. La Ads API sigue siendo el mecanismo de gestión.
 
-Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off` para omitirlo; de forma predeterminada es low.
+Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off` para omitirlo; de forma predeterminada es low. OpenRouter usa `require_parameters=true` cuando se envían herramientas (desactivar solo si se verifica un endpoint compatible mediante `OPENROUTER_REQUIRE_PARAMETERS=false`; ZDR/data_collection no cambian). El cambio en la huella de proveedor obliga a renovar el consentimiento de revisiones IA programadas.
 
 ## v3.3 — validación y ejecución desde el chat
 
@@ -741,3 +741,29 @@ no cambia el perfil, no valida ni ejecuta mutaciones y no usa permisos de escrit
 Referencias oficiales: [objetivos Ads](https://developers.google.com/google-ads/api/docs/conversions/goals/overview),
 [vínculos GA4](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list),
 [customer v26](https://developers.google.com/google-ads/api/fields/v26/customer).
+
+
+## Parada de emergencia y revisión de evidencia
+
+- **Parada de emergencia** en la cabecera: detiene nuevas escrituras del motor
+  para todos los clientes (Google Ads, creación de eventos clave GA4 y
+  publicación GTM). Lecturas, borradores y validateOnly siguen disponibles.
+  No pausa campañas que ya están publicándose. No cancela peticiones ya
+  autorizadas para envío o enviadas: comprobar inventario e historial antes
+  de repetir una operación incierta.
+- Se guarda en SQLite, sobrevive al reinicio, revoca delegaciones activas
+  y desautoriza escrituras programadas sin borrar las revisiones de lectura.
+  Una generación invalida operaciones que comenzaron antes de la parada,
+  incluso si se rearma mientras esperan a Google o a una cuota.
+- Para rearmar, confirma `REARMAR ESCRITURAS` en la cabecera. No cambia
+  los flags del servidor ni restaura autorizaciones revocadas. Las escrituras
+  permitidas continúan sujetas a diff, medición, límites y consentimiento.
+- Un turno que consulta texto externo, documentos, investigaciones, páginas,
+  análisis SEO/CRO guardados, resultados históricos detallados o herramientas
+  sin clasificación necesita aprobación individual, aunque la IA genere
+  una propuesta válida. El historial que llega al modelo conserva esa marca
+  de revisión; un chat nuevo (limpiar conversación, conservando auditoría)
+  permite iniciar un turno independiente con fuentes estructuradas.
+  Las órdenes locales exactas que no leen el historial son independientes.
+  Las lecturas de métricas y configuración Ads estructurada siguen permitidas;
+  la clasificación no sustituye los controles de ejecución.

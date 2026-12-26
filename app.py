@@ -27,6 +27,8 @@ import client_documents as docs
 import document_extract
 import hashlib
 import jobs
+import runtime_control as control
+import evidence_policy
 from context_service import ContextService, sanitize
 import turn_store as turns
 import context_legacy as legacy
@@ -244,6 +246,7 @@ def revise_proposal(c,kind,ident,plan):
 def grants(c):
     with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
 
+@control.scoped(lambda:db(),write=True)
 def issue_grant(c,body):
     target=o.resource(c,body.get('target'),'campaigns')
     action=body.get('action')
@@ -256,6 +259,8 @@ def issue_grant(c,body):
         if len(rows)>=500 or not any(r['campaign']['resourceName']==target and r['campaign'].get('advertisingChannelType')=='SEARCH' for r in rows):raise e.Problem('Campaña Search no verificable.')
         i=uuid.uuid4().hex;expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat()
         with closing(db()) as d,d:
+            d.execute("BEGIN IMMEDIATE")
+            control.check_on(d)
             d.execute("UPDATE auto_grants SET status='REVOKED' WHERE client=? AND target=? AND action=? AND status='ACTIVE'",(c['id'],target,action))
             d.execute('INSERT INTO auto_grants VALUES(?,?,?,?,?,?,?,?,NULL)',(i,c['id'],e.customer(c),target,action,str(maxdaily),expires,'ACTIVE'))
         audit(c['id'],'autonomy.grant',f'{action} {target} hasta {maxdaily} EUR/día; vence {expires}')
@@ -267,6 +272,7 @@ def revoke_grant(c,i):
     audit(c['id'],'autonomy.revoke',i)
     return grants(c)
 
+@control.scoped(lambda:db(),write=True)
 def apply_work(c,rec,*,budget_consent=False):
     # Caller holds mutation lock and has checked human or delegated approval.
     check_record_account(c,rec,require=True)
@@ -304,6 +310,7 @@ def validate_saved(c,kind,rec):
     state(c,i,'VALIDATED',validation)
     return get_work(c,i) if kind=='work' else get_plan(c,i)
 
+@control.scoped(lambda:db(),write=True)
 def apply_campaign(c,rec):
     check_record_account(c,rec,require=True)
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
@@ -328,6 +335,7 @@ def apply_campaign(c,rec):
     except e.Problem:pass
     return get_plan(c,i)
 
+@control.scoped(lambda:db(),write=True)
 def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False):
     """Single execution gate; caller holds mutation_lock.
 
@@ -350,6 +358,7 @@ def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=Fals
         raise e.Problem('Aumento de presupuesto exige consentimiento específico sobre el diff.')
     return apply_work(c,rec,budget_consent=increase)
 
+@control.scoped(lambda:db(),write=True)
 def approve_saved(c,kind,rec,confirm,fingerprint):
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
     if kind=='plans':
@@ -366,6 +375,7 @@ def approve_saved(c,kind,rec,confirm,fingerprint):
     if increase:audit(c['id'],'budget.consent',rec['id']+' '+fingerprint)
     return execute_validated_record(c,kind,rec,budget_fingerprint=fingerprint if increase else None)
 
+@control.scoped(lambda:db(),write=True)
 def validate_apply(c,kind,rec,*,explicit=False):
     # This route is authorized by the operator's UI gesture, never by model text.
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
@@ -380,6 +390,7 @@ def validate_apply(c,kind,rec,*,explicit=False):
     audit(c['id'],'chat.validate_apply',rec['id'])
     return execute_validated_record(c,kind,rec)
 
+@control.scoped(lambda:db())
 def execute_chat_drafts(c,result):
     outcomes=[]
     for kind,key in (('work','changes'),('plans','plans')):
@@ -401,6 +412,7 @@ def execute_chat_drafts(c,result):
                     outcomes.append({'id':i,'status':current['status'],'message':str(ex)[:1000]})
     return outcomes
 
+@control.scoped(lambda:db(),write=True)
 def apply_delegated(c,rec,*,expected_fingerprint=None):
     check_record_account(c,rec,require=True)
     i=rec['id'];acts=rec['payload'].get('actions',[])
@@ -422,11 +434,14 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     evidence=o.autonomous_preflight(c,rec['payload'],dict(grant),o.inventory(c))
     work_state(c,i,'VALIDATED',{**validation,'delegation':grant['id'],'preflight':evidence})
     with closing(db()) as d,d:
+        d.execute("BEGIN IMMEDIATE")
+        control.check_on(d)
         claimed=d.execute("UPDATE auto_grants SET status='USED',used=? WHERE id=? AND status='ACTIVE' AND expires>?",(now(),grant['id'],now())).rowcount
     if claimed!=1:raise e.Problem('Delegación caducada o ya utilizada.')
     audit(c['id'],'autonomy.apply',f"{i} · {grant['id']} · {a['type']}")
     return execute_validated_record(c,'work',get_work(c,i),delegated=True)
 
+@control.scoped(lambda:db())
 def auto_apply(c,ids,*,authorization_check=None,scheduled=False):
     results=[]
     for i in ids:
@@ -489,6 +504,7 @@ def stage_experiment(c,protocol):
         audit(c['id'],'experiment.propose',r['id'])
         return r
 
+@control.scoped(lambda:db())
 def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled=False,authorization_check=None):
     """One persisted lifecycle for HTTP and scheduled CLI reviews; no mutation retries."""
     with chat_lock(c):
@@ -499,15 +515,23 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         turn_id=turns.start(db,c,message_id)
         result={};references=[];assistant_id=None;stage='model'
         try:
-            result=ai.chat(c,get_chat(c),save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            history=get_chat(c)
+            result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
-            # Text attachments are untrusted evidence. A document-informed turn
-            # can prepare a draft, but never execute it through chat/delegation.
-            document_turn=any(x.get('tool') in ('list_client_documents','get_client_document','get_official_knowledge','get_experiment','list_experiments','read_research','search_research','browse_landing','audit_landing','check_landing','seo_advanced','capture_cro_scan') for x in result.get('trace',[]))
+            # Classify live and recovered text sources at the backend, not
+            # according to any model-generated authority claim. Local exact
+            # commands use only the operator request and freshly read inventory.
+            review_sources=evidence_policy.review_sources(result.get('trace',[]))
+            if result.get('completion')!='local':
+                review_sources=sorted(set(review_sources+evidence_policy.history_sources(db,c,history)))
+            document_turn=bool(review_sources)
+            if document_turn:
+                turns.event(db,c,turn_id,'evidence_gate','ok',{'review_required':True,'sources':review_sources})
             memory_turn=any(x.get('tool') in ('prepare_strategic_memory','prepare_experiment') for x in result.get('trace',[]))
             read_only_turn=ai.integrated.read_only(message) or result.get('read_only') is True
-            eligible=not read_only_turn and not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
+            write_permitted=control.permitted(db)
+            eligible=write_permitted and not read_only_turn and not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
             if apply_authorized and execute_validated and eligible:
                 result['autonomous']+=execute_chat_drafts(c,result)
@@ -519,8 +543,10 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                 result['answer']+='\n\n**Estado devuelto por el motor local** (no generado por la IA):\n'+'\n'.join(
                     '- '+str(r.get('id',''))+' · '+str(r.get('status','REVIEW_REQUIRED'))+
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
+            if not write_permitted:
+                result['answer']+='\n\nParada de emergencia activa o autorización invalidada durante el turno. No se han iniciado nuevas ejecuciones automáticas.'
             if document_turn:
-                result['answer']+='\n\nEsta consulta ha utilizado referencias de texto o evidencia externa no estructurada. Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
+                result['answer']+='\n\nEsta consulta ha utilizado evidencia que exige revisión humana (incluido texto externo o histórico). Los cambios preparados requieren revisión y aprobación individual; no se han ejecutado automáticamente.'
             if read_only_turn and not result.get('read_only'):
                 result['answer']+='\n\nTu solicitud de solo lectura bloquea la ejecución automática de cualquier propuesta de este turno.'
             if memory_turn:
@@ -571,9 +597,10 @@ class Handler(BaseHTTPRequestHandler):
                 file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js'}[u.path]
                 typ='text/html' if file=='index.html' else 'text/css' if file=='style.css' else 'text/javascript'
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
+            if u.path=='/api/runtime':return self.send(control.status(db))
             if u.path=='/api/bootstrap':
                 cs=e.clients();provider=providers.public_status()
-                return self.send({'clients':[dict(public_client(c),configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true'})
+                return self.send({'clients':[dict(public_client(c),configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true','runtime':control.status(db)})
             c=e.client(q.get('client',[''])[0])
             if u.path=='/api/proposals':
                 args={k:v[0] for k,v in q.items() if k!='client'}
@@ -624,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
-            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true','gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true'})
+            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
             if u.path=='/api/reviews':return self.send(scheduler.config(db,c))
             if u.path=='/api/health':return self.send(measurement_api.health(c))
             if u.path=='/api/profile':return self.send(o.profile(c))
@@ -635,13 +662,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({'error':'Ruta no encontrada'},404)
         except e.Problem as ex:self.send({'error':str(ex)},400)
         except Exception:self.send({'error':'Error local inesperado.'},500)
+    @control.scoped(lambda:db())
     def do_POST(self):
         try:
             self.guard(True)
             path=urlsplit(self.path).path
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=(4250000 if path=='/api/documents/extract' else 500000):raise e.Problem('Petición demasiado grande o vacía.')
-            body=json.loads(self.rfile.read(n)); c=e.client(body.get('client')); path=urlsplit(self.path).path
+            body=json.loads(self.rfile.read(n))
+            if path=='/api/runtime/stop':return self.send(control.transition(db,freeze=True))
+            if path=='/api/runtime/rearm':return self.send(control.transition(db,freeze=False,epoch=body.get('epoch'),confirm=body.get('confirm')))
+            c=e.client(body.get('client'))
             if path=='/api/report':return self.send({'rows':e.report(c,body.get('kind','campaigns'),body.get('days',30))})
             if path.startswith('/api/experiments/'):
                 with mutation_lock():
@@ -725,7 +756,11 @@ class Handler(BaseHTTPRequestHandler):
                     supplied=body.get('messages') or []
                     message=supplied[-1].get('content') if supplied else None
                 if not isinstance(message,str) or not 1<=len(message.strip())<=10000:raise e.Problem('Mensaje inválido.')
-                if path=='/api/chat/jobs':return self.send(jobs.submit(db,c,message,body.get('execute_validated') is True,run_chat),202)
+                if path=='/api/chat/jobs':
+                    epoch=control.current_epoch()
+                    def run_queued(*args,**kwargs):
+                        with control.operation(db,epoch=epoch):return run_chat(*args,**kwargs)
+                    return self.send(jobs.submit(db,c,message,body.get('execute_validated') is True,run_queued),202)
                 return self.send(run_chat(c,message,execute_validated=body.get('execute_validated') is True))
             if path=='/api/chat/clear':
                 # SQLite may reuse message rowids after DELETE. Keep audit turns,
@@ -748,6 +783,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/measurement/prepare':return self.send(stage_measurement(c,body.get('kind'),body.get('value')))
             if path=='/api/measurement/approve':
                 with mutation_lock():
+                    control.require(db)
                     c=e.client(c['id'])
                     result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])

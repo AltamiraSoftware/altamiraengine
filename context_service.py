@@ -111,12 +111,15 @@ def sanitize(value):
     return None
 
 
-def outbound_messages(messages):
-    """Last-mile privacy guard for every OpenRouter path, including recovery.
+def configured_sensitive_values():
+    keys=('AI_LOCAL_API_KEY','AI_API_KEY','OPENROUTER_API_KEY','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GOOGLE_ADS_DEVELOPER_TOKEN')+tuple(prefix+'_BUSINESS_SUPABASE_'+k for prefix in ('DANIELA','BORJA','DIANA') for k in ('PUBLISHABLE_KEY','ACCESS_TOKEN'))
+    return tuple(value for key in keys if len(value:=e.env(key))>=8)
 
-    Keep protocol identifiers intact. Do not replay provider reasoning blobs;
-    they can contain sensitive text or signed opaque data that cannot be safely
-    inspected. If a provider requires them, the caller uses fresh synthesis.
+def outbound_messages(messages):
+    """Last-mile privacy guard for ordinary messages and fresh synthesis.
+
+    Ignore any provider metadata in input/history. The dedicated ephemeral
+    transport can attach only metadata trusted from the current response.
     """
     def scrub_content(content):
         if not isinstance(content, str):
@@ -135,12 +138,10 @@ def outbound_messages(messages):
                 'name':call['function']['name'],'arguments':scrub_content(call['function']['arguments'])
             }} for call in msg['tool_calls']]
         # Exact configured secrets are redacted even with nonstandard field names.
-        for key in ('AI_LOCAL_API_KEY','AI_API_KEY','OPENROUTER_API_KEY','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN','GOOGLE_ADS_DEVELOPER_TOKEN')+tuple(prefix+'_BUSINESS_SUPABASE_'+k for prefix in ('DANIELA','BORJA','DIANA') for k in ('PUBLISHABLE_KEY','ACCESS_TOKEN')):
-            secret=e.env(key)
-            if len(secret)>=8:
-                m['content']=m['content'].replace(secret,'[REDACTED_CREDENTIAL]')
-                for call in m.get('tool_calls',[]):
-                    call['function']['arguments']=call['function']['arguments'].replace(secret,'[REDACTED_CREDENTIAL]')
+        for secret in configured_sensitive_values():
+            m['content']=m['content'].replace(secret,'[REDACTED_CREDENTIAL]')
+            for call in m.get('tool_calls',[]):
+                call['function']['arguments']=call['function']['arguments'].replace(secret,'[REDACTED_CREDENTIAL]')
         result.append(m)
     return result
 

@@ -94,3 +94,9 @@
 .biz-preview-list{max-height:300px;overflow:auto}
 .biz-preview-list details{padding:6px 0}
 .biz-entry [hidden]{display:none}
+
+/* Emergency stop is independent of the selected client and environment flags. */
+.emergency-stop{background:#fff;border:1px solid #a13238;color:#a13238;font-weight:650;border-radius:8px;padding:8px 11px;cursor:pointer}
+.emergency-stop.frozen{background:#a13238;color:#fff}
+.emergency-stop:disabled{opacity:.55;cursor:wait}
+.header-actions{flex-wrap:wrap}

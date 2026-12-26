@@ -50,7 +50,7 @@ class PrivacyAndRuntime(unittest.TestCase):
         self.assertEqual(api_runtime.classify(403,'ACCESS_TOKEN_SCOPE_INSUFFICIENT'),'scope_missing')
         self.assertEqual(api_runtime.classify(400,'invalid_grant'),'oauth_reauthorize')
         self.assertEqual(api_runtime.classify(403,'DEVELOPER_TOKEN_NOT_APPROVED'),'ads_access_restricted')
-        with patch.object(e,'_request_once',side_effect=e.APIProblem(429,'quota','quota')),patch.object(api_runtime,'reserve'),patch.object(e.time,'sleep') as sleep:
+        with app.control.operation(app.db),patch.object(e,'_request_once',side_effect=e.APIProblem(429,'quota','quota')),patch.object(api_runtime,'reserve'),patch.object(e.time,'sleep') as sleep:
             with self.assertRaises(e.APIProblem):e.request('https://googleads.googleapis.com/v26/customers/1111111111/googleAds:mutate',{'validateOnly':False})
             e._request_once.assert_called_once();sleep.assert_not_called()
         with patch.object(e,'_request_once',side_effect=[e.APIProblem(429,'quota','quota',4),{}]),patch.object(api_runtime,'reserve'),patch.object(e.time,'sleep') as sleep:

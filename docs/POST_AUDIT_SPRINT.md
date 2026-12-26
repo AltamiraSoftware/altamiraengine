@@ -12,16 +12,16 @@ a main antes de verificar.
   WAL únicamente con SQLite corregido (3.51.3+ o backports oficiales
   3.44.6/3.50.7); SQLite 3.46.1 mantiene DELETE. Copia cifrada portable
   verificada con WAL sin checkpoint. Ver QA_RELEASE.
-- H-02: continuidad de protocolo del proveedor únicamente dentro de un turno,
+- H-02 (implementado y validado con fixtures; falta prueba real): continuidad de protocolo del proveedor únicamente dentro de un turno,
   preservando metadatos opacos necesarios sin incluirlos en memoria, trazas,
   síntesis, UI ni llamadas a otro modelo; test con fixtures y pruebas reales.
-  Considerar require_parameters para OpenRouter cuando se envían tools.
-- H-03: parada de emergencia persistente en backend (manual y delegado,
+  require_parameters activo por defecto con tools.
+- H-03 (implementado y validado sintéticamente): parada de emergencia persistente en backend (manual y delegado,
   Ads, GA4 y GTM); revocar delegaciones, suspender escritura programada y
   bloquear al borde de cada mutación. No prometer cancelar una petición ya
   enviada; verificar resultado incierto sin reintentar. Rearme humano explícito;
   no resucitar delegaciones revocadas.
-- H-11: clasificación central de procedencia de evidencia. Documentos,
+- H-11 (implementado y validado sintéticamente): clasificación central de procedencia de evidencia. Documentos,
   navegador y texto externo (incluidas lecturas guardadas) no autorizan
   ejecuciones por sí mismos. No bloquear indiscriminadamente decisiones
   sustentadas solo en métricas estructuradas.

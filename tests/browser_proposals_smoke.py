@@ -37,6 +37,14 @@ def main():
             page.locator('#prompt').wait_for()
             expect(page.locator('#mode')).to_contain_text('Solo lectura')
 
+            # Emergency stop is visible even in read-only mode; explicit rearm.
+            page.locator('#runtime-stop').click()
+            expect(page.locator('#mode')).to_contain_text('Escrituras bloqueadas')
+            expect(page.locator('#runtime-stop')).to_contain_text('Rearmar')
+            page.once('dialog', lambda dialog: dialog.accept('REARMAR ESCRITURAS'))
+            page.locator('#runtime-stop').click()
+            expect(page.locator('#mode')).to_contain_text('Solo lectura')
+
             # Saved diagnosis, KPI comparison and filtered/paginated evidence in chat.
             page.locator('#chat-diagnose').click()
             diagnostic = page.locator('#shared-context .reference-card').last

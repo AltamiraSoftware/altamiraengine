@@ -41,7 +41,7 @@ function err(el,e){el.innerHTML='<div class="error">'+esc(e.message)+'</div>'}
 function on(id,fn){const el=$('#'+id);if(el)el.addEventListener('click',fn)}
 async function run(btn,fn){btn.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{btn.disabled=false}}
 async function count(){try{const id=current;const p=await api('/api/proposals?client='+encodeURIComponent(id)+'&limit=1');if(id===current)$('#count').textContent=p.total||''}catch{}}
-function refreshHeader(){ $('#mode').textContent=boot.write?'Escritura autorizable':'Solo lectura';$('#mode').className='pill'+(boot.write?' warn':'');$('#crumb').textContent=labels[page];document.querySelectorAll('#nav button').forEach(x=>{const active=x.dataset.page===page;x.classList.toggle('active',active);if(active){x.setAttribute('aria-current','page');const group=x.closest('details');if(group)group.open=true}else x.removeAttribute('aria-current')});}
+function refreshHeader(){ const frozen=boot.runtime?.frozen===true;$('#mode').textContent=frozen?'Escrituras bloqueadas':boot.write?'Escritura autorizable':'Solo lectura';$('#mode').className='pill'+(boot.write||frozen?' warn':'');const stop=$('#runtime-stop');stop.textContent=frozen?'Rearmar escrituras':'Parada de emergencia';stop.classList.toggle('frozen',frozen);stop.disabled=false;$('#crumb').textContent=labels[page];document.querySelectorAll('#nav button').forEach(x=>{const active=x.dataset.page===page;x.classList.toggle('active',active);if(active){x.setAttribute('aria-current','page');const group=x.closest('details');if(group)group.open=true}else x.removeAttribute('aria-current')});}
 function go(p){page=p;seq++;refreshHeader();count();render()}
 async function overview(){
   const mine=seq;
@@ -579,7 +579,9 @@ async function reviewsPage(){
  }try{await load()}catch(e){if(mine===seq)err($('#review-config'),e)}
 }
 function render(){({overview,assistant,campaigns,tasks:tasksPage,drafts:()=>tasksPage('plans'),history:audit,settings:()=>{settings();strategy()},measurement:measurementPage,reviews:reviewsPage,intel,optimize:()=>tasksPage('work'),research:researchPage,autonomy}[page])()}
-async function init(){try{boot=await api('/api/bootstrap');current=boot.clients[0].id;$('#client').innerHTML=boot.clients.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');$('#client').onchange=ev=>{current=ev.target.value;go(page)};document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));go('assistant')}catch(e){err(content,e)}}
+function setRuntime(state){boot.runtime=state;boot.write=boot.configuredWrite&&!state.frozen;refreshHeader()}
+async function changeRuntime(){const btn=$('#runtime-stop');await run(btn,async()=>{const state=await api('/api/runtime');setRuntime(state);if(state.frozen){const confirmation=window.prompt('Rearmar no restaura delegaciones ni escrituras programadas. Escribe REARMAR ESCRITURAS para permitir nuevas aprobaciones.');if(confirmation!=='REARMAR ESCRITURAS')return;setRuntime(await api('/api/runtime/rearm',{epoch:state.epoch,confirm:confirmation}));notify('Rearmado. No se han restaurado autorizaciones.')}else{setRuntime(await api('/api/runtime/stop',{}));notify('Parada activa para todos los clientes. Revisa peticiones ya enviadas.')}go(page)})}
+async function init(){try{boot=await api('/api/bootstrap');boot.configuredWrite=boot.write;boot.write=boot.configuredWrite&&!boot.runtime?.frozen;$('#runtime-stop').onclick=changeRuntime;current=boot.clients[0].id;$('#client').innerHTML=boot.clients.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');$('#client').onchange=ev=>{current=ev.target.value;go(page)};document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));go('assistant')}catch(e){err(content,e)}}
 init();
 
 function seoMetrics(m){
