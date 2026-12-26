@@ -1,0 +1,305 @@
+# Estado de desarrollo y traspaso
+
+Rama de trabajo: `feat/client-context-phase1`. No fusionar a `main` sin autorización.
+
+## Fase 1 — contexto persistente multicliente
+
+Implementada: recuperación por cliente/cuenta, diagnósticos y propuestas guardados,
+referencias y trazas por turno, consulta compartida HTTP/CLI y atribución legacy explícita.
+Los registros antiguos sin cuenta se conservan; el historial no se inyecta automáticamente.
+La memoria y las aprobaciones históricas no autorizan nuevas escrituras.
+
+## Fase 2 — UX unificada (implementada, QA de navegador pendiente)
+
+- `proposal_service.py`: lectura unificada y paginada de `plans` y `work_items`.
+- `static/presentation.js`: presentación compartida de propuestas, diagnósticos,
+  tablas, diferencias y trazas; JSON opcional en detalles avanzados.
+- `static/tasks.js`: Tareas/cambios, filtros y formularios guiados.
+- Chat y Diagnóstico reutilizan evidencia guardada y componentes legibles.
+- Chat síncrono; controles de cuenta, confirmación exacta, presupuesto y escritura conservados.
+
+### Verificación y bloqueo de cierre
+
+- Última ejecución: 112/112 pruebas Python y 11/11 pruebas Node aprobadas.
+- Sintaxis de `static/app.js` y `static/tasks.js`: correcta.
+- Smoke Chromium de contexto aprobado en la sesión de implementación.
+- Smoke `tests/browser_proposals_smoke.py`: NO aprobado. La última ejecución falla
+  en la aserción de estado tras una revalidación fallida: esperaba VALIDATED,
+  pero el servidor devuelve DRAFT con `validation_error` (línea 93 al publicar).
+- También se observó que el catch de validación en `static/app.js` no refresca
+  el registro tras el error, por lo que puede mantener un estado/diff viejo en UI.
+  La corrección intentada no se aplicó: revisar el archivo antes de continuar.
+
+Siguiente agente: corregir la sincronización de estado tras revalidación fallida,
+ajustar las expectativas del smoke a DRAFT y repetir ambos smokes completos.
+No dar Fase 2 por cerrada hasta comprobar diagnóstico, propuesta, diff, error,
+recarga, cambio de cliente y acceso histórico en navegador.
+
+## Seguridad y alcance de publicación
+
+QA con `ALLOW_ADS_WRITE=false`, datos sintéticos, sin mutaciones Ads reales y
+sin lectura de `.env` al importar el motor en los nuevos harnesses.
+El cambio local preexistente de `.env.example` no se publica.
+Los documentos locales de arquitectura y recomendaciones de cliente en `docs `
+no se incluyen en esta publicación; se conserva este traspaso sin datos de clientes.
+No se han implementado las fases posteriores (motor de autorización unificado,
+versionado, streaming ni trabajos en segundo plano).
+
+## Sprint consolidación — sobre 86ffbe7
+
+En rama separada (no fusionada automáticamente). Implementados:
+- Último filtro de salida OpenRouter, incluida síntesis, argumentos y resultados;
+  no se reenvían blobs de razonamiento. Fallback sin ejecución si no hay conclusión.
+  Sanitización es mitigación, no garantía de anonimización.
+- Tareas de chat persistidas con recuperación de trabajos pendientes y sin repetir
+  automáticamente un resultado incierto. Bloqueo por cliente fuera del de Ads.
+- Edición de propuestas como revisiones independientes, antigua SUPERSEDED.
+  Ejecutor común para aprobación, validación+ejecución y delegación. Fingerprint
+  obligatorio en aprobación directa de optimizaciones; se conserva consentimiento
+  específico de presupuesto y preflight de activación/puja.
+- Salud de APIs, GA4 Admin keyEvents, inventario de versión GTM publicada, cuota
+  local GTM/Keyword Planner y exposición de cuotas GA4.
+- Alias y mapeo de columnas de investigación, copia cifrada opcional de SQLite,
+  fuentes oficiales de medición incorporadas al playbook.
+
+Pendiente de cierre:
+- QA visual completo en navegador real y pruebas de la versión publicada contra
+  credenciales reales del operador; el entorno de revisión no tiene binario
+  Chromium funcional. No se realizaron llamadas reales ni mutaciones Ads.
+- Publicación GTM, edición de eventos GA4, GSC URL Inspection, scheduler periódico,
+  sincronización documental automática y certificación end-to-end de conversiones.
+- Límite local no contempla otros consumidores Cloud; no es una cuota garantizada.
+- SQLite activo no tiene cifrado a nivel de aplicación. No subir datos clínicos ni
+  credenciales; revisar también visibilidad del repositorio y documentos históricos.
+
+## Siguiente sprint — medición, SEO/SEM y revisiones persistentes
+
+Implementado sobre bfddb1a:
+- Lectura de versiones/workspaces GTM; propuestas independientes de medición
+  con fingerprint, caducidad, aprobación explícita, relectura y verificación.
+  GA4 alta de evento clave observado; GTM publicación de versión existente
+  con tipos admitidos y sin eliminación; no se crean versiones/workspaces.
+- SEO: GSC URL Inspection, tendencia de páginas, auditoría HTML combinada.
+  SEM: Quality Score, ritmo de gasto y alertas comparativas con desfase.
+- Programador local opt-in, histórico por cliente/cuenta, modo lectura o IA,
+  consentimiento de consumo y delegaciones independientes; no replay incierto.
+- Integración de herramientas de lectura y propuestas en chat, tarjetas
+  de aprobación y páginas de medición/revisiones.
+
+No sustituye certificación end-to-end de leads, Tag Assistant/Preview o
+revisión de políticas; no hay rastreo web ilimitado, escritura SEO ni
+publicación automática de GTM. Sigue pendiente sincronización documental
+automática y QA visual/API con credenciales reales del operador.
+
+## Sprint siguiente — espacio de trabajo conversacional
+
+Implementado sobre 13d5c53:
+- Panel del asistente con pestañas de contexto, propuestas, archivos y seguimiento;
+  navegación avanzada agrupada; filtros de estado y respuesta con Markdown acotado.
+- Chat con trabajos independientes por cliente, recuperación desde historial
+  persistido y borradores de mensaje por cliente durante la sesión.
+- Referencias de texto locales en SQLite, acotadas por cliente/Customer ID,
+  duplicados idempotentes, selección explícita de lectura IA, paginación y
+  revocación para consultas futuras. Markdown/TXT; estudios CSV existentes intactos.
+- Herramientas de chat para inventariar y leer fragmentos de documentos autorizados,
+  referencias clicables; propuestas basadas en estos textos siempre se revisan
+  individualmente, sin ejecución automática desde el turno.
+- Pruebas sintéticas de permisos, alcance, deduplicación, redacción, ejecución
+  bloqueada con documentos y trabajos independientes.
+
+Pendiente: memoria estratégica versionada y estructurada (objetivos e hipótesis),
+motor de oportunidades continuo, actualización documental oficial y validación
+visual/API con el entorno real. El nuevo almacén de referencias aún no versiona
+documentos ni interpreta PDF/DOCX. La revisión de una propuesta sigue siendo
+independiente de la conversación y de documentos externos.
+
+## Sprint — memoria estratégica y modelos intercambiables
+
+Implementado sobre b655123:
+- Almacén estratégico SQLite por cliente y Customer ID, objetivos, decisiones,
+  hipótesis, experimentos y aprendizajes con versiones, evidencia y confirmación
+  humana. Resumen en cada turno y herramientas de consulta histórica; exportación
+  JSON, independiente del proveedor y del historial conversacional.
+- Adaptador Chat Completions para OpenRouter, loopback Ollama/LM Studio y servidor
+  HTTPS alternativo habilitado expresamente. Sin cruce de claves, proxies,
+  redirecciones ni fallback de proveedor. Modo textual sin ejecución automática.
+- Reautorización de revisiones programadas de IA al cambiar configuración de
+  proveedor/modelo; la memoria no concede permisos Ads ni certifica resultados.
+- Panel Memoria, referencias desde chat, borradores y aprobación de versiones.
+
+Pendiente: motor de oportunidades continuo, actualización documental oficial,
+importación de otros formatos, validación visual y con proveedores/modelos reales.
+La exportación JSON es de consulta; para recuperación completa conserva SQLite.
+
+## Sprint — oportunidades, seguimiento y aprendizaje continuo
+
+Implementado sobre 4712e89:
+- Capturas locales de oportunidades por campaña y periodo comparable con
+  exclusión por desfase de conversiones, deduplicación, cobertura y errores.
+- Diario transaccional de nuevos cambios de optimización; verificación,
+  estabilización y análisis observacional antes/después, detección de
+  interferencias locales. No se reconstruyen cambios anteriores al diario.
+- Aprendizajes deterministas en borrador, evidencia consultable desde chat,
+  confirmación humana, seguimiento e inspección explícita de intentos inciertos.
+- Integración con revisiones programadas y CLI de lectura, guardas para
+  impedir nuevas ejecuciones programadas sobre campañas pendientes o con
+  captura incompleta. No se amplían los permisos de Google Ads.
+- UI integrada en Seguimiento y Memoria, independiente del proveedor IA.
+
+Pendiente: validación con credenciales y navegador reales, experimentos
+controlados, conciliación con leads confirmados, seguimiento continuo SEO/GSC,
+actualización versionada de documentación oficial e importación PDF/DOCX.
+
+## Sprint — inteligencia comercial integrada (sobre 49dc521)
+
+| Paso | Objetivo | Estado |
+|---|---|---|
+| 1 | Memoria estratégica independiente de IA y proveedores locales | Implementado |
+| 2 | Oportunidades Ads, diario de cambios y seguimiento continuo | Implementado |
+| 3 | Verdad comercial: cohortes agregadas, conciliación y memoria | Implementado en este incremento |
+| 4 | Exportadores autorizados desde fuentes de negocio de cada cliente | Adaptador y contrato implementados; origen real pendiente |
+| 5 | Monitor SEO/GSC histórico por página y términos de estudio autorizados; priorización SEO local | Implementado (validación real pendiente) |
+| 6 | Relación Ads/SEO/landings y plan CRO por servicio | Implementado (validación real pendiente) |
+| 7 | Diseño de experimentos controlados y análisis de resultados | Implementado; validación real pendiente |
+| 8 | Conocimiento oficial versionado, pruebas reales y endurecimiento final | Implementado; puerta de validación real pendiente |
+
+Paso 3: importación CSV/registro manual por fecha de primera solicitud,
+versiones, confirmación de huella, validación de embudos, cobertura, zona
+horaria y atribución. Reconciliación con las ventanas de Ads existentes y
+revisiones programadas; lectura desde el asistente y referencias de memoria.
+No se almacenan registros individuales ni se suben conversiones offline.
+Métricas por periodo descriptivas, no atribución individual; datos reales y
+validación de interfaz siguen pendientes.
+
+
+## Sprint — monitor SEO persistente (sobre bb0a6bb)
+
+Paso 5: captura por propiedad y página, comparación de periodos finales de
+Search Console, vocabulario explícitamente autorizado, señales de cambios
+y posible solapamiento. Historial SQLite, panel Seguimiento, herramientas
+del chat y referencias de memoria, modo CLI SEO independiente y conexión
+con revisiones programadas existentes. Sin escritura en webs, ni nuevos
+permisos de Ads. Las muestras incompletas no se extrapolan. Las pruebas
+son sintéticas; falta validar GSC real y UI. Paso 4 sigue pendiente de
+integrar las fuentes reales de leads; próximo incremento de producto:
+paso 6, relacionar Ads, SEO, landings y CRO por servicio.
+
+
+## Sprint — inteligencia integrada por servicio (sobre ddc60ec)
+
+Paso 6: mapa explícito servicio/landing revisado por operador, informes de
+Search Ads, GSC y GA4 con campos y denominadores separados, asociaciones
+RSA/keyword prudentes, resumen por servicio y señales CRO interpretables.
+Captura guardada SQLite, evidencia paginada desde el asistente, referencia
+de memoria, comprobación HTML opcional, CLI y revisión programada. Una
+captura parcial bloquea cambios delegados en esa revisión. No crea ni
+modifica campañas ni sitios por sí misma. Pruebas sintéticas; pendiente
+validar contra cuentas reales y con UI.
+
+Siguiente: paso 7, experimentos controlados con hipótesis, métricas,
+ventanas y criterios de parada; paso 4 depende de fuentes reales de leads.
+Antes de fusionar main: revisar el diff completo, ejecutar pruebas y
+verificar un cliente piloto con OAuth/GSC/GA4/Ads reales en solo lectura,
+probar interfaz, respaldo/restauración SQLite y flujo de autorización
+de propuestas sin efectuar mutaciones reales. La integración con main
+es una decisión separada del desarrollo de esta rama.
+
+## Sprint — cierre funcional y puerta de validación (sobre 83d95f8)
+
+- Paso 4: contrato de exportación comercial agregado, adaptador de lectura Supabase
+  con usuario autenticado de mínimo privilegio y vista RLS, CLI JSON y flujo de
+  vista previa/diff/confirmación en Seguimiento. Orígenes de Daniela, Borja y Diana
+  pendientes de conectar y verificar: no se inventan tablas de leads.
+- Paso 7: protocolos Search controlados preregistrados y borradores desde chat,
+  vinculación explícita de experimento nativo, métricas por brazo, estimación,
+  p-valor, margen, muestra, desfase, interferencias y alerta de gasto. Protección
+  local por campaña, captura periódica, nunca mutación nativa ni promoción
+  autónoma. La evidencia no descarta cambios externos ni equivale a clientes.
+- Paso 8: catálogo oficial de seis fuentes, huellas de contenido, detección de
+  cambios/errores/antigüedad, versiones y revisión explícita, herramientas de IA
+  de lectura, CLI, sin actualización autónoma de reglas. Extracción local de
+  PDF textual y DOCX a referencia revisable (sin OCR, no almacena archivo).
+  Copia cifrada con restauración autenticada a ruta nueva, inventario offline
+  y suite de regresión. Guía de integración `docs/PREFLIGHT.md`.
+- Verificación real, audiovisual de UI, conexión de orígenes, credenciales,
+  GAQL, OAuth, eventos, documentación viva y decisión de fusión a main: **pendientes**.
+  Se mantiene la rama y PR borrador hasta completar puerta de validación.
+
+## Sprint — cierre QA y controles previos al piloto
+
+Refuerzo de medición por acción Ads de lead, objetivos por campaña y desglose
+histórico; aislamiento de cuenta, recuperación sin replay, verificación de
+recursos mutados y revisión individual de propuestas basadas en referencias
+externas. Guía reproducible: `docs/QA_RELEASE.md`. El piloto real y el smoke
+visual en Chromium siguen siendo puertas de aceptación antes del merge.
+
+## Sprint — recursos publicitarios Search ampliados
+
+- Catálogo y asociaciones CALL, PRICE, PROMOTION e IMAGE (AD_IMAGE), además
+  de los tres formatos de texto anteriores. Crear llamadas (solo teléfono
+  comercial español confirmado en entorno local y sin seguimiento de
+  conversiones), precios EUR (3–8 ofertas con destinos del cliente), y
+  promociones con descuento y fechas explícitas. Vincular imágenes ya
+  existentes del anunciante con metadatos de formato Search verificables;
+  carga/creación de archivos de imagen pendiente.
+- Creación y vínculo pausados; pausa/habilitación de asociación exacta
+  tras revisión del diff y validateOnly; las habilitaciones en campañas
+  vivas conservan los controles de medición, red, geo y presupuesto.
+  No se elimina ni edita globalmente un asset reutilizado.
+- Auditoría de configuración y rendimiento por asociación, sin atribuir
+  causalidad ni confundir datos ausentes con cero. Inventario separado de
+  ubicación sincronizada, conjuntos, vínculos, miembros y rendimiento por campaña (solo lectura).
+  El alta/sincronización de Business Profile requiere autorización y
+  credenciales específicas; sus asociaciones no se pueden pausar como
+  los assets Search ordinarios. No automatizar cambios irreversibles.
+- Esquemas, formulario de propuestas y diff en chat. Fuentes oficiales:
+  https://developers.google.com/google-ads/api/docs/assets/overview
+  https://developers.google.com/google-ads/api/docs/assets/location-assets
+  https://developers.google.com/google-ads/api/fields/v26/asset
+  https://developers.google.com/google-ads/api/reference/rpc/v26/PriceOffering
+  https://developers.google.com/google-ads/api/reference/rpc/v26/PromotionAsset
+  https://support.google.com/google-ads/answer/9566341
+- Pendiente: piloto real de GAQL y validateOnly; pruebas de entrega y
+  elegibilidad por sector. Siguiente fase: recomendaciones de Google Ads,
+  historial de cambios y planificación de optimización basada en evidencia.
+
+## Sprint — recomendaciones de Google, historial y plan de optimización
+
+En el chat, «Revisión de optimización» prepara el comando `/revisar-ads ID [días]`.
+Requiere el ID de una campaña Search de la cuenta activa. Compara 12 días por
+defecto y admite entre 7 y 28 por periodo. Descuenta el retraso de conversión
+del perfil. Funciona incluso sin proveedor de IA. La herramienta de lectura
+`review_ads_optimization` permite usar la misma evidencia en conversaciones
+más amplias.
+
+- Consulta recomendaciones activas y conserva las asociadas a la campaña o su
+  presupuesto. Separa las simulaciones de Google de los resultados observados.
+- Consulta Change Event en la zona horaria de la cuenta. Combina los cambios de
+  campaña con los de su presupuesto actual y deduplica por recurso de evento.
+  Guarda fechas, clases y campos en la trazabilidad del turno. Los valores
+  anteriores y nuevos y la identidad de quien hizo el cambio quedan fuera de
+  la consulta. La captura puede omitir eventos, presupuestos antiguos y cambios
+  de cuenta. Un periodo que exceda la ventana se señala como evidencia parcial.
+- Comprueba objetivos Ads en vivo antes de medir las acciones de lead
+  verificadas. Informa conversiones totales, leads Ads, coste por lead y tasa
+  de lead por separado. Detecta muestras incompletas, cambios en las ventanas,
+  campañas pausadas y experimentos protegidos. Los umbrales de clics y leads
+  sirven para priorizar revisiones y no sustituyen un cálculo de potencia.
+- Las decisiones indican cuándo esperar, mantener, revisar manualmente o
+  considerar un ensayo. La herramienta es de solo lectura y las propuestas
+  siguen el flujo de validación y aprobación. Pendiente el piloto GAQL real.
+- Referencias oficiales:
+  https://developers.google.com/google-ads/api/docs/recommendations
+  https://developers.google.com/google-ads/api/fields/v26/recommendation
+  https://developers.google.com/google-ads/api/docs/change-event
+  https://developers.google.com/google-ads/api/fields/v26/change_event
+
+### Ajuste tras la primera lectura real de Daniela
+
+La revisión de Search recibió cero filas diarias en las dos ventanas. La
+lectura agregada por campaña se usa como respaldo para distinguir ceros
+devueltos por Google, ventanas sin filas y fuentes con error. La revisión de
+entrega muestra por separado grupos habilitados y pausados, así como los
+motivos de publicación disponibles en Ads. El diagnóstico de medición precisa
+si falta certificación local o la comprobación en vivo. Las revisiones de solo
+lectura conservan la trazabilidad y omiten el aviso de propuestas.
