@@ -20,6 +20,7 @@ version and publishing are three distinct, separately gated operations.
 import hashlib
 import json
 import re
+import time
 from datetime import datetime, timezone
 
 import engine as e
@@ -148,11 +149,11 @@ def _resolve_destination(c):
     snaps = _raw_containers(c)
     for snapshot in snaps:
         for tag in snapshot.get('tag', []):
-            if not isinstance(tag, dict) or tag.get('type') not in ('googtag', 'gaawc'):
+            if not isinstance(tag, dict) or tag.get('type') not in ('googtag', 'gaawc', 'gaawe'):
                 continue
             for param in tag.get('parameter', []) or []:
                 value = str(param.get('value', ''))
-                if param.get('key') == 'measurementIdOverride' and _MEASUREMENT_ID.fullmatch(value):
+                if param.get('key') in ('measurementIdOverride', 'tagId') and _MEASUREMENT_ID.fullmatch(value):
                     return {'id': value, 'source': 'etiqueta ' + str(tag.get('name', ''))}
     for snapshot in snaps:
         for variable in snapshot.get('variable', []):
@@ -190,9 +191,11 @@ def draft(c, spec):
     legacy = spec.get('event_name')
     signal_event = str(spec.get('signal_event') or legacy or '').strip()
     ga4_event_name = str(spec.get('ga4_event_name') or legacy or '').strip()
-    trigger_name = spec.get('trigger_name') or ('Evento: ' + signal_event)
-    if not isinstance(tag_name, str) or not _NAME.fullmatch(tag_name.strip()):
-        raise e.Problem('Nombre de etiqueta inválido (1-120 caracteres sin saltos).')
+    trigger_name = spec.get('trigger_name') or ('Evento ' + signal_event)
+    if not isinstance(tag_name, str) or not _NAME.fullmatch(tag_name.strip()) or ':' in tag_name:
+        raise e.Problem('Nombre de etiqueta inválido (1-120 caracteres sin saltos ni dos puntos).')
+    if not isinstance(trigger_name, str) or not _NAME.fullmatch(trigger_name.strip()) or ':' in trigger_name:
+        raise e.Problem('Nombre de activador inválido (1-120 caracteres sin saltos ni dos puntos).')
     if not _EVENT.fullmatch(signal_event):
         raise e.Problem('Señal de éxito inválida: usa minúsculas, dígitos y guion bajo; nunca datos personales.')
     if not _EVENT.fullmatch(ga4_event_name):
@@ -284,6 +287,18 @@ def _recover(contents, entity, name, type_):
     return None
 
 
+def _wait_recover(c, ident, entity, name, type_, attempts=3, delay=1.0):
+    """Re-read after a write; GTM listings can lag a moment behind the POST."""
+    contents = None
+    for attempt in range(attempts):
+        contents = mi.gtm_workspace_contents(c, ident)
+        if _recover(contents, entity, name, type_) is not None:
+            return contents
+        if attempt < attempts - 1:
+            time.sleep(delay)
+    return None
+
+
 def _verify_tag(contents, *, name, event_name, destination, trigger_id):
     """Verify the written tag by trigger, event and destination — not just name/type."""
     tag = next((t for t in contents.get('tags', []) if t.get('name') == name), None)
@@ -319,7 +334,12 @@ def create(c, spec, *, fingerprint, confirm, reviewed):
     try:
         for entity in item['create']:
             if entity['entity'] == 'trigger':
+                # GTM exige el filtro de evento personalizado; sin él el POST
+                # devuelve 400 (custom-event trigger must have exactly one filter).
                 body = {'name': entity['name'], 'type': entity['type'],
+                        'customEventFilter': [{'type': 'equals', 'parameter': [
+                            {'type': 'TEMPLATE', 'key': 'arg0', 'value': '{{_event}}'},
+                            {'type': 'TEMPLATE', 'key': 'arg1', 'value': entity['signal_event']}]}],
                         'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': entity['signal_event']}]}
                 _gtm_post(base + '/triggers', body)
             elif entity['entity'] == 'tag':
@@ -338,8 +358,8 @@ def create(c, spec, *, fingerprint, confirm, reviewed):
             else:
                 raise e.Problem('Entidad no soportada en la plantilla: ' + entity['entity'])
             created.append(entity)
-            contents = mi.gtm_workspace_contents(c, ident)
-            if _recover(contents, entity['entity'], entity['name'], entity['type']) is None:
+            contents = _wait_recover(c, ident, entity['entity'], entity['name'], entity['type'])
+            if contents is None:
                 raise e.Problem('No se pudo releer ' + entity['entity'] + ' ' + entity['name'] + ' tras crearlo.')
         contents = mi.gtm_workspace_contents(c, ident)
         tag_entity = next((x for x in item['create'] if x['entity'] == 'tag'), None)

@@ -9,6 +9,7 @@ States are kept explicit: ``published`` (live container version), ``workspace``
 The inventory by itself never certifies a signal reaches a received lead.
 """
 import re
+import urllib.parse
 from datetime import datetime, timezone
 
 import engine as e
@@ -86,12 +87,27 @@ def _tag_meta(entity, variables):
             'referenced_variables': _referenced_variables(entity, variables)}
 
 
+def _trigger_event(entity):
+    """Custom-event triggers store the event in customEventFilter (arg1), not in
+    a top-level eventName parameter; read both so created triggers are recognised."""
+    value = _param_value(entity, 'eventName')
+    if not (isinstance(value, str) and _EVENT_NAME.fullmatch(value)):
+        for condition in entity.get('customEventFilter', []) or []:
+            if not isinstance(condition, dict):
+                continue
+            for item in condition.get('parameter', []) or []:
+                if isinstance(item, dict) and item.get('key') == 'arg1' and isinstance(item.get('value'), str):
+                    value = item['value']
+                    break
+    return value if isinstance(value, str) and _EVENT_NAME.fullmatch(value) else None
+
+
 def _trigger_meta(entity):
     return {'triggerId': str(entity.get('triggerId', '')),
             'name': str(entity.get('name', ''))[:120],
             'type': str(entity.get('type', '')),
             'type_label': _label(TRIGGER_TYPE_LABELS, entity.get('type')),
-            'event_name': (lambda v: v if isinstance(v, str) and _EVENT_NAME.fullmatch(v) else None)(_param_value(entity, 'eventName'))}
+            'event_name': _trigger_event(entity)}
 
 
 def _variable_meta(entity):
@@ -123,12 +139,35 @@ def gtm_published(c):
             'note': 'Versión publicada. Inventario sin código ni parámetros; no prueba disparo, consentimiento ni recepción.'}
 
 
+def _list(c, path):
+    """Paginated GTM list (tags/triggers/variables). Bounded to avoid runaway loops."""
+    key = {'tags': 'tag', 'triggers': 'trigger', 'variables': 'variable'}[path.rsplit('/', 1)[-1]]
+    items, token = [], None
+    for _ in range(20):
+        url = m.GTM + path + ('?pageToken=' + urllib.parse.quote(token) if token else '')
+        out = m.get(url)
+        items.extend(x for x in (out.get(key, []) or []) if isinstance(x, dict))
+        token = out.get('nextPageToken')
+        if not token:
+            break
+    return items
+
+
 def gtm_workspace_contents(c, workspace_id):
-    """Metadata of one workspace (unpublished). Never custom code or values."""
+    """Metadata of one workspace (unpublished). Never custom code or values.
+
+    GET /workspaces/{id} returns only the workspace resource: tags, triggers and
+    variables live in separate subcollections and must be listed explicitly.
+    """
     ident = m.numeric(workspace_id, 'ID de workspace GTM')
-    raw = m.get(m.GTM + mc.parent(c) + '/workspaces/' + ident)
+    base = mc.parent(c) + '/workspaces/' + ident
+    raw = m.get(m.GTM + base)
     if not isinstance(raw, dict) or str(raw.get('workspaceId', '')) != ident:
         raise e.Problem('Workspace GTM no verificable.')
+    raw = dict(raw)
+    raw['tag'] = _list(c, base + '/tags')
+    raw['trigger'] = _list(c, base + '/triggers')
+    raw['variable'] = _list(c, base + '/variables')
     view = _view(raw)
     return {'state': 'workspace', 'workspace_id': ident, 'name': str(raw.get('name', ''))[:120], **view,
             'note': 'Workspace sin publicar. Inventario sin código ni parámetros; no acredita disparo ni recepción.'}

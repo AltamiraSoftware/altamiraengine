@@ -78,7 +78,11 @@ def gtm_get(url, *, published_version=None, workspaces=None, workspace=None):
     if url.endswith('/workspaces'):
         return copy.deepcopy(workspaces if workspaces is not None else WORKSPACES)
     if '/workspaces/' in url:
-        return copy.deepcopy(workspace if workspace is not None else EMPTY_WORKSPACE)
+        ws = workspace if workspace is not None else EMPTY_WORKSPACE
+        for key, suffix in (('tag', '/tags'), ('trigger', '/triggers'), ('variable', '/variables')):
+            if url.split('?')[0].endswith(suffix):
+                return {key: copy.deepcopy(ws.get(key, []))}
+        return copy.deepcopy(ws)
     raise AssertionError('Unexpected GET ' + url)
 
 

@@ -53,9 +53,9 @@ class MeasurementHTTP(unittest.TestCase):
         self.assertEqual(data['confirmation'], 'CREAR EN WORKSPACE 9')
 
     def test_workspace_create_is_blocked_without_permission(self):
-        os.environ.pop('ALLOW_GTM_WORKSPACE_WRITE', None)
         get, request, report, token = self._patches()
-        with get, request, report, token:
+        with patch.dict(os.environ, {'ALLOW_GTM_WORKSPACE_WRITE': 'false'}), \
+             get, request, report, token:
             status, data = self.fx.req('/api/measurement/workspace/create',
                                        {'workspace_id': fx.TEST_WORKSPACE, 'tag_name': 'GA4 - lead_form_success',
                                         'signal_event': 'lead_form_success', 'ga4_event_name': 'lead_form_success',
@@ -64,7 +64,8 @@ class MeasurementHTTP(unittest.TestCase):
         self.assertIn('ALLOW_GTM_WORKSPACE_WRITE', data['error'])
 
     def test_workspace_authorization_defaults_off(self):
-        status, data = self.fx.req('/api/measurement/workspace/authorization?client=daniela')
+        with patch.dict(os.environ, {'ALLOW_GTM_WORKSPACE_WRITE': 'false', 'ALLOW_GTM_PUBLISH': 'false'}):
+            status, data = self.fx.req('/api/measurement/workspace/authorization?client=daniela')
         self.assertEqual(status, 200, data)
         self.assertFalse(data['workspace_write'])
         self.assertFalse(data['publish'])

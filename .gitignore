@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 clients.local.json
+clients.local.json.*
 credentials.json
 *.pem
 *.key
