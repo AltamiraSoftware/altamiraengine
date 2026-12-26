@@ -28,6 +28,7 @@ import document_extract
 import hashlib
 import jobs
 import runtime_control as control
+import ai_usage
 import evidence_policy
 from context_service import ContextService, sanitize
 import turn_store as turns
@@ -569,7 +570,12 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             references[:]=list(unique.values())
             result['turn_id']=turn_id
             assistant_id=add_chat(c,'assistant',result['answer'])
-            turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous']})
+            result['usage']=ai_usage.summary(result.get('model_info',[]))
+            if result.get('model_info'):
+                model_info=result['model_info']
+                turns.event(db,c,turn_id,'provider_usage','ok',{'usage':ai_usage.trace_summary(result['usage']),'routing':result.get('routing'),
+                            'tools_offered_per_call':[m.get('tools_offered') for m in model_info]})
+            turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous'],'model_info':result.get('model_info',[])})
             turns.finish(db,c,turn_id,result.get('completion','model').upper(),references,assistant_id)
             audit(c['id'],'ai.chat',json.dumps({'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
             return result

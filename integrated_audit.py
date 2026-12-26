@@ -227,9 +227,10 @@ def run(c,latest,save_diagnosis,save_changes,context_service,record_tool,proposa
                   {'role':'user','content':json.dumps(wire,ensure_ascii=False)}]
         payload={'tools':[proposal_tool],'tool_choice':'auto'} if wants_plan and d is not None and provider.tools else {}
         for attempt in range(2 if payload else 1):
-            resp=provider.ask(messages,payload)
+            metrics={}
+            resp=provider.ask(messages,payload,metrics=metrics)
             choice=resp['choices'][0];msg=choice['message'];finish=choice.get('finish_reason');calls=msg.get('tool_calls') or []
-            r['model_info'].append({'model':resp.get('model',provider.model),'provider':provider.name,'finish_reason':finish})
+            r['model_info'].append({'model':resp.get('model',provider.model),'provider':provider.name,'finish_reason':finish,**metrics})
             content=text_content(msg)
             issue=protocol_issue(msg,finish)
             try:

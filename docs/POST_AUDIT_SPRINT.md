@@ -42,9 +42,14 @@ a main antes de verificar.
 
 ## Producto: siguiente paquete, tras validar primera mutación
 
-- H-04: enrutamiento de herramientas por propósito y contexto compacto con
-  expansión si falta evidencia; medir consumo y calidad en tareas reales
-  (no imponer el límite de herramientas como fin en sí mismo).
+- H-04 (implementado; validación sintética, pendiente piloto): selección por
+  propósito con nueve grupos, consultas ambiguas/integrales con catálogo
+  completo, expansión nativa limitada a capacidades existentes, historial
+  reciente acotado y memoria precargada por ámbito. Duplicados exactos remiten
+  a resultados previos y no repiten filas ni consultas. Telemetría de bytes y
+  tokens informados por el proveedor en la traza de cada turno. Evaluar
+  consumo, latencia y calidad en tareas reales; AI_TOOL_ROUTING=full permite
+  comparar sin revertir cambios. No modifica permisos ni límites de escritura.
 - H-07/H-09: Search de bajo presupuesto: CPC de grupo/keyword con diff,
   límites y medición, landing por grupo, anuncios RSA, recursos, negativas
   exactas y de frase, gestión de grupos. Distinguir APPROVED_LIMITED

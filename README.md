@@ -428,6 +428,23 @@ con llamadas a herramientas estructuradas. Si no, configura `AI_TOOLS=false`:
 recibe contexto y responde en texto, pero no prepara propuestas mediante
 herramientas ni ejecuta cambios automáticamente. La interfaz manual sigue disponible.
 
+**Selección inteligente de herramientas (H-04).** Por defecto
+`AI_TOOL_ROUTING=focused` ofrece solo los esquemas pertinentes a la consulta:
+Ads, propuestas, medición, SEO, landing/CRO, investigación, memoria, aprendizaje
+y resultados comerciales. Una petición integral o ambigua conserva el
+catálogo completo. Si falta otro grupo, la IA puede pedirlo mediante
+`expand_tools`; llega en la siguiente llamada y nunca concede permisos ni
+ejecuta cambios. Peticiones idénticas reutilizan resultados del turno.
+El contexto limita el historial reciente a mensajes completos (48.000
+caracteres de conversación), manteniendo el historial y la memoria local
+independientes del proveedor. Para comparar, `AI_TOOL_ROUTING=full` restaura
+el catálogo y resumen completos, conservando el límite de historial y las
+demás mejoras. En **Trazabilidad del turno → Consumo IA del turno** se
+muestran el número de llamadas, esquemas ofrecidos, bytes de solicitudes JSON
+y los tokens reportados. Campos que el proveedor no devuelve o devuelve de
+forma incompleta se muestran como no informados; bytes no son tokens ni
+consumo facturado. Los flujos deterministas sin modelo no realizan llamadas.
+
 **Otro proveedor Chat Completions compatible**: configura `AI_PROVIDER=compatible`,
 `AI_BASE_URL=https://tu-proveedor/v1`, `AI_MODEL`, `AI_API_KEY` y
 `AI_ALLOW_REMOTE_COMPATIBLE=true`. Esta opción permite enviar contexto al

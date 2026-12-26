@@ -3,6 +3,7 @@ from dataclasses import dataclass,field
 import hashlib,json,re
 from urllib.parse import urlsplit,urlunsplit
 import engine as e
+import ai_usage
 
 @dataclass(frozen=True)
 class Provider:
@@ -23,7 +24,7 @@ class Provider:
         # scheduled consent. Interactive configuration is operator-controlled.
         return hashlib.sha256(json.dumps([self.name,self.endpoint,self.model,self.fallback,self.tools,self.token_parameter,self.require_parameters]).encode()).hexdigest()
 
-    def ask(self,messages,payload=None,*,selected=None,synthesis=False,continuity=None):
+    def ask(self,messages,payload=None,*,selected=None,synthesis=False,continuity=None,metrics=None):
         from context_service import outbound_messages
         payload=dict(payload or {})
         if set(payload)-{'tools','tool_choice'}:raise e.Problem('Parámetros de IA no autorizados.')
@@ -41,7 +42,10 @@ class Provider:
             if self.effort!='off':data['reasoning']={'effort':'minimal','exclude':True} if synthesis else {'effort':self.effort}
         # Never pass cloud credentials to a local or alternate provider; never
         # allow HTTP redirects or automatic proxying of prompts.
-        return e.request(self.endpoint,data,headers,timeout=self.timeout,strict_destination=True)
+        if metrics is not None:metrics.update(ai_usage.request_metrics(data))
+        response=e.request(self.endpoint,data,headers,timeout=self.timeout,strict_destination=True)
+        if metrics is not None:metrics.update(ai_usage.usage_metrics(response))
+        return response
 
 def _integer(name,default,low,high):
     raw=e.env(name)

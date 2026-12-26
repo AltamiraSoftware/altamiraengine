@@ -14,7 +14,7 @@ STRUCTURED=frozenset({
     'prepare_campaign','propose_changes','validate_draft','prepare_measurement',
     'prepare_strategic_memory','prepare_experiment','save_integrated_diagnosis',
     'execution_result','turn_result','provider_synthesis','provider_protocol',
-    'turn_error',
+    'turn_error','expand_tools','provider_usage',
 })
 REVIEW=frozenset({
     'read_research','search_research','list_client_documents','get_client_document',

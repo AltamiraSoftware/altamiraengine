@@ -220,3 +220,27 @@ solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
 - Regresiones: parada durante espera de cuota, bloqueo de Ads/GA4/GTM y
   transporte sin permiso, validación/lectura permitida, persistencia/rearme,
   HTTP sin esperar mutation_lock, chat detenido y fuente heredada.
+
+
+## Auditoría independiente — H-04
+
+- Verificar selección focalizada y catálogo completo con `AI_TOOL_ROUTING`
+  (focused/full), intención ambigua, solicitud mixta y grupos adicionales.
+  Comparar en el piloto el mismo encargo, proveedor/modelo y contexto de cliente
+  con ambos modos. Registrar llamadas, bytes, tokens informados, cobertura de
+  datos y calidad de respuesta. Menos bytes no demuestra menos tokens facturados.
+- No ejecutar herramientas de un grupo recién solicitado en el mismo lote.
+  Una llamada no ofrecida se rechaza sin cachear su error como resultado de
+  una futura lectura válida. La expansión no concede callbacks ni permisos.
+- Alias y argumentos predeterminados en read_detail comparten resultado;
+  periodos diferentes siguen siendo evidencia independiente.
+  Mantener recaptura anterior y lectura posterior a toda escritura, intactas.
+- Historial y memoria persisten completos; la ventana de conversación y los
+  módulos opcionales precargados reducen lo enviado al proveedor. Los registros
+  omitidos se recuperan mediante herramientas; el análisis de procedencia
+  sigue siendo conservador respecto de todo el historial retenido.
+- La traza guarda contadores numéricos y grupos, nunca prompts, argumentos
+  firmados ni secretos en el evento provider_usage. Cuando falta un contador,
+  no se inventa el total. La medición es exacta para el cuerpo JSON del
+  transporte; excluye cabeceras, respuestas y otros costes. La compatibilidad
+  real y el ahorro en tokens se verifican durante el piloto, no con fixtures.

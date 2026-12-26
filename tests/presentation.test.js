@@ -122,3 +122,12 @@ test('measurement diagnosis labels its scope and keeps effective goal dataset ac
   for(const text of ['Diagnóstico de medición guardado','Vinculación directa GA4–Ads','Etiquetado automático','direct_link_found','No (false)','Objetivos efectivos por campaña','data-dataset="effective_goals"']) assert.ok(html.includes(text),text);
   assert.ok(!html.includes('Periodo guardado'));
 });
+test('turn usage shows measured counters and unknowns, with escaped routing', () => {
+  const html=view.trace({tools:[{tool:'provider_usage',status:'ok',evidence:{usage:{calls:2,input_count:null,output_count:0,request_bytes:2000},routing:{mode:'<script>',initial_groups:['ads'],final_groups:['ads','seo'],catalog_tools:55,history_messages_omitted:2},tools_offered_per_call:[10,16]}}]});
+  assert.match(main(html),/Consumo IA del turno/);
+  assert.match(main(html),/No informado/);
+  assert.match(main(html),/Tokens de salida<\/td><td>0/);
+  assert.match(main(html),/10 → 16/);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!view.trace({tools:[]}).includes('Consumo IA del turno'));
+});

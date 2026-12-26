@@ -148,7 +148,13 @@
   }
   function trace(result) {
     const r = result || {};
-    return '<article class="trace"><h3>Traza del turno</h3>'+metadata(r)+(r.status != null ? status(r.status) : '')+table(['Herramienta','Estado registrado','Fecha','IDs de evidencia'],list(r.tools).map(t => [esc(t.tool),status(t.status),value(t.created),evidenceIDs(t.evidence)]))+(list(r.references).length ? section('Referencias guardadas',evidenceIDs(r.references)) : '')+advanced(r)+'</article>';
+    const telemetry = list(r.tools).find(t => t.tool === 'provider_usage' && t.status === 'ok')?.evidence;
+    const u = telemetry?.usage;
+    const fields = [['Llamadas al proveedor', u?.calls], ['Tokens de entrada', u?.input_count], ['Tokens de salida', u?.output_count], ['Tokens en caché', u?.cached_input_count], ['Bytes de solicitudes JSON', u?.request_bytes], ['Bytes de esquemas de herramientas', u?.tool_schema_bytes]];
+    const routing = telemetry?.routing;
+    const count = list(telemetry?.tools_offered_per_call).map(n => n == null ? '—' : value(n)).join(' → ');
+    const usage = object(u) ? section('Consumo IA del turno',table(['Indicador','Valor'],fields.map(([k,v])=>[esc(k),v == null ? 'No informado' : value(v)]))+(object(routing) ? '<p class="muted">Enrutamiento: '+value(routing.mode)+' · Grupos iniciales: '+value(list(routing.initial_groups).join(', '))+' · Grupos finales: '+value(list(routing.final_groups).join(', '))+' · Catálogo: '+value(routing.catalog_tools)+' · Mensajes antiguos omitidos: '+value(routing.history_messages_omitted)+'</p>' : '')+(count ? '<p class="muted">Herramientas ofrecidas por llamada: '+count+'</p>' : '')+'<p class="muted">Contadores informados por el proveedor; bytes no equivalen a tokens ni coste facturado. Un contador incompleto no se presenta como cero.</p>') : '';
+    return '<article class="trace"><h3>Traza del turno</h3>'+metadata(r)+(r.status != null ? status(r.status) : '')+usage+table(['Herramienta','Estado registrado','Fecha','IDs de evidencia'],list(r.tools).map(t => [esc(t.tool),status(t.status),value(t.created),evidenceIDs(t.evidence)]))+(list(r.references).length ? section('Referencias guardadas',evidenceIDs(r.references)) : '')+advanced(r)+'</article>';
   }
   function error(message) {
     return '<div class="error" role="alert"><strong>No se pudo completar la operación.</strong><p>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
