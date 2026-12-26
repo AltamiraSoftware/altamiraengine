@@ -115,11 +115,27 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual({i['id'] for i in page['items']}, {cid + '-plan', cid + '-work'})
             for item in page['items']:
                 self.assertEqual(set(item), {'id', 'kind', 'title', 'status', 'created', 'payload',
-                                             'result', 'requires_budget_consent', 'confirmation',
+                                             'result', 'requires_budget_consent', 'requires_diff_review', 'confirmation',
                                              'legacy', 'execution_note'})
                 self.assertFalse(item['legacy'])
                 self.assertEqual(item['title'], '  Exacto Á € / 123  ')
                 self.assertEqual(item['confirmation'], item['title'])
+
+    def test_pending_filter_only_current_account_and_unresolved_states(self):
+        for status in ('DRAFT','VALIDATING','REVIEW_REQUIRED','VERIFIED','SUPERSEDED','FAILED'):
+            self.insert('fixture-'+status,status=status)
+        self.insert('legacy-pending',account=None,status='DRAFT')
+        self.insert('foreign-pending',account='9999999999',status='DRAFT')
+        for include in (False, True):
+            with self.subTest(include_legacy=include):
+                result=self.service.list({'status':'PENDING','limit':20,'include_legacy':include})
+                self.assertEqual({x['id'] for x in result['items']},{'alpha-plan','alpha-work','fixture-DRAFT','fixture-VALIDATING','fixture-REVIEW_REQUIRED'})
+                self.assertEqual(result['total'],5)
+                self.assertEqual(result['legacy_excluded'],1)
+        history=self.service.list({'include_legacy':True,'limit':20})
+        self.assertTrue(next(x for x in history['items'] if x['id']=='legacy-pending')['legacy'])
+        self.accounts['ALPHA_ADS_CUSTOMER_ID']=''
+        self.assertEqual(self.service.list({'status':'PENDING'})['total'],0)
 
     def test_account_switch_existing_service(self):
         self.insert('other', account='9999999999')

@@ -3,6 +3,7 @@ No live credentials, APIs or client data are used; all state lives in a temp DB.
 """
 import json
 import sys
+import os
 import threading
 from pathlib import Path
 from unittest.mock import patch
@@ -30,11 +31,12 @@ def main():
         return response('RECOMENDACION-FIXTURE: revisa la medición del diagnóstico guardado.')
     try:
         with patch.object(o,'diagnosis',return_value=fixture.diag),patch.object(e,'request',side_effect=model),sync_playwright() as pw:
-            browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True,args=['--no-sandbox'])
             page=browser.new_page(viewport={'width':1440,'height':1000})
             errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fixture.port}/')
             page.locator('#prompt').wait_for()
+            page.locator('.nav-advanced summary').click()
             page.locator('[data-page="intel"]').click()
             page.locator('#diagnose').click()
             page.locator('#diagnosis-readable h3').filter(has_text='Diagnóstico guardado').wait_for()
@@ -49,9 +51,9 @@ def main():
             assert 'RECOMENDACION-FIXTURE' not in page.locator('#messages').inner_text()
             page.locator('#client').select_option('daniela')
             page.get_by_text('RECOMENDACION-FIXTURE: revisa la medición del diagnóstico guardado.',exact=False).wait_for()
-            page.locator('.approval-card summary').first.click()
-            page.get_by_role('button',name='Ver evidencia guardada').first.click()
-            expect(page.locator('.reference-card .diagnosis').first).to_contain_text('2026-12-01')
+            page.locator('#messages .reference-card summary').first.click()
+            page.locator('#messages').get_by_role('button',name='Ver evidencia guardada').first.click()
+            expect(page.locator('#messages .reference-card .diagnosis').first).to_contain_text('2026-12-01')
             page.get_by_text('Trazabilidad del turno',exact=True).last.click()
             page.get_by_role('button',name='Ver fuentes y herramientas').last.click()
             expect(page.locator('.trace table').last).to_contain_text('get_client_context')

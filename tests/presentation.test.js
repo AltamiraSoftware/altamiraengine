@@ -102,3 +102,205 @@ test('trace follows turn_store tools and evidence IDs, JSON only in details', ()
   assert.match(html,/<details[^>]*>[\s\S]*<pre>/);
   assert.ok(!main(html).includes('<pre>'));
 });
+test('model answer formatting is readable and never interprets untrusted HTML or links', () => {
+  const html=view.chatText('## Estrategia\n\n**Prioridad**: `lead`\n- Revisar\n- Validar\n\n| Acción | Estado |\n| --- | --- |\n| Pausar | Pendiente |\n\n<script>alert(1)</script>\n[enlace](javascript:alert(1))\n```html\n<img src=x onerror=alert(1)>\n```');
+  assert.match(html,/<h4>Estrategia<\/h4>/);
+  assert.match(html,/<strong>Prioridad<\/strong>/);
+  assert.match(html,/<ul><li>Revisar<\/li><li>Validar<\/li><\/ul>/);
+  assert.match(html,/<th>Acción<\/th>/);
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(!/<script|<img|<a\b/.test(html));
+});
+test('integrated saved diagnosis distinguishes source coverage from measurement certification', () => {
+  const html = main(view.diagnosis({integrated:{sources:{ga4:'read_ok',gtm_live:'error',ga4_metadata:'not_available'},measurement_declared_at_capture:false,measurement_actions_received:10,ga4_period:['2026-11-22','2026-12-21'],ga4_coverage:{rows:5},gtm_counts:{tags:0}},datasets:{ga4_events:5,gtm_tags:0}}));
+  for (const t of ['Medición y cobertura multicanal','GA4 Data','Leído en la captura','Tag Manager publicado','Error de lectura','No disponible','no conexión en vivo','No (false)','data-dataset="ga4_events"','data-dataset="gtm_tags"']) assert.ok(html.includes(t),t);
+  assert.ok(!html.includes('<script'));
+});
+test('measurement diagnosis labels its scope and keeps effective goal dataset accessible', () => {
+  const html = main(view.diagnosis({scope:'measurement',current:null,integrated:{sources:{ads_link:'read_ok',auto_tagging:'read_ok'},ads_link:{status:'direct_link_found'},auto_tagging:{enabled:false},effective_goals_coverage:[]},datasets:{effective_goals:2}}));
+  for(const text of ['Diagnóstico de medición guardado','Vinculación directa GA4–Ads','Etiquetado automático','direct_link_found','No (false)','Objetivos efectivos por campaña','data-dataset="effective_goals"']) assert.ok(html.includes(text),text);
+  assert.ok(!html.includes('Periodo guardado'));
+});
+test('turn usage shows measured counters and unknowns, with escaped routing', () => {
+  const html=view.trace({tools:[{tool:'provider_usage',status:'ok',evidence:{usage:{calls:2,input_count:null,output_count:0,request_bytes:2000},routing:{mode:'<script>',initial_groups:['ads'],final_groups:['ads','seo'],catalog_tools:55,history_messages_omitted:2},tools_offered_per_call:[10,16]}}]});
+  assert.match(main(html),/Consumo IA del turno/);
+  assert.match(main(html),/No informado/);
+  assert.match(main(html),/Tokens de salida<\/td><td>0/);
+  assert.match(main(html),/10 → 16/);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!view.trace({tools:[]}).includes('Consumo IA del turno'));
+});
+test('new CPC and serving actions have human diff review, never a shortcut', () => {
+  for (const type of ['set_group_cpc','set_keyword_cpc','enable_ad','enable_ad_group','enable_keyword','set_manual_cpc','add_group_negative','add_negative']) {
+    const html=view.proposal({id:'search',kind:'work',status:'VALIDATED',payload:{title:'Test',actions:[{type,cpc_eur:0.8}]},confirmation:'Test'},{write:true});
+    assert.ok(!button(html,'chat-run'));
+    assert.ok(button(html,'chat-apply'));
+    assert.match(main(html),/Requiere revisar el diff/);
+  }
+});
+test('workspace loads only displayed panels and deduplicates reads', async () => {
+  const calls=[];let release;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(k==='actions'&&calls.filter(x=>x===k).length===1)return new Promise(r=>release=r)},()=>true);
+  await loader.show('context');
+  assert.deepEqual(calls,['context']);
+  const a=loader.show('actions'), b=loader.show('actions');
+  await Promise.resolve();
+  assert.deepEqual(calls,['context','actions']);
+  release();await Promise.all([a,b]);
+  await loader.show('actions');
+  assert.deepEqual(calls,['context','actions']);
+  loader.invalidate(['context','actions','memory']);
+  await loader.show('context');
+  assert.deepEqual(calls,['context','actions','context']);
+  await loader.show('memory');
+  assert.deepEqual(calls,['context','actions','context','memory']);
+});
+test('refresh during an in-flight load schedules exactly one fresh requested read', async () => {
+  const calls=[];let release;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(calls.length===1)return new Promise(r=>release=r)},()=>true);
+  const old=loader.show('context');await Promise.resolve();
+  loader.invalidate(['context']);
+  const refresh=loader.show('context'), duplicate=loader.show('context');
+  release();await Promise.all([old,refresh,duplicate]);
+  assert.deepEqual(calls,['context','context']);
+});
+test('invalidated hidden panels do not reload until displayed again', async () => {
+  const calls=[];let release,valid=true;
+  const loader=view.lazyPanels(k=>{calls.push(k);if(calls.length===1)return new Promise(r=>release=r)},()=>valid);
+  const old=loader.show('follow');await Promise.resolve();
+  loader.invalidate(['follow']);release();await old;
+  assert.deepEqual(calls,['follow']);
+  valid=false;await loader.show('follow');
+  assert.deepEqual(calls,['follow']);
+});
+test('guided Search editor emits CPC and group landing without requiring JSON', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('actionFields()',context),/set_keyword_cpc/);
+  assert.match(vm.runInContext('groupFields()',context),/group_landing/);
+  const elem=(values,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(values,key)?{value:values[key]}:null},querySelectorAll:selector=>children[selector]||[]});
+  const action=elem({type:'set_group_cpc',target:'customers/1111111111/adGroups/12',reason:'Revisión',cpc_eur:'0.80'});
+  context.form=elem({title:'CPC',objective:'Ajustar',evaluation:'Comparar'},{'.task-action':[action]});
+  const p=vm.runInContext('collectProposal(form,"work")',context);
+  assert.equal(p.actions[0].cpc_eur,'0.80');
+  const group=elem({group_name:'Grupo',group_landing:'https://example.com/servicio',keywords:'fisio',match:'EXACT',headlines:'Uno\nDos\nTres',descriptions:'Primera\nSegunda'});
+  context.form=elem({name:'Search',monthly_budget:'60',max_cpc:'0.50',landing:'https://example.com/',geo_ids:'1',negatives:''},{'.task-group':[group]});
+  const campaign=vm.runInContext('collectProposal(form,"plans")',context);
+  assert.equal(campaign.groups[0].landing,'https://example.com/servicio');
+});
+
+test('advanced creative actions always require individual reviewed diff', () => {
+  for (const type of ['edit_rsa','create_asset_link','link_asset','pause_asset_link','enable_asset_link']) {
+    const record = {id:'p',status:'DRAFT',payload:{title:'Creatividad',actions:[{type,target:'customers/123/campaigns/12',reason:'Evidencia'}]}};
+    const draft = view.proposal(record,{write:true});
+    assert.ok(!draft.includes('chat-run'));
+    assert.match(draft,/confirmarlo individualmente/);
+    const validated = view.proposal({...record,status:'VALIDATED',confirmation:'APROBAR p xyz'},{write:true});
+    assert.match(validated,/APROBAR p xyz/);
+    assert.ok(!validated.includes('chat-run'));
+  }
+});
+test('guided creative editor collects complete pin lists, path clears and snippets', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('creativeFields("edit_rsa")',context),/headline_pins/);
+  assert.match(vm.runInContext('creativeFields("create_asset_link")',context),/STRUCTURED_SNIPPET/);
+  const elem=(v,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(v,key)?{value:v[key]}:null},querySelectorAll:s=>children[s]||[]});
+  const action=elem({type:'edit_rsa',target:'customers/1111111111/adGroupAds/12~15',reason:'Revisar',headlines:'Uno\nDos\nTres',headline_pins:'HEADLINE_1\nNONE\nNONE',path1:'-',path2:'-'});
+  context.form=elem({title:'RSA',objective:'Lead',evaluation:'Comparar'},{'.task-action':[action]});
+  const a=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(a.path1,'');assert.equal(a.path2,'');
+  assert.equal(a.headline_pins.join(','),'HEADLINE_1,NONE,NONE');
+  assert.equal(a.headlines.length,3);
+  const snippet=elem({type:'create_asset_link',target:'customers/1111111111/campaigns/12',reason:'Revisar',asset_type:'STRUCTURED_SNIPPET',header:'Servicios',values:'Uno\nDos\nTres',text:'',landing:''});
+  context.form=elem({title:'Asset',objective:'Lead',evaluation:'Comparar'},{'.task-action':[snippet]});
+  const b=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(b.asset_type,'STRUCTURED_SNIPPET');assert.equal(b.values.length,3);assert.ok(!('text' in b));
+});
+test('advanced campaign configuration always requires its own diff and guided structured fields', () => {
+  for (const type of ['set_geo_presence','add_location','exclude_location','pause_location','enable_location','set_search_partners','add_schedule_windows','pause_schedule_window','enable_schedule_window','set_criterion_bid','set_campaign_lead_goals']) {
+    const record={id:'cfg',status:'VALIDATED',confirmation:'AUTORIZO cfg',payload:{title:'Configuración',actions:[{type,target:'customers/123/campaigns/12',reason:'Evidencia'}]}};
+    const html=view.proposal(record,{write:true});assert.ok(!html.includes('chat-run'));assert.match(html,/AUTORIZO cfg/);
+  }
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('campaignSettingsFields("add_schedule_windows")',context),/windows/);
+  const elem=(v,children={})=>({querySelector:selector=>{const key=selector.match(/name="([^"]+)"/)?.[1];return Object.hasOwn(v,key)?{value:v[key]}:null},querySelectorAll:s=>children[s]||[]});
+  const base={target:'customers/1111111111/campaigns/12',reason:'Revisión'};
+  const schedule=elem({...base,type:'add_schedule_windows',windows:'MONDAY 09:00-17:00\nTUESDAY 10:15-16:45'});
+  context.form=elem({title:'Horario',objective:'Lead',evaluation:'Comparar'},{'.task-action':[schedule]});
+  const a=vm.runInContext('collectProposal(form,"work")',context).actions[0];
+  assert.equal(a.windows.length,2);assert.equal(a.windows[1].start,'10:15');
+  const partners=elem({...base,type:'set_search_partners',search_partners:'false'});
+  context.form=elem({title:'Red',objective:'Lead',evaluation:'Comparar'},{'.task-action':[partners]});
+  assert.equal(vm.runInContext('collectProposal(form,"work")',context).actions[0].search_partners,false);
+  const leads=elem({...base,type:'set_campaign_lead_goals',lead_actions:'customers/1111111111/conversionActions/99'});
+  context.form=elem({title:'Metas',objective:'Lead',evaluation:'Comparar'},{'.task-action':[leads]});
+  assert.equal(vm.runInContext('collectProposal(form,"work")',context).actions[0].lead_actions.length,1);
+});
+test('guided asset editor parses Spanish pricing and exposes the draft terms for review', () => {
+  const context={esc:v=>String(v),c:()=>({domain:'example.com'})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../static/tasks.js'),'utf8'),context);
+  assert.match(vm.runInContext('assetCreationFields("PRICE")',context),/name="offerings"/);
+  assert.doesNotMatch(vm.runInContext('assetCreationFields("CALL")',context),/name="phone_number"/);
+  assert.doesNotMatch(vm.runInContext('creativeFields("create_asset_link")',context),/>IMAGE</);
+  assert.match(vm.runInContext('creativeFields("link_asset")',context),/>IMAGE</);
+  const elem=(v,children={})=>({querySelector:selector=>{
+    const key=selector.match(/name="([^"]+)"/)?.[1];
+    return Object.hasOwn(v,key)?{value:v[key]}:null;
+  },querySelectorAll:s=>children[s]||[]});
+  const price=elem({type:'create_asset_link',target:'customers/1111111111/campaigns/12',reason:'Precios confirmados',asset_type:'PRICE',language_code:'es',price_type:'SERVICES',offerings:'Consulta | Primera sesión | 45,50 | https://example.com/consulta | PER_HOUR'});
+  context.form=elem({title:'Tarifas',objective:'Lead',evaluation:'Comparar'},{'.task-action':[price]});
+  const draft=vm.runInContext('collectProposal(form,"work")',context);
+  assert.equal(draft.actions[0].offerings[0].amount_eur,45.5);
+  assert.equal(draft.actions[0].offerings[0].unit,'PER_HOUR');
+  const html=view.proposal({id:'asset',status:'DRAFT',payload:draft},{write:true});
+  assert.match(html,/Primera sesión/);
+  assert.match(html,/45\.5/);
+  assert.doesNotMatch(html,/chat-run/);
+});
+
+test('failed revalidation keeps one persisted alert with the exact proposal resource', () => {
+  const message='Fixture campo target: campaña no accesible';
+  const record={...base,id:'second',kind:'work',status:'DRAFT',title:'Propuesta de pausa',
+    payload:{actions:[{type:'pause_campaign',target:'customers/1111111111/campaigns/12'}]},
+    result:{validation_error:message}};
+  const html=main(view.proposal(record,{write:true,index:1}));
+  assert.match(html,/data-proposal-id="second" data-proposal-kind="work"/);
+  assert.equal((html.match(/role="alert"/g)||[]).length,1);
+  assert.match(html,/customers\/1111111111\/campaigns\/12/);
+  assert.match(html,/data-validation-message>Fixture campo target: campaña no accesible/);
+  assert.ok(!button(html,'chat-apply'));
+  assert.doesNotMatch(html,/Diferencias validadas/);
+
+  const appended=[];
+  const wrong={dataset:{proposalId:'other',proposalKind:'work'},querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(['wrong',...args])};
+  const correct={dataset:{proposalId:'second',proposalKind:'work'},querySelector:key=>
+    key==='[data-validation-message]'?{textContent:message}:null,
+    insertAdjacentHTML:(...args)=>appended.push(['correct',...args])};
+  const host={querySelectorAll:()=>[wrong,correct],querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(['host',...args])};
+  view.showProposalFailure(host,record,'validate',message);
+  assert.deepEqual(appended,[]);
+  view.showProposalFailure(host,record,'apply','Confirmación caducada');
+  assert.equal(appended.length,1);
+  assert.equal(appended[0][0],'correct');
+  assert.match(appended[0][2],/Confirmación caducada/);
+});
+
+test('missing proposal card falls back to the list and escapes the transient error', () => {
+  const appended=[];
+  const host={querySelectorAll:()=>[],querySelector:()=>null,
+    insertAdjacentHTML:(...args)=>appended.push(args)};
+  view.showProposalFailure(host,{id:'work-1',kind:'work',title:'<script>'},'validate','<img>');
+  assert.equal(appended.length,1);
+  assert.match(appended[0][1],/data-proposal-action-error/);
+  assert.match(appended[0][1],/&lt;script&gt;/);
+  assert.match(appended[0][1],/&lt;img&gt;/);
+  assert.doesNotMatch(appended[0][1],/<img>/);
+});

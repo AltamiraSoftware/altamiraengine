@@ -7,6 +7,7 @@ import json
 from contextlib import closing
 
 import engine as e
+import search_actions as sa
 
 
 EXECUTION_NOTE = (
@@ -81,6 +82,7 @@ class ProposalService:
             'payload': _present(payload),
             'result': _present(_json(row['result'], None)),
             'requires_budget_consent': bool(increase),
+            'requires_diff_review': isinstance(actions,list) and any(isinstance(a,dict) and a.get('type') in sa.DIFF_REQUIRED for a in actions),
             'confirmation': ('AUTORIZO AUMENTO ' if increase else '') + title,
             'legacy': legacy,
             'execution_note': EXECUTION_NOTE + (
@@ -98,9 +100,14 @@ class ProposalService:
                        + ' WHERE client=?')
                 if kind == 'work':
                     sql += " AND kind='optimization'"
-                if 'status' in args:
-                    sql += ' AND status=?'
-                params = (self.c['id'], args['status']) if 'status' in args else (self.c['id'],)
+                params=(self.c['id'],)
+                if args.get('status')=='PENDING':
+                    from context_service import PENDING
+                    sql+=' AND status IN ('+','.join('?' for _ in PENDING)+')'
+                    params+=tuple(PENDING)
+                elif 'status' in args:
+                    sql+=' AND status=?'
+                    params+=(args['status'],)
                 for row in connection.execute(sql, params):
                     payload = _json(row['payload'], {})
                     if not isinstance(payload, dict):
@@ -109,6 +116,10 @@ class ProposalService:
                     legacy = not account
                     if account and account != customer:
                         continue
+                    # PENDING is the active account's action queue. An
+                    # explicit history request never adds unattributed rows.
+                    if legacy and args.get('status')=='PENDING':
+                        legacy_excluded+=1;continue
                     if legacy and customer and not args.get('include_legacy', False):
                         legacy_excluded += 1
                         continue
