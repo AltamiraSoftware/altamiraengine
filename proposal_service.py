@@ -116,6 +116,8 @@ class ProposalService:
                     legacy = not account
                     if account and account != customer:
                         continue
+                    # PENDING is the active account's action queue. An
+                    # explicit history request never adds unattributed rows.
                     if legacy and args.get('status')=='PENDING':
                         legacy_excluded+=1;continue
                     if legacy and customer and not args.get('include_legacy', False):

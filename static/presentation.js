@@ -33,12 +33,29 @@
   function table(head, body) {
     return '<div class="table-wrap"><table><thead><tr>'+head.map(h => '<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body.map(row => '<tr>'+row.map(cell => '<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   }
+  function proposalContext(record) {
+    const payload = object(record.payload) ? record.payload : {};
+    const targets = [...new Set(list(payload.actions).filter(object).map(a => a.target).filter(t => typeof t === 'string' && t))];
+    const label = 'Propuesta ' + (record.title ?? payload.title ?? payload.name ?? record.id ?? '—');
+    const resource = targets.length === 1 ? targets[0] : (typeof payload.landing === 'string' && targets.length === 0 ? payload.landing : null);
+    return resource ? label + ' · ' + resource : label;
+  }
+  function showProposalFailure(host, record, action, message) {
+    // Reload can reorder or hide rows. Attach the alert only to the same record.
+    const card = Array.from(host.querySelectorAll('.proposal-card')).find(node =>
+      node.dataset.proposalId === String(record.id) && node.dataset.proposalKind === String(record.kind));
+    const target = card || host;
+    target.querySelector(':scope > [data-proposal-action-error]')?.remove();
+    const saved = card?.querySelector('[data-validation-message]')?.textContent;
+    if ((action === 'validate' || action === 'validate-apply') && saved === message) return;
+    target.insertAdjacentHTML('beforeend',error(message,{context:proposalContext(record),transient:true}));
+  }
   function proposal(record, {write = false, index = 0} = {}) {
     const r = record || {}, p = object(r.payload) ? r.payload : {}, result = object(r.result) ? r.result : {};
     const aa = list(p.actions).filter(object), diff = list(result.diff || result.validated_diff).filter(object);
     const increase = r.requires_budget_consent === true || aa.some(a => a && a.type === 'increase_budget') || diff.some(d => d && d.action === 'increase_budget');
     const review = r.requires_diff_review === true || aa.some(a => ['set_manual_cpc','enable_ad_group','enable_keyword','enable_ad','set_group_cpc','set_keyword_cpc','add_group_negative','add_negative','edit_rsa','create_asset_link','link_asset','pause_asset_link','enable_asset_link','set_geo_presence','add_location','exclude_location','pause_location','enable_location','set_search_partners','add_schedule_windows','pause_schedule_window','enable_schedule_window','set_criterion_bid','set_campaign_lead_goals'].includes(a.type));
-    let html = '<article class="approval-card proposal-card"><div class="section-head"><strong>'+esc(r.title ?? p.title ?? p.name ?? 'Propuesta')+'</strong>'+status(r.status)+'</div>';
+    let html = '<article class="approval-card proposal-card" data-proposal-id="'+esc(r.id ?? '')+'" data-proposal-kind="'+esc(r.kind ?? '')+'"><div class="section-head"><strong>'+esc(r.title ?? p.title ?? p.name ?? 'Propuesta')+'</strong>'+status(r.status)+'</div>';
     html += '<p class="muted">ID: '+esc(r.id ?? '—')+' · Fecha: '+esc(r.created ?? '—')+'</p>';
     if (p.revision_of) html += '<p class="muted">Revisión '+esc(p.revision)+' · sustituye '+esc(p.revision_of)+'</p>';
     if (r.status==='SUPERSEDED') html += '<p class="note">Sustituida por '+esc(result.superseded_by||'una revisión')+'; no ejecutable.</p>';
@@ -51,7 +68,7 @@
     }
     if (diff.length) html += section('Diferencias validadas',table(['Acción','Campaña / recurso','Antes','Después','Justificación'],diff.map(d => [esc(actions[d.action] || d.action),value(d.campaign)+(d.campaign_status != null ? ' · '+value(d.campaign_status) : '')+'<br>'+value(d.target),value(d.before),value(d.after),value(d.reason)+(list(d.warnings).length ? value(d.warnings) : '')])));
     if (result.exposure != null) html += section('Exposición presupuestaria',value(result.exposure)+'<p class="muted">Estimación conservadora; no es un límite de facturación de Google Ads.</p>');
-    if (result.validation_error != null) html += error(result.validation_error)+'<p class="muted">Revisa el recurso, el campo indicado y los permisos. Corrige o prepara otra propuesta antes de volver a validar; validar no modifica Ads.</p>';
+    if (result.validation_error != null) html += error(result.validation_error,{context:proposalContext(r),validation:true})+'<p class="muted">Revisa el recurso, el campo indicado y los permisos. Corrige o prepara otra propuesta antes de volver a validar; validar no modifica Ads.</p>';
     if (result.message != null) html += section('Resultado registrado',value(result.message));
     if (result.verification != null) html += section('Comprobación guardada',value(result.verification));
     if (review) html += '<p class="warning">Requiere revisar el diff vigente y confirmarlo individualmente. No se ejecuta mediante autorización general del chat ni delegación de campaña.</p>';
@@ -159,8 +176,10 @@
     const usage = object(u) ? section('Consumo IA del turno',table(['Indicador','Valor'],fields.map(([k,v])=>[esc(k),v == null ? 'No informado' : value(v)]))+(object(routing) ? '<p class="muted">Enrutamiento: '+value(routing.mode)+' · Grupos iniciales: '+value(list(routing.initial_groups).join(', '))+' · Grupos finales: '+value(list(routing.final_groups).join(', '))+' · Catálogo: '+value(routing.catalog_tools)+' · Mensajes antiguos omitidos: '+value(routing.history_messages_omitted)+'</p>' : '')+(count ? '<p class="muted">Herramientas ofrecidas por llamada: '+count+'</p>' : '')+'<p class="muted">Contadores informados por el proveedor; bytes no equivalen a tokens ni coste facturado. Un contador incompleto no se presenta como cero.</p>') : '';
     return '<article class="trace"><h3>Traza del turno</h3>'+metadata(r)+(r.status != null ? status(r.status) : '')+usage+table(['Herramienta','Estado registrado','Fecha','IDs de evidencia'],list(r.tools).map(t => [esc(t.tool),status(t.status),value(t.created),evidenceIDs(t.evidence)]))+(list(r.references).length ? section('Referencias guardadas',evidenceIDs(r.references)) : '')+advanced(r)+'</article>';
   }
-  function error(message) {
-    return '<div class="error" role="alert"><strong>No se pudo completar la operación.</strong><p>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
+  function error(message,{context,validation=false,transient=false}={}) {
+    return '<div class="error" role="alert"'+(transient?' data-proposal-action-error':'')+'><strong>No se pudo completar la operación.</strong>'
+      +(context?'<p class="muted">'+esc(context)+'</p>':'')
+      +'<p'+(validation?' data-validation-message':'')+'>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
   }
   function measurementInventory(data) {
     const d = object(data) ? data : {}, gtm = object(d.gtm) ? d.gtm : {}, ga4 = object(d.ga4) ? d.ga4 : {}, ads = object(d.ads) ? d.ads : {};
@@ -254,5 +273,5 @@
     function invalidate(keys) { for(const k of keys)versions.set(k,version(k)+1); }
     return Object.freeze({show,invalidate});
   }
-  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText,lazyPanels,measurementInventory});
+  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText,lazyPanels,measurementInventory,showProposalFailure});
 });

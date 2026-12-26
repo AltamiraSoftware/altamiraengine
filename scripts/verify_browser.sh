@@ -9,4 +9,7 @@ git ls-files -z --cached | tar --no-recursion --null -T - -cf - | tar -xf - -C "
 # Preserve only the browser installation path, not credentials.
 browsers="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 cd "$tmp/repo"
-env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH="$browsers" CHROMIUM_PATH="${CHROMIUM_PATH:-}" python3 tests/browser_workspace_smoke.py
+for smoke in tests/browser_workspace_smoke.py tests/browser_proposals_smoke.py; do
+  env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH="$browsers" CHROMIUM_PATH="${CHROMIUM_PATH:-}" python3 "$smoke"
+done
+printf 'QA Chromium: OK\n'

@@ -355,3 +355,21 @@ el ID GA4 o GTM, guarda primero los identificadores y luego confirma la
 medición en un segundo guardado. Documenta por separado la atribución Ads
 pendiente en las notas o en Memoria. La certificación técnica no demuestra
 conversiones pagadas y no habilita delegaciones por sí sola.
+
+## Cierre de la interfaz de propuestas
+
+Una revalidación rechazada devuelve el registro a `DRAFT` y retira el
+diff anterior y el botón Aplicar. La interfaz recarga el registro,
+muestra una única alerta persistida con el detalle del error y vincula
+avisos adicionales por ID y tipo, aunque la lista cambie de orden.
+
+`bash scripts/verify_browser.sh` ejecuta tanto el smoke del espacio de
+trabajo como el smoke de propuestas en una copia sintética y sin
+credenciales heredadas. Al terminar ambos correctamente, imprime
+`QA Chromium: OK`. La prueba de propuestas comprueba también que el
+borrador y la alerta se conservan al ir a Tareas.
+
+En Tareas, Pendientes solo contiene propuestas atribuibles a la cuenta
+activa. Para consultar históricos sin cuenta, cambia a Todos y activa
+la casilla. El smoke verifica el regreso a Pendientes y la ausencia
+de botones de ejecución en el registro histórico.

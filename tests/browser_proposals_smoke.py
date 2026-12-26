@@ -30,7 +30,7 @@ def main():
             {'campaign': {'id': str(100+i), 'name': 'Fixture campaña '+str(i), 'status': 'PAUSED'},
              'metrics': {'costMicros': '19000000'}} for i in range(31)]
         with patch.object(o, 'diagnosis', return_value=fixture.diag), sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),headless=True, args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda error: errors.append(str(error)))
             requests=[]
@@ -102,8 +102,13 @@ def main():
             # Error is readable next to the proposal/resource and state resets to DRAFT with validation_error.
             with patch.object(o, 'validate', side_effect=e.Problem('Fixture campo target: campaña no accesible')):
                 proposal.locator('.chat-validate').click()
-                expect(proposal.locator('[role="alert"]')).to_contain_text('campaña no accesible')
-                expect(proposal.locator('[role="alert"]')).to_contain_text('campaigns/12')
+                expect(proposal).to_contain_text('DRAFT')
+                alert = proposal.get_by_role('alert')
+                expect(alert).to_have_count(1)
+                expect(alert).to_contain_text('campaña no accesible')
+                expect(alert).to_contain_text('campaigns/12')
+                expect(proposal.locator('.chat-apply')).to_have_count(0)
+                expect(proposal.locator('table')).to_have_count(0)
             status, saved = fixture.req('/api/proposals/get?client=daniela&kind=work&id='+ident)
             assert status == 200 and saved['status'] == 'DRAFT', saved
 
@@ -142,11 +147,19 @@ def main():
                 db.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',
                            ('legacy-fixture', 'daniela', 'optimization', json.dumps(payload), 'DRAFT', '2026-01-01'))
             page.locator('#task-kind').select_option('')
+            expect(page.locator('#task-status')).to_have_value('PENDING')
+            expect(page.locator('#task-legacy')).to_be_disabled()
             expect(page.locator('#task-list')).not_to_contain_text('Fixture histórica sin cuenta')
+            page.locator('#task-status').select_option('')
+            expect(page.locator('#task-legacy')).to_be_enabled()
             page.locator('#task-legacy').check()
             legacy = page.locator('#task-list .proposal-card').filter(has_text='Fixture histórica sin cuenta')
             expect(legacy).to_contain_text('Acciones no disponibles')
             expect(legacy.locator('button')).to_have_count(0)
+            page.locator('#task-status').select_option('PENDING')
+            expect(page.locator('#task-legacy')).not_to_be_checked()
+            expect(page.locator('#task-legacy')).to_be_disabled()
+            expect(legacy).to_have_count(0)
             with app.db() as db:
                 payload = json.loads(db.execute("SELECT payload FROM work_items WHERE id='legacy-fixture'").fetchone()[0])
                 assert '_context_customer' not in payload
