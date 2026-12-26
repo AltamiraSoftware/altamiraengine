@@ -39,7 +39,9 @@ _NUMBER = r'[0-9]{1,32}'
 _RESOURCE_BODY = (
     r'(?:customers/[0-9]{10}/)?(?:'
     r'(?:campaigns|adGroups|conversionActions|actions|campaignBudgets|assets)/' + _NUMBER
-    + r'|(?:adGroupAds|adGroupCriteria|campaignCriteria)/' + _NUMBER + '~' + _NUMBER + r')')
+    + r'|(?:adGroupAds|adGroupCriteria|campaignCriteria)/' + _NUMBER + '~' + _NUMBER
+    + r'|changeEvents/' + _NUMBER + '~' + _NUMBER + '~' + _NUMBER
+    + r'|recommendations/[A-Za-z0-9_~=-]{1,180})')
 _RESOURCE = re.compile(r'(?<![\w/~])' + _RESOURCE_BODY + r'(?![\w/~])')
 _URL = re.compile(r'(?:[a-z][a-z0-9+.-]*://|//)[^\s<>\"\']+', re.I)
 

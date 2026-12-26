@@ -182,6 +182,7 @@ async function assistant(){
  ['Medir conversiones','Revisa la medición y acciones de conversión; identifica problemas de atribución y objetivos.'],
  ['Crear campaña','Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.'],
  ['SEO y CRO','Audita las landings, su indexación, posición y oportunidades de CRO.'],
+ ['Revisión de optimización','/revisar-ads '],
  ['Oportunidades','Revisa las oportunidades del último análisis guardado y el impacto de cambios verificados. Prioriza el siguiente plan de optimización; no deduzcas causalidad.'],
  ['Memoria estratégica','Revisa mis objetivos, decisiones y experimentos vigentes. Contrástalos con los resultados guardados e indica qué aprendizaje conviene registrar.']
  ];
@@ -199,8 +200,10 @@ async function assistant(){
  const panels=AltamiraView.lazyPanels(loadPanel,valid);
  const panel=(name,focus=false)=>{if(!valid()||!workspaceTabs[name])return;selectedPanel.set(cid,name);for(const key of Object.keys(workspaceTabs)){const active=key===name;$('#panel-'+key).hidden=!active;const tab=$('#tab-'+key);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus()}if(panelsReady)void panels.show(name)};
  panel(selectedPanel.get(cid)||'context');content.querySelectorAll('[data-panel]').forEach(b=>{b.onclick=()=>panel(b.dataset.panel);b.onkeydown=ev=>{const keys=Object.keys(workspaceTabs),i=keys.indexOf(b.dataset.panel);let j;if(ev.key==='ArrowRight')j=(i+1)%keys.length;else if(ev.key==='ArrowLeft')j=(i+keys.length-1)%keys.length;else if(ev.key==='Home')j=0;else if(ev.key==='End')j=keys.length-1;else return;ev.preventDefault();panel(keys[j],true)}});
- prompt.value=draftMessages.get(cid)||'';prompt.oninput=()=>draftMessages.set(cid,prompt.value);
- content.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{prompt.value=b.dataset.prompt;draftMessages.set(cid,prompt.value);prompt.focus()});
+ const localAdsReview=message=>/^\s*\/revisar-ads(?:\s|$)/i.test(message);
+ const rememberPrompt=()=>{draftMessages.set(cid,prompt.value);busy()};
+ prompt.value=draftMessages.get(cid)||'';prompt.oninput=rememberPrompt;
+ content.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{prompt.value=b.dataset.prompt;rememberPrompt();prompt.focus()});
  on('openfiles',()=>{panel('files',true);if(matchMedia('(max-width: 1050px)').matches)$('#panel-files').scrollIntoView({block:'start',behavior:'smooth'})});
  on('openreviews',()=>go('reviews'));on('openmeasurement',()=>go('measurement'));on('chatplans',()=>go('tasks'));
  function draw(){
@@ -210,8 +213,9 @@ async function assistant(){
  }
  function busy(){
   if(!valid())return;const active=activeChats.has(cid);
-  send.disabled=active||!boot.ai||!historyReady||!recoveryChecked;send.textContent=active?'Analizando…':'Enviar ↗';$('#clearchat').disabled=active;
-  state.textContent=active?'Trabajo en segundo plano. Los resultados se recuperan desde el servidor.':!boot.ai?'Configura el proveedor de IA en .env para empezar.':!historyReady?'No se ha recuperado el historial. Pulsa Actualizar contexto.':'';
+  const canSend=boot.ai||localAdsReview(prompt.value);
+  send.disabled=active||!canSend||!historyReady||!recoveryChecked;send.textContent=active?'Analizando…':'Enviar ↗';$('#clearchat').disabled=active;
+  state.textContent=active?'Trabajo en segundo plano. Los resultados se recuperan desde el servidor.':!canSend?'Usa Revisión de optimización para consultar Ads sin proveedor de IA.':!historyReady?'No se ha recuperado el historial. Pulsa Actualizar contexto.':'';
  }
  async function refreshContext(){
   try{
@@ -277,7 +281,8 @@ async function assistant(){
  }
  form.onsubmit=ev=>{
   ev.preventDefault();if(!valid()||activeChats.has(cid)||!historyReady||!recoveryChecked)return;
-  const q=prompt.value.trim();if(!q)return;const execute_validated=$('#chat-auto-run').checked;
+  const q=prompt.value.trim();if(!q||(!boot.ai&&!localAdsReview(q)))return;
+  const execute_validated=!localAdsReview(q)&&$('#chat-auto-run').checked;
   if(execute_validated&&!window.confirm('¿Autorizas ejecución real en Google Ads de las propuestas elegibles de esta petición?'))return;
   $('#chat-auto-run').checked=false;draftMessages.delete(cid);prompt.value='';
   history[cid]??=[];history[cid].push({role:'user',content:q});

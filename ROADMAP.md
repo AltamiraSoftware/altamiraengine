@@ -262,3 +262,34 @@ visual en Chromium siguen siendo puertas de aceptación antes del merge.
 - Pendiente: piloto real de GAQL y validateOnly; pruebas de entrega y
   elegibilidad por sector. Siguiente fase: recomendaciones de Google Ads,
   historial de cambios y planificación de optimización basada en evidencia.
+
+## Sprint — recomendaciones de Google, historial y plan de optimización
+
+En el chat, «Revisión de optimización» prepara el comando `/revisar-ads ID [días]`.
+Requiere el ID de una campaña Search de la cuenta activa. Compara 12 días por
+defecto y admite entre 7 y 28 por periodo. Descuenta el retraso de conversión
+del perfil. Funciona incluso sin proveedor de IA. La herramienta de lectura
+`review_ads_optimization` permite usar la misma evidencia en conversaciones
+más amplias.
+
+- Consulta recomendaciones activas y conserva las asociadas a la campaña o su
+  presupuesto. Separa las simulaciones de Google de los resultados observados.
+- Consulta Change Event en la zona horaria de la cuenta. Combina los cambios de
+  campaña con los de su presupuesto actual y deduplica por recurso de evento.
+  Guarda fechas, clases y campos en la trazabilidad del turno. Los valores
+  anteriores y nuevos y la identidad de quien hizo el cambio quedan fuera de
+  la consulta. La captura puede omitir eventos, presupuestos antiguos y cambios
+  de cuenta. Un periodo que exceda la ventana se señala como evidencia parcial.
+- Comprueba objetivos Ads en vivo antes de medir las acciones de lead
+  verificadas. Informa conversiones totales, leads Ads, coste por lead y tasa
+  de lead por separado. Detecta muestras incompletas, cambios en las ventanas,
+  campañas pausadas y experimentos protegidos. Los umbrales de clics y leads
+  sirven para priorizar revisiones y no sustituyen un cálculo de potencia.
+- Las decisiones indican cuándo esperar, mantener, revisar manualmente o
+  considerar un ensayo. La herramienta es de solo lectura y las propuestas
+  siguen el flujo de validación y aprobación. Pendiente el piloto GAQL real.
+- Referencias oficiales:
+  https://developers.google.com/google-ads/api/docs/recommendations
+  https://developers.google.com/google-ads/api/fields/v26/recommendation
+  https://developers.google.com/google-ads/api/docs/change-event
+  https://developers.google.com/google-ads/api/fields/v26/change_event
