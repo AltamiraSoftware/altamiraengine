@@ -324,3 +324,34 @@ solo el .sqlite3 activo ni borrar manualmente sus archivos WAL/SHM.
 - Google Ads validateOnly (v26):
   https://developers.google.com/google-ads/api/reference/rpc/v26/MutateGoogleAdsRequest
   No acredita mutación exitosa ni sustituye lectura posterior.
+
+## Piloto del proveedor — revisión Search con respaldo local
+
+En la instalación del operador, con Daniela seleccionada, prueba en el chat:
+
+> Revisa la optimización en vivo de la campaña 23876520463 durante 12 días. Incluye rendimiento, historial y recomendaciones de Google. Solo lectura.
+
+El motor consulta primero los informes Ads, agrega las ventanas cuando es
+necesario y conserva el resultado local en la traza. La interpretación
+opcional no recibe herramientas, mensajes históricos ni metadatos de
+continuidad. Si la respuesta viene vacía, truncada, con llamadas a
+herramientas o si falla el transporte, se prueba una vez el modelo de
+respaldo configurado. Si el respaldo tampoco responde, se conserva el informe
+de Ads y se explica el fallo. El comando `/revisar-ads 23876520463 12` permite
+comparar las mismas fuentes sin contactar al proveedor.
+
+Comprueba que hay una sola captura Ads en cada turno, que la traza distingue
+la síntesis del diagnóstico y que no hay propuestas ni ejecución. Para otros
+turnos con herramientas, un fallo de continuidad indica en qué fase ocurrió
+(captura o reenvío). Las comprobaciones de privacidad siguen activas y no se
+registran los metadatos originales. La suite simula proveedor principal y
+respaldo; la verificación con OpenRouter real requiere la instalación del
+operador y su configuración existente.
+
+Para registrar una certificación técnica de formulario, comprueba los IDs de
+la propiedad GA4 y de la acción principal en Medición, abre Perfil estratégico,
+guarda la propiedad y selecciona solo la acción de lead comprobada. Si cambias
+el ID GA4 o GTM, guarda primero los identificadores y luego confirma la
+medición en un segundo guardado. Documenta por separado la atribución Ads
+pendiente en las notas o en Memoria. La certificación técnica no demuestra
+conversiones pagadas y no habilita delegaciones por sí sola.

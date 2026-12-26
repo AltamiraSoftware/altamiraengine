@@ -197,6 +197,51 @@ class AdsOptimizationReviewTests(unittest.TestCase):
         self.assertEqual(evidence_policy.review_sources(r['trace']),['review_ads_optimization'])
         for callback in callbacks:callback.assert_not_called()
 
+    def test_natural_review_survives_provider_failure_with_same_local_evidence(self):
+        record=Mock()
+        callbacks=[Mock(side_effect=AssertionError('No debe guardar propuestas')) for _ in range(3)]
+        prompt=f'Revisa la optimización en vivo de la campaña {CID} durante 12 días. Incluye rendimiento, historial y recomendaciones de Google. Solo lectura.'
+        evidence=self.capture()
+        env={'AI_PROVIDER':'openrouter','OPENROUTER_API_KEY':'fixture','AI_MODEL':'fixture-primary','AI_FALLBACK_MODEL':'fixture-backup'}
+        malformed={'choices':[{'finish_reason':'length','message':{'content':'<｜DSML｜ invoke name="read_detail">'}}]}
+        with patch.dict(os.environ,env),patch.object(review,'review',return_value=evidence) as read, \
+             patch.object(e,'request',side_effect=[malformed,e.Problem('PRIVATE_PROVIDER_DETAIL')]) as wire:
+            r=assistant.chat(CLIENT,[{'role':'user','content':'Un mensaje histórico'},{'role':'user','content':prompt}],*callbacks,record_tool=record)
+        read.assert_called_once_with(CLIENT,CID,12,db=None)
+        self.assertEqual(wire.call_count,2)
+        for request in wire.call_args_list:
+            payload=request.args[1]
+            self.assertNotIn('tools',payload)
+            self.assertNotIn('Un mensaje histórico',json.dumps(payload))
+        self.assertEqual([x.args[1]['model'] for x in wire.call_args_list],['fixture-primary','fixture-backup'])
+        self.assertIn('45 clics',r['answer'])
+        self.assertIn('Conservas el diagnóstico calculado',r['answer'])
+        self.assertNotIn('DSML',r['answer'])
+        self.assertNotIn('PRIVATE_PROVIDER_DETAIL',str(r))
+        self.assertIs(r['read_only'],True)
+        self.assertEqual(r['changes'],[])
+        self.assertEqual([row['status'] for row in r['trace']],['ok','error','error'])
+        for callback in callbacks:callback.assert_not_called()
+
+    def test_natural_review_fallback_model_can_add_text_without_tools(self):
+        prompt=f'Audita la optimización de la campaña {CID}. Rendimiento, historial y recomendaciones. Solo lectura.'
+        env={'AI_PROVIDER':'openrouter','OPENROUTER_API_KEY':'fixture','AI_MODEL':'fixture-primary','AI_FALLBACK_MODEL':'fixture-backup'}
+        empty={'choices':[{'finish_reason':'stop','message':{'content':''}}]}
+        success={'choices':[{'finish_reason':'stop','message':{'content':'Revisa primero el objetivo de lead.'}}]}
+        with patch.dict(os.environ,env),patch.object(review,'review',return_value=self.capture()), \
+             patch.object(e,'request',side_effect=[empty,success]):
+            r=assistant.chat(CLIENT,[{'role':'user','content':prompt}],Mock(),Mock(),Mock())
+        self.assertIn('45 clics',r['answer'])
+        self.assertIn('Revisa primero el objetivo de lead.',r['answer'])
+        self.assertEqual(r['trace'][-1],{'tool':'provider_synthesis','status':'ok'})
+        self.assertEqual(r['completion'],'local')
+
+    def test_natural_route_does_not_intercept_a_draft_request(self):
+        prompt=f'Revisa la optimizacion de la campana {CID}. Rendimiento, historial y recomendaciones. Solo lectura.'
+        self.assertEqual(assistant.campaign_review_request(prompt,prompt.lower()),(CID,12))
+        draft=prompt+' Prepara un borrador.'
+        self.assertIsNone(assistant.campaign_review_request(draft,draft.lower()))
+
     def test_reject_injected_campaign_id_before_account_query(self):
         with patch.object(e,'query') as query:
             with self.assertRaises(e.Problem):review.review(CLIENT,CID+' OR 1 = 1')
