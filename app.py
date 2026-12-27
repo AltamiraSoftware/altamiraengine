@@ -1,5 +1,5 @@
 """Loopback-only local web application. Run: python app.py"""
-import json, os, sqlite3, uuid, secrets, threading, traceback, fcntl
+import json, os, re, sqlite3, uuid, secrets, threading, traceback, fcntl
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +13,7 @@ import strategic_memory as sm
 import measurement as measurement_api
 import measurement_changes as mc
 import measurement_gate as mg
+import measurement_ga4_audit as ga4_audit
 import measurement_inventory as mi
 import measurement_workspace as mw
 import seo_intelligence as seo_intel
@@ -698,6 +699,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
             if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
+            if u.path=='/api/measurement/ga4/audit':
+                try:days=int(q.get('days',['30'])[0] or '30')
+                except ValueError:raise e.Problem('Periodo inválido.') from None
+                if not 1<=days<=180:raise e.Problem('Periodo fuera de rango (1-180 días).')
+                event=str(q.get('lead_event',['form_submit'])[0] or 'form_submit').strip()
+                if not re.fullmatch(r'[a-z][a-z0-9_]{1,40}',event):raise e.Problem('Nombre de evento inválido.')
+                return self.send(ga4_audit.audit(c,days,lead_event=event))
             if u.path=='/api/measurement/gtm/workspace':return self.send(mi.gtm_workspace_contents(c,q.get('workspace_id',[''])[0]))
             if u.path=='/api/measurement/workspace/authorization':return self.send(mw.authorization(c))
             if u.path=='/api/measurement/candidate':return self.send(mc.ga4_candidate(c,q.get('event',[''])[0]))

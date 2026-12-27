@@ -339,3 +339,43 @@ Pruebas: 22 casos nuevos en `tests/test_measurement_phase0.py` (fallaron antes d
 cada corrección) y suite completa en 408 pruebas. `scripts/verify.sh` termina con
 código 0. Todo es sintético: no se ha llamado a Google ni se ha escrito en
 ninguna cuenta real.
+
+### Fase 1 — auditoría GA4 de solo lectura (completada)
+
+`measurement_ga4_audit.py` compone una auditoría de solo lectura de la propiedad
+GA4 del cliente y expone `GET /api/measurement/ga4/audit?client=…&days=…&lead_event=…`.
+Nueve hallazgos, cada uno con estado y evidencia:
+
+1. Flujos de datos: flujo web del cliente y Measurement ID comprobado por dominio.
+2. Medición mejorada: `formInteractionsEnabled` del flujo web (v1alpha). Sin
+   interacción de formularios GA4 no puede recibir `form_submit`.
+3. Evento recibido en GA4 (Data API, agregado del periodo).
+4. Eventos clave registrados (Admin v1beta).
+5. Dimensiones personalizadas: nombres con indicios de datos personales o de
+   salud se marcan como conflicto (solo se lee el nombre del parámetro, nunca su
+   valor).
+6. Retención de datos (v1alpha).
+7. Google Signals (v1alpha), con la nota de consentimiento.
+8. Vínculo con Google Ads limitado a la cuenta del cliente; si tiene
+   personalización publicitaria activada, conflicto. Los demás vínculos solo se
+   cuentan.
+9. Etiquetado automático de Ads (gclid), necesario para la atribución.
+
+Reglas aplicadas: estados `comprobado` / `conflicto` / `pendiente` /
+`no_comprobado`; un error de API, un permiso ausente o una lista vacía nunca se
+presentan como verificado ni como cero; "evento recibido" y "evento clave" son
+hallazgos independientes. Cada hallazgo no comprobado genera una entrada en
+`manual_review` con la acción concreta a realizar en la consola de Google.
+
+Referencias oficiales usadas:
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/list
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams/getEnhancedMeasurementSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties/getDataRetentionSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties/getGoogleSignalsSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.customDimensions/list
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list
+
+Pruebas: `tests/test_measurement_ga4_audit.py` (20 casos, incluidos permiso
+denegado, lista vacía, dimensión con PII, personalización publicitaria activa,
+cuenta sin vínculo y endpoint HTTP). Suite completa 428 pruebas OK.
+Todo simulado: ninguna llamada real a Google.

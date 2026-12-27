@@ -4,6 +4,9 @@ import urllib.parse
 import engine as e
 
 ADMIN='https://analyticsadmin.googleapis.com/v1beta/'
+# Enhanced measurement, data retention and Google Signals only exist in v1alpha.
+# https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams/getEnhancedMeasurementSettings
+ALPHA='https://analyticsadmin.googleapis.com/v1alpha/'
 GTM='https://tagmanager.googleapis.com/tagmanager/v2/'
 
 def numeric(value,label):
@@ -104,6 +107,91 @@ def web_measurement_id(c):
     return {'status':'ok','measurement_id':chosen['measurement_id'],'stream':chosen['stream'],
             'source':'flujo web GA4 '+(chosen['display_name'] or chosen['stream'].rsplit('/',1)[-1]),
             'web_streams':len(web),'detail':''}
+
+
+def stream_id(row):
+    """Numeric data stream id from ``properties/{p}/dataStreams/{id}``."""
+    return numeric(str(row.get('stream','')).rsplit('/',1)[-1],'GA4 Data Stream ID')
+
+
+def enhanced_measurement(c, data_stream):
+    """Enhanced measurement of one web stream (Admin API v1alpha, read-only).
+
+    ``formInteractionsEnabled`` is what makes ``form_submit`` observable at all: a
+    GA4 form event cannot be received while form interactions stay disabled.
+    """
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID')
+    url=ALPHA+'properties/'+prop+'/dataStreams/'+stream_id({'stream':data_stream})+'/enhancedMeasurementSettings'
+    out=get(url)
+    keys=('streamEnabled','formInteractionsEnabled','pageChangesEnabled','siteSearchEnabled',
+          'scrollsEnabled','outboundClicksEnabled','videoEngagementEnabled','fileDownloadsEnabled')
+    return {k:(out.get(k) is True) for k in keys}
+
+
+def data_retention(c):
+    """Event/user data retention of the property (Admin API v1alpha, read-only)."""
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID')
+    out=get(ALPHA+'properties/'+prop+'/dataRetentionSettings')
+    return {'event_data_retention':str(out.get('eventDataRetention','')),
+            'user_data_retention':str(out.get('userDataRetention','')),
+            'reset_user_data_on_new_activity':out.get('resetUserDataOnNewActivity') is True}
+
+
+def google_signals(c):
+    """Google Signals state of the property (Admin API v1alpha, read-only)."""
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID')
+    out=get(ALPHA+'properties/'+prop+'/googleSignalsSettings')
+    return {'state':str(out.get('state','')),'consent':str(out.get('consent',''))}
+
+
+def custom_dimensions(c):
+    """Custom dimensions of the property (Admin API v1beta, read-only)."""
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID')
+    base=ADMIN+'properties/'+prop+'/customDimensions'
+    rows=[];cursor='';seen=set()
+    for _ in range(10):
+        params={'pageSize':200}
+        if cursor:params['pageToken']=cursor
+        out=get(base+'?'+urllib.parse.urlencode(params))
+        for row in out.get('customDimensions',[]):
+            if not isinstance(row,dict):continue
+            rows.append({'name':str(row.get('name','')),'display_name':str(row.get('displayName',''))[:120],
+                         'parameter_name':str(row.get('parameterName',''))[:120],
+                         'scope':str(row.get('scope','')),
+                         'disallow_ads_personalization':row.get('disallowAdsPersonalization') is True,
+                         'description':str(row.get('description',''))[:200]})
+        cursor=out.get('nextPageToken','')
+        if not cursor:break
+        if cursor in seen:raise e.Problem('Paginación de dimensiones personalizadas repetida.')
+        seen.add(cursor)
+    return {'rows':rows,'truncated':bool(cursor)}
+
+
+def ads_links(c):
+    """Links to Ads of the property, limited to the client's own customer id.
+
+    Every other account is never surfaced: only whether *this* client's Ads id is
+    linked, and whether audience/remarketing personalization is enabled for it.
+    """
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID');customer=e.customer(c)
+    base=ADMIN+'properties/'+prop+'/googleAdsLinks'
+    cursor='';seen=set();matches=[];total=0
+    for _ in range(10):
+        params={'pageSize':200}
+        if cursor:params['pageToken']=cursor
+        out=get(base+'?'+urllib.parse.urlencode(params))
+        for row in out.get('googleAdsLinks',[]):
+            if not isinstance(row,dict):continue
+            total+=1
+            if str(row.get('customerId','')).replace('-','')==customer:
+                matches.append({'name':str(row.get('name','')),
+                                'ads_personalization_enabled':row.get('adsPersonalizationEnabled') is True,
+                                'can_manage_clients':row.get('canManageClients') is True})
+        cursor=out.get('nextPageToken','')
+        if not cursor:break
+        if cursor in seen:raise e.Problem('Paginación de vínculos GA4 repetida.')
+        seen.add(cursor)
+    return {'rows':matches,'other_links':max(0,total-len(matches)),'truncated':bool(cursor)}
 
 
 def ads_link(c):

@@ -76,12 +76,46 @@ def published(event_name='lead_form_success'):
     return out
 
 
-def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, streams=None):
+ENHANCED = {'name': 'properties/%s/dataStreams/1001/enhancedMeasurementSettings',
+            'streamEnabled': True, 'scrollsEnabled': True, 'outboundClicksEnabled': True,
+            'siteSearchEnabled': False, 'videoEngagementEnabled': True, 'fileDownloadsEnabled': True,
+            'pageChangesEnabled': True, 'formInteractionsEnabled': True}
+
+DATA_RETENTION = {'name': 'properties/%s/dataRetentionSettings' % PROPERTY,
+                  'eventDataRetention': 'FOURTEEN_MONTHS', 'userDataRetention': 'FOURTEEN_MONTHS',
+                  'resetUserDataOnNewActivity': False}
+
+GOOGLE_SIGNALS = {'name': 'properties/%s/googleSignalsSettings' % PROPERTY,
+                  'state': 'GOOGLE_SIGNALS_DISABLED', 'consent': 'CONSENT_NOT_REQUIRED'}
+
+CUSTOM_DIMENSIONS = {'customDimensions': [
+    {'name': 'properties/%s/customDimensions/1' % PROPERTY, 'displayName': 'Tipo de servicio',
+     'parameterName': 'tipo_servicio', 'scope': 'EVENT'},
+]}
+
+GOOGLE_ADS_LINKS = {'googleAdsLinks': [
+    {'name': 'properties/%s/googleAdsLinks/1' % PROPERTY, 'customerId': CID,
+     'adsPersonalizationEnabled': False, 'canManageClients': False},
+]}
+
+
+def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, streams=None,
+            enhanced=None, retention=None, signals=None, dimensions=None, ads_links=None):
     """Dispatch a GET on the GTM/GA4-Admin base URLs to a synthetic response."""
     if 'analyticsadmin.googleapis.com' in url and 'keyEvents' in url:
         return copy.deepcopy(GA4_KEY_EVENTS)
+    if 'analyticsadmin.googleapis.com' in url and 'dataStreams' in url and 'enhancedMeasurementSettings' in url:
+        return copy.deepcopy(enhanced if enhanced is not None else ENHANCED)
     if 'analyticsadmin.googleapis.com' in url and 'dataStreams' in url:
         return copy.deepcopy(streams if streams is not None else GA4_DATA_STREAMS)
+    if 'analyticsadmin.googleapis.com' in url and 'dataRetentionSettings' in url:
+        return copy.deepcopy(retention if retention is not None else DATA_RETENTION)
+    if 'analyticsadmin.googleapis.com' in url and 'googleSignalsSettings' in url:
+        return copy.deepcopy(signals if signals is not None else GOOGLE_SIGNALS)
+    if 'analyticsadmin.googleapis.com' in url and 'customDimensions' in url:
+        return copy.deepcopy(dimensions if dimensions is not None else CUSTOM_DIMENSIONS)
+    if 'analyticsadmin.googleapis.com' in url and 'googleAdsLinks' in url:
+        return copy.deepcopy(ads_links if ads_links is not None else GOOGLE_ADS_LINKS)
     if url.endswith('/versions:live'):
         return copy.deepcopy(published_version if published_version is not None else PUBLISHED)
     if url.endswith('/workspaces'):
@@ -98,4 +132,6 @@ def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, str
 def ga4_request(url, data=None, headers=None, **kwargs):
     if 'runReport' in url:
         return copy.deepcopy(GA4_OBSERVED)
+    if url.endswith(':searchStream') and isinstance(data, dict) and 'auto_tagging_enabled' in str(data.get('query', '')):
+        return [{'results': [{'customer': {'id': CID, 'autoTaggingEnabled': True}}]}]
     raise AssertionError('Unexpected request ' + url)
