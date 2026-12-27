@@ -258,6 +258,10 @@ def apply_remote(c,p):
     validate_remote(c,p)
     return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':False})
 
+# Texto máximo aceptado en una importación de estudio (Semrush, Search Console,
+# exports de Excel). El tope real de análisis son las 3.000 filas de parse_research:
+# este límite solo evita rechazar exports legítimos con muchas columnas o URLs largas.
+RESEARCH_MAX_CHARS=8*1024*1024
 RESEARCH_COLUMNS=['keyword','volume','cpc','kd','intent','landing','cluster','decision','priority','source','date','extra']
 def header_key(value):
     import unicodedata
