@@ -87,7 +87,7 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
         found = None
         if published['ok']:
             triggers = [t for t in published['value'].get('triggers', [])
-                        if t.get('type') == 'customEvent' and t.get('event_name') == signal_event]
+                        if t.get('type') == 'customEvent' and mi.covers_event(t, signal_event)]
             trigger_ids = {t['triggerId'] for t in triggers}
             found = [t for t in published['value'].get('tags', [])
                      if t.get('type') == 'gaawe' and t.get('event_name') == event
@@ -123,7 +123,7 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
         else:
             version = published['value'].get('version', '')
             triggers = {t['triggerId'] for t in published['value'].get('triggers', [])
-                        if t.get('type') == 'customEvent' and t.get('event_name') == signal_event}
+                        if t.get('type') == 'customEvent' and mi.covers_event(t, signal_event)}
             tags = [t for t in published['value'].get('tags', []) if t.get('type') == 'gaawe'
                     and t.get('event_name') == event]
             evidence = {'live_version': version, 'triggers': sorted(triggers),

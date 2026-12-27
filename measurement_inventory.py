@@ -87,27 +87,77 @@ def _tag_meta(entity, variables):
             'referenced_variables': _referenced_variables(entity, variables)}
 
 
-def _trigger_event(entity):
-    """Custom-event triggers store the event in customEventFilter (arg1), not in
-    a top-level eventName parameter; read both so created triggers are recognised."""
+def _trigger_events(entity):
+    """Event names a custom-event trigger covers, read from its filter.
+
+    GTM stores the condition in ``customEventFilter`` (not in a top-level
+    ``eventName``): ``equals`` carries one plain event, and ``matchRegex`` is
+    usually an anchored alternation such as ``^(lead_form_success|x)$``. A regex
+    that cannot be reduced to plain event names is kept as an opaque pattern and
+    matched with ``re`` — never guessed, never dropped.
+    """
+    exact = []
+    patterns = []
     value = _param_value(entity, 'eventName')
-    if not (isinstance(value, str) and _EVENT_NAME.fullmatch(value)):
-        for condition in entity.get('customEventFilter', []) or []:
-            if not isinstance(condition, dict):
-                continue
-            for item in condition.get('parameter', []) or []:
-                if isinstance(item, dict) and item.get('key') == 'arg1' and isinstance(item.get('value'), str):
-                    value = item['value']
-                    break
-    return value if isinstance(value, str) and _EVENT_NAME.fullmatch(value) else None
+    if isinstance(value, str) and _EVENT_NAME.fullmatch(value):
+        exact.append(value)
+    for condition in entity.get('customEventFilter', []) or []:
+        if not isinstance(condition, dict):
+            continue
+        params = {p.get('key'): p.get('value') for p in condition.get('parameter', []) or []
+                  if isinstance(p, dict)}
+        raw = params.get('arg1')
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        kind = str(condition.get('type', ''))
+        if kind == 'matchRegex':
+            inner = raw.strip()
+            if len(inner) > 1 and inner.startswith('^') and inner.endswith('$'):
+                inner = inner[1:-1]
+            if len(inner) > 1 and inner.startswith('(') and inner.endswith(')'):
+                inner = inner[1:-1]
+            parts = [p for p in inner.split('|') if p]
+            if parts and all(_EVENT_NAME.fullmatch(p) for p in parts):
+                exact.extend(parts)
+            else:
+                patterns.append(raw.strip()[:200])
+        elif _EVENT_NAME.fullmatch(raw.strip()):
+            exact.append(raw.strip())
+    return sorted(dict.fromkeys(exact)), sorted(dict.fromkeys(patterns))
+
+
+def covers_event(trigger, event):
+    """True only when this trigger provably fires for ``event``."""
+    if not isinstance(trigger, dict) or not isinstance(event, str) or not event:
+        return False
+    names = trigger.get('event_names')
+    if names is None:
+        names, patterns = _trigger_events(trigger)
+        # The allowlisted inventory view exposes the same fact as ``event_name``.
+        legacy = trigger.get('event_name')
+        if isinstance(legacy, str) and legacy and legacy not in names:
+            names = [legacy] + list(names)
+        trigger = {**trigger, 'event_names': names, 'regex_patterns': patterns}
+    if event in names:
+        return True
+    for pattern in trigger.get('regex_patterns') or []:
+        try:
+            if re.fullmatch(pattern, event):
+                return True
+        except re.error:
+            continue
+    return False
 
 
 def _trigger_meta(entity):
+    names, patterns = _trigger_events(entity)
     return {'triggerId': str(entity.get('triggerId', '')),
             'name': str(entity.get('name', ''))[:120],
             'type': str(entity.get('type', '')),
             'type_label': _label(TRIGGER_TYPE_LABELS, entity.get('type')),
-            'event_name': _trigger_event(entity)}
+            'event_name': names[0] if names else None,
+            'event_names': names,
+            'regex_patterns': patterns}
 
 
 def _variable_meta(entity):
@@ -273,7 +323,7 @@ def _match_in_snapshot(snapshot, event_name):
     a paused tag never fires.
     """
     trigger = next((t for t in snapshot.get('triggers', [])
-                    if t.get('type') == 'customEvent' and t.get('event_name') == event_name), None)
+                    if t.get('type') == 'customEvent' and covers_event(t, event_name)), None)
     if not trigger:
         return None
     tags = [t for t in snapshot.get('tags', []) if t.get('type') == 'gaawe'

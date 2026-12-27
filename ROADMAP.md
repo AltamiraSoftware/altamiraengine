@@ -505,3 +505,28 @@ casos: catálogo y clasificación, enrutado, ejecución de las tres herramientas
 `ai.chat` con proveedor simulado, borrador GTM sin huella/confirmación, seis pasos,
 Preview manual, cadena verificada, GTM ausente y error de API). Suite completa 487
 pruebas OK; `scripts/verify.sh` exit 0; smoke de Chromium ampliado y aprobado.
+
+### Corrección tras la validación en vivo — activadores con expresión regular
+
+El recorrido de alta ejecutado contra el contenedor real de Daniela devolvió un
+falso negativo: la versión publicada se declaraba «sin etiqueta de form_submit»
+cuando sí la tenía. Causa: los activadores usan `matchRegex` con alternancia
+(`^(lead_form_success|free_call_form_success)$`) y el lector solo entendía
+`equals`/`eventName`.
+
+`measurement_inventory._trigger_events()` + `covers_event()` leen ahora:
+- `equals` con `arg1` = nombre del evento;
+- `matchRegex` reducible a alternancia de nombres → lista de eventos exactos;
+- `matchRegex` no reducible (p. ej. `^lead_.*$`) → patrón opaco que se evalúa con
+  `re` (nunca se adivina ni se descarta);
+- condiciones con variable (`{{dlv - ...}}`) → no cubren ningún evento, así que un
+  activador dinámico no acredita nada.
+
+Se usa en la cadena de diagnóstico, en la reutilización del borrador de workspace,
+en la recuperación tras crear y en los pasos GTM/publicación del alta de cliente.
+La vista de inventario expone `event_names` y `regex_patterns` además de
+`event_name`.
+
+Pruebas: `tests/test_measurement_trigger_regex.py` (8 casos). Suite completa 495
+pruebas OK. Verificado contra el contenedor real: 5 pasos verificados, 1 manual
+(Preview) y 0 pendientes.

@@ -273,7 +273,7 @@ def draft(c, spec):
     if auth['destination'] and (destination is None or destination['id'] != auth['destination']):
         blockers.append('El destino resuelto no coincide con el destino autorizado (' + auth['destination'] + ').')
     match_trigger = next((t for t in reuse_state['triggers']
-                          if t.get('type') == 'customEvent' and t.get('event_name') == signal_event), None)
+                          if t.get('type') == 'customEvent' and mi.covers_event(t, signal_event)), None)
     for found in reuse_state['elsewhere']:
         if match_trigger is None and found['type'] == 'customEvent' and found['event_name'] == signal_event:
             warnings.append('El activador "' + found['name'] + '" (' + found['id'] + ') existe en la '
@@ -469,7 +469,7 @@ def create(c, spec, *, fingerprint, confirm, reviewed, db=None):
                 if not trigger_ids:
                     contents = mi.gtm_workspace_contents(c, ident)
                     recovered = next((t for t in contents.get('triggers', [])
-                                      if t.get('type') == 'customEvent' and t.get('event_name') == item['signal_event']), None)
+                                      if t.get('type') == 'customEvent' and mi.covers_event(t, item['signal_event'])), None)
                     if not recovered:
                         raise e.Problem('No se pudo resolver el activador tras crearlo; revisa el workspace.')
                     trigger_ids = [recovered['triggerId']]
@@ -489,7 +489,7 @@ def create(c, spec, *, fingerprint, confirm, reviewed, db=None):
         trigger_reuse = next((r['id'] for r in item['reuse'] if r['entity'] == 'trigger'), None)
         if not trigger_reuse:
             trigger_reuse = next((t['triggerId'] for t in contents.get('triggers', [])
-                                  if t.get('type') == 'customEvent' and t.get('event_name') == item['signal_event']), None)
+                                  if t.get('type') == 'customEvent' and mi.covers_event(t, item['signal_event'])), None)
         problem = _verify_tag(contents, name=tag_entity['name'], event_name=tag_entity['event_name'],
                               destination=destination, trigger_id=trigger_reuse)
         if problem:
