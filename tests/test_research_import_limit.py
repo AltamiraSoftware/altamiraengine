@@ -3,6 +3,7 @@
 Prueba negativa del comportamiento anterior: un CSV de ~1,2 MB con menos de
 3.000 filas (el tope analítico) se rechazaba con «400 KB de texto máximo».
 """
+from contextlib import closing
 import http.client
 import json
 import os
@@ -35,7 +36,7 @@ class Harness(unittest.TestCase):
         self.data.mkdir()
         self.stack.enter_context(patch.object(app, 'DB', Path(self.tmp.name) / 'fixture.sqlite3'))
         self.stack.enter_context(patch.object(app, 'ROOT', self.data))
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             d.executescript(SCHEMA)
         self.clients = [{'id': 'daniela', 'name': 'Fixture daniela', 'sector': 'Coaching',
                          'domain': 'example.com', 'location': 'Madrid',

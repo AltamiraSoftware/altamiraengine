@@ -52,7 +52,6 @@ def main():
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fxctx.port}/')
             page.locator('#prompt').wait_for()
-            page.locator('details.nav-advanced > summary').click()
             page.locator('[data-page="measurement"]').click()
 
             # B1 inventory (works without any AI provider).

@@ -6,7 +6,7 @@ may be retried; uncertain writes and OpenRouter calls are never replayed.
 import json
 import time
 import threading
-import fcntl
+import file_lock
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,19 +57,21 @@ def reserve(root, name, *, clock=time.time, sleep=time.sleep):
     path=folder/'api-quota.json'
     while True:
         with _lock,(folder/'api-quota.lock').open('a') as lock:
-            os.chmod(lock.name,0o600);fcntl.flock(lock,fcntl.LOCK_EX)
+            os.chmod(lock.name,0o600);file_lock.acquire(lock)
             try:
-                state=json.loads(path.read_text()) if path.exists() else {}
-            except (OSError,ValueError):state={}
-            now=clock()
-            events=[x for x in state.get(name,[]) if isinstance(x,(int,float)) and now-86400 < x <= now]
-            recent=[x for x in events if now-window<x]
-            if daily and len(events)>=daily:raise ApiError(429,'quota','Cuota local diaria agotada; espera antes de reintentar.')
-            if len(recent)<count:
-                state[name]=events+[now]
-                tmp=path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(state));os.chmod(tmp,0o600);tmp.replace(path)
-                return
-            delay=max(.05, min(recent)+window-now)
+                try:
+                    state=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+                except (OSError,ValueError):state={}
+                now=clock()
+                events=[x for x in state.get(name,[]) if isinstance(x,(int,float)) and now-86400 < x <= now]
+                recent=[x for x in events if now-window<x]
+                if daily and len(events)>=daily:raise ApiError(429,'quota','Cuota local diaria agotada; espera antes de reintentar.')
+                if len(recent)<count:
+                    state[name]=events+[now]
+                    tmp=path.with_suffix('.tmp')
+                    tmp.write_text(json.dumps(state),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(path)
+                    return
+                delay=max(.05, min(recent)+window-now)
+            finally:file_lock.release(lock)
         # No holding the lock during the wait, including across processes.
         sleep(delay)

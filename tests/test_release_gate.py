@@ -1,4 +1,5 @@
 """Final release guardrails: isolated data and deterministic Google fixtures."""
+from contextlib import closing
 import copy,json,os,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -81,7 +82,7 @@ class ReleaseHTTP(unittest.TestCase):
         self.c=self.fx.clients[0]
     def test_recovery_keeps_prior_result_and_no_replay(self):
         turns.ensure(app.db);mc.ensure(app.db)
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             learning.ensure(d)
             d.execute("INSERT INTO work_items VALUES('w','daniela','optimization','{}','APPLYING','now',?)",(json.dumps({'fingerprint':'abc'}),))
             d.execute("INSERT INTO plans VALUES('p','daniela','{}','VALIDATED','now',NULL)")
@@ -89,7 +90,7 @@ class ReleaseHTTP(unittest.TestCase):
             d.execute("INSERT INTO learning_changes VALUES('w','daniela','1111111111','now',NULL,'APPLYING','[]','[]','f',NULL)")
             d.execute("INSERT INTO chat_turns(id,client,customer,status,created) VALUES('t','daniela','1111111111','RUNNING','now')")
         app.recover_interrupted_mutations();app.recover_interrupted_mutations()
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             r=d.execute("SELECT status,result FROM work_items").fetchone()
             self.assertEqual(r['status'],'REVIEW_REQUIRED');self.assertEqual(json.loads(r['result'])['previous_result']['fingerprint'],'abc')
             self.assertEqual(d.execute('SELECT status FROM plans').fetchone()[0],'VALIDATED')

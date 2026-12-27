@@ -1,4 +1,5 @@
 """Synthetic account reports and durable execution outcomes; no external mutations."""
+from contextlib import closing
 import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
@@ -71,7 +72,7 @@ class LearningHTTP(unittest.TestCase):
 
     def journal(self,ident='verified-change',action='disable_partners',state='VERIFIED',when=datetime(2026,11,1,tzinfo=timezone.utc),cid=CID):
         self.now.return_value=when
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             l.record_attempt(d,self.c,ident,{'diff':[{'action':action,'campaign_id':cid}]})
             if state!='APPLYING':l.record_outcome(d,self.c,ident,state)
         self.now.return_value=AT
@@ -202,7 +203,7 @@ class LearningHTTP(unittest.TestCase):
     def test_bidding_long_lag_uses_longer_equal_windows(self):
         from zoneinfo import ZoneInfo
         self.journal(action='change_bidding')
-        with app.db() as d:r=d.execute("SELECT * FROM learning_changes WHERE id='verified-change'").fetchone()
+        with closing(app.db()) as d,d:r=d.execute("SELECT * FROM learning_changes WHERE id='verified-change'").fetchone()
         before,after,settle=l._periods(r,ZoneInfo('Europe/Madrid'),10)
         self.assertEqual(settle,20)
         self.assertEqual((l.date.fromisoformat(before[1])-l.date.fromisoformat(before[0])).days,19)

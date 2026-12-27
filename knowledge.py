@@ -10,7 +10,7 @@ import engine as e
 import browser_audit
 import business
 
-CATALOG={x['id']:x for x in json.loads((Path(__file__).parent/'knowledge_sources.json').read_text())}
+CATALOG={x['id']:x for x in json.loads((Path(__file__).parent/'knowledge_sources.json').read_text(encoding='utf-8'))}
 def now():return datetime.now(timezone.utc)
 def ensure(d):
     d.execute('CREATE TABLE IF NOT EXISTS knowledge_checks(id TEXT PRIMARY KEY,checked TEXT,status TEXT,digest TEXT)')

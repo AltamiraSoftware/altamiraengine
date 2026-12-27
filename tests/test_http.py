@@ -1,4 +1,4 @@
-import os, unittest, threading, http.client, json
+import os, unittest, threading, http.client, json, socket
 from unittest.mock import patch
 import app
 import engine
@@ -27,6 +27,11 @@ class HttpTests(unittest.TestCase):
     def test_page(self):
         status,body=self.req('/')
         self.assertEqual(status,200);self.assertIn(b'Marketing Engine',body)
+    def test_several_tabs_can_connect_at_once(self):
+        # Nobody is accepting yet: every connection has to wait in the backlog.
+        server=app.Server(('127.0.0.1',0),app.Handler);self.addCleanup(server.server_close)
+        for _ in range(30):
+            s=socket.create_connection(server.server_address,timeout=3);self.addCleanup(s.close)
     def test_block_remote_host(self):
         self.assertEqual(self.req('/api/bootstrap',host='evil.example')[0],400)
     def test_block_cross_site_post(self):

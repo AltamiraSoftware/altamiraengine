@@ -1,5 +1,5 @@
 """Offline-only readiness checklist. Never opens network or writes SQLite."""
-import importlib.util,json,sqlite3,sys,stat,shutil
+import importlib.util,json,os,sqlite3,sys,stat,shutil
 from contextlib import closing
 from pathlib import Path
 import engine as e
@@ -9,7 +9,8 @@ def check():
     out={'python':sys.version.split()[0],'sqlite':sqlite3.sqlite_version,'write_flags':{k:e.env(k).lower()=='true' for k in ('ALLOW_ADS_WRITE','ALLOW_MEASUREMENT_WRITE','ALLOW_GTM_PUBLISH')},
          'credentials_defined':{k:bool(e.env(k)) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')},
          'optional':{'cryptography':bool(importlib.util.find_spec('cryptography')),'pdftotext':bool(shutil.which('pdftotext') and shutil.which('prlimit')),'playwright':bool(importlib.util.find_spec('playwright'))}}
-    out['env_private']=bool(env.is_file() and not (stat.S_IMODE(env.stat().st_mode)&0o077))
+    # POSIX mode bits say nothing about Windows ACLs: report unknown, not False.
+    out['env_private']=None if os.name=='nt' else bool(env.is_file() and not (stat.S_IMODE(env.stat().st_mode)&0o077))
     out['database']='MISSING'
     if db.is_file():
         try:

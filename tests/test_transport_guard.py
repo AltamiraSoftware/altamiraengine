@@ -4,6 +4,7 @@ Prueba directa sobre `engine.request` → `runtime_control.require_transport`, c
 `_request_once` instrumentado: lo que se comprueba es que la petición **no llega a
 la red** cuando debe rechazarse, y que sí llega cuando está permitida.
 """
+from contextlib import closing
 import os
 import sqlite3
 import tempfile
@@ -49,7 +50,7 @@ class TransportGuard(unittest.TestCase):
         return d
 
     def create_audit(self):
-        with self.db() as d, d:
+        with closing(self.db()) as d,d:
             d.execute("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, client TEXT, action TEXT,"
                       " detail TEXT, created TEXT)")
 

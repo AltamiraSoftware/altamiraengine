@@ -13,6 +13,7 @@ import copy
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,7 +81,6 @@ def main():
             page.on('pageerror', lambda exc: errors.append(str(exc)))
             page.goto(f'http://127.0.0.1:{fxctx.port}/')
             page.locator('#prompt').wait_for()
-            page.locator('details.nav-advanced > summary').click()
             page.locator('[data-page="measurement"]').click()
 
             # 1. The action list offers the new staged kinds.
@@ -131,7 +131,7 @@ def main():
             # The Ads conversion card is gated by ALLOW_ADS_WRITE, which is off here.
             expect(page.get_by_text('Habilitar (importar)').first).to_be_visible()
 
-            page.screenshot(path='/tmp/measurement-ga4-smoke.png', full_page=True)
+            page.screenshot(path=str(Path(tempfile.gettempdir())/'measurement-ga4-smoke.png'), full_page=True)
             browser.close()
     finally:
         for p in reversed(patches):

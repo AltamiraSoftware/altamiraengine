@@ -8,6 +8,7 @@ real y se comprueba la notificación de filas importadas y el archivo en disco.
   LD_LIBRARY_PATH=/workspace/.pw-libs python3 tests/browser_study_limit_smoke.py
 """
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -31,8 +32,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / 'data'
         root.mkdir()
-        # ROOT también sirve los estáticos: se enlazan para no romper la página.
-        (root / 'static').symlink_to(e.ROOT / 'static')
+        # ROOT también sirve los estáticos: se copian para no romper la página.
+        shutil.copytree(e.ROOT / 'static', root / 'static')
         patch.object(app, 'ROOT', root).start()
         try:
             with sync_playwright() as pw:
@@ -43,7 +44,6 @@ def main():
                 page.on('dialog', lambda d: d.accept())
                 page.goto('http://127.0.0.1:%d/' % fxctx.port)
                 page.locator('#prompt').wait_for()
-                page.locator('details.nav-advanced > summary').click()
                 page.locator('[data-page="research"]').click()
 
                 # 1. The server publishes its limit and the UI uses it.

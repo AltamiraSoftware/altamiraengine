@@ -18,7 +18,7 @@ STRUCTURED=frozenset({
     'turn_error','expand_tools','provider_usage',
 })
 REVIEW=frozenset({
-    'read_research','search_research','list_client_documents','get_client_document',
+    'read_research','search_research','compare_research_ads','list_client_documents','get_client_document',
     'keyword_planner','creative_audit','review_ads_optimization','lookup_geo','campaign_settings_audit','browse_landing','audit_landing','check_landing','inspect_index',
     'seo_advanced','read_gsc','capture_seo_scan','get_seo_scan',
     'capture_cro_scan','get_cro_scan','read_gtm','gtm_versions','gtm_workspaces',
@@ -49,6 +49,19 @@ def history_sources(db,c,history):
           WHERE t.client=? AND t.customer=? AND t.assistant_message IN ('''+','.join('?'*len(ids))+')',
           (c['id'],turn_store.customer(c),*ids)).fetchall()
     return review_sources([dict(r) for r in rows])
+
+
+OMITTED='[Respuesta anterior omitida: usó evidencia externa o histórica que exige revisión humana. Consulta los registros si la necesitas.]'
+
+def isolate_history(db,c,history):
+    """Conversation for a scheduled run that may execute a delegated change.
+
+    Replace assistant answers derived from review-required sources, so their
+    text never reaches the model that prepares the change. Operator messages
+    stay. Sources consulted during the run itself are still classified.
+    """
+    return [{'role':'assistant','content':OMITTED} if m.get('role')=='assistant' and 'id' in m and history_sources(db,c,[m]) else m
+            for m in history]
 
 
 def model_summary(value):

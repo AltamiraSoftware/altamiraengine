@@ -39,7 +39,7 @@ class SearchActions(unittest.TestCase):
     def test_manual_switch_only_paused_no_portfolio(self):
         inv=fixture();cam=inv['campaign_config'][0]['campaign'];cam['biddingStrategyType']='MAXIMIZE_CONVERSIONS'
         op=built('set_manual_cpc',CAM,inv)['operations'][0]['campaignOperation']
-        self.assertEqual(op,{'update':{'resourceName':CAM,'manualCpc':{}},'updateMask':'manual_cpc'})
+        self.assertEqual(op,{'update':{'resourceName':CAM,'manualCpc':{'enhancedCpcEnabled':False}},'updateMask':'manual_cpc.enhanced_cpc_enabled'})
         cam['status']='ENABLED'
         with self.assertRaises(e.Problem):built('set_manual_cpc',CAM,inv)
         cam['status']='PAUSED';cam['biddingStrategy']='portfolio'

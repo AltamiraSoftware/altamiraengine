@@ -12,6 +12,7 @@ from context_service import sanitize
 from model_protocol import protocol_issue,text_content
 import ai_provider as providers
 import proposal_arguments as pa
+import research_ads
 
 def normalize(text):
     return unicodedata.normalize('NFKD',text.lower()).encode('ascii','ignore').decode()
@@ -103,17 +104,21 @@ def ads_summary(d,c):
                      'coverage':{k:len(v) for k,v in data.items() if isinstance(v,list)},
                      'flags':d.get('flags',[]),'keyword_candidates':d.get('candidates',[])[:10],'note':'Estados actuales y rendimiento histórico son distintos. Campaña pausada con grupo ENABLED no es inconsistencia. No confundir gasto histórico con gasto de hoy.'})
 
+NAMES={'impressions':'impresiones','clicks':'clics','cost':'coste','conversions':'conversiones','all_conversions':'todas las conversiones','cpa':'CPA','cvr_pct':'conversión (%)'}
+def _figure(v):
+    return f'{v:.2f}'.rstrip('0').rstrip('.').replace('.',',') if isinstance(v,float) else str(v)
+
 def report(s):
     out=['## Auditoría integral — datos y cobertura','Fuentes comprobadas por el motor; lectura sin cambios.']
     ads=s.get('ads')
     if ads:
-        out.append('**Ads** · periodo '+ ' a '.join(ads['period'] or [])+' · '+(', '.join(f'{k}: {v}' for k,v in (ads['current'] or {}).items() if k in ('impressions','clicks','cost','conversions','all_conversions','cpa','cvr_pct')) or 'sin métricas disponibles')+'.')
-        if ads.get('previous'):out.append('Periodo anterior '+ ' a '.join(ads['previous_period'] or [])+' · '+', '.join(f'{k}: {v}' for k,v in ads['previous'].items() if k in ('clicks','cost','conversions','all_conversions','cpa'))+'.')
+        out.append('**Ads** · periodo '+ ' a '.join(ads['period'] or [])+' · '+(', '.join(f'{NAMES[k]}: {_figure(v)}' for k,v in (ads['current'] or {}).items() if k in ('impressions','clicks','cost','conversions','all_conversions','cpa','cvr_pct')) or 'sin métricas disponibles')+'.')
+        if ads.get('previous'):out.append('Periodo anterior '+ ' a '.join(ads['previous_period'] or [])+' · '+', '.join(f'{NAMES[k]}: {_figure(v)}' for k,v in ads['previous'].items() if k in ('clicks','cost','conversions','all_conversions','cpa'))+'.')
         for item in ads['campaigns']:
             a=item['campaign'];g=item['groups']['statuses'];k=item['keywords']
             line=f"• {a['name']} — {a['status']} · {a['bidding']}"
             if a['daily'] is not None:line+=f" · {a['daily']} {a['currency'] or 'moneda de cuenta no confirmada'}/día · {a['monthly_estimate']} estimado a 30,4 días"
-            line+=' · grupos '+(str(g) if 'groups' in item['coverage'] else 'sin consultar')
+            line+=' · grupos '+(', '.join(f'{n} {k}' for k,n in g.items()) or '0' if 'groups' in item['coverage'] else 'sin consultar')
             if 'keyword_config' in item['coverage']:line+=f" · {k['positive']} positivas, {k['group_negative']} negativas de grupo"
             if 'ads' in item['coverage']:line+=f" · {item['ads']['count']} RSA"
             out.append(line)
@@ -139,6 +144,7 @@ def report(s):
         for k,v in g.get('site',{}).items():out.append(k+': '+str(v))
         out.append(f"Oportunidades de páginas: {g.get('opportunity_count','—')}; términos aprobados con filas: {g.get('keyword_rows','—')}.")
     if s.get('cro'):out.append('CRO por servicio: '+str(s['cro'].get('status'))+' · '+str(s['cro'].get('page_count'))+' páginas.')
+    if s.get('study'):out+=['','### Estudio de palabras clave frente a Google Ads',*research_ads.report(s['study'])]
     if s['errors']:out.append('Fuentes pendientes: '+ '; '.join(k+': '+v for k,v in s['errors'].items()))
     out+=['','### Plan de trabajo local',
           '1. Verificar envío real y recepción/deduplicación de solicitudes; contrastar acciones primarias, objetivos efectivos y eventos GA4/GTM. No certificar por conteos.',
@@ -187,6 +193,11 @@ def run(c,latest,save_diagnosis,save_changes,context_service,record_tool,proposa
             else:s['errors']['cro']='Configura el mapa de servicios y URLs públicas en Seguimiento → Captación por servicio.'
         except e.Problem as ex:failure('capture_cro_scan',ex)
     else:s['errors']['seo/cro']='Almacén de capturas no disponible.'
+    if research_ads.available(c):
+        try:
+            s['study']=research_ads.brief(research_ads.compare(c,days))
+            event('compare_research_ads','ok',s['study'])
+        except e.Problem as ex:failure('compare_research_ads',ex)
     summary=sanitize(s)
     r['answer']=report(summary)
     if d is not None:

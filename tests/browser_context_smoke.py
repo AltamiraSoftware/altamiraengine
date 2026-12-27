@@ -36,7 +36,6 @@ def main():
             errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{fixture.port}/')
             page.locator('#prompt').wait_for()
-            page.locator('.nav-advanced summary').click()
             page.locator('[data-page="intel"]').click()
             page.locator('#diagnose').click()
             page.locator('#diagnosis-readable h3').filter(has_text='Diagnóstico guardado').wait_for()
@@ -51,6 +50,8 @@ def main():
             assert 'RECOMENDACION-FIXTURE' not in page.locator('#messages').inner_text()
             page.locator('#client').select_option('daniela')
             page.get_by_text('RECOMENDACION-FIXTURE: revisa la medición del diagnóstico guardado.',exact=False).wait_for()
+            # Returning while the job finishes rebuilds the chat once more.
+            expect(page.locator('#messages .pending')).to_have_count(0)
             page.locator('#messages .reference-card summary').first.click()
             page.locator('#messages').get_by_role('button',name='Ver evidencia guardada').first.click()
             expect(page.locator('#messages .reference-card .diagnosis').first).to_contain_text('2026-12-01')

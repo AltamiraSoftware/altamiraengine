@@ -150,7 +150,7 @@ def main():
     if args.action=='restore' and not args.destination:parser.error('Indica un directorio nuevo con --destination.')
     password=getpass.getpass('Frase de contraseña de la copia: ')
     try:
-        baseline=json.loads((e.ROOT/'clients.json').read_text())
+        baseline=json.loads((e.ROOT/'clients.json').read_text(encoding='utf-8'))
         if args.action=='create':
             if password!=getpass.getpass('Repite la frase: '):raise ValueError('Las frases no coinciden.')
             create(args.file,password,current=e.clients(),baseline=baseline,env=e.env)
