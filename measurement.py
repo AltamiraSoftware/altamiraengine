@@ -28,6 +28,84 @@ def key_events(c):
         seen.add(cursor)
     return {'rows':rows,'truncated':bool(cursor),'note':'Eventos clave registrados. No demuestra recepción ni calidad de leads.'}
 
+def data_streams(c):
+    """Data streams of the client's GA4 property (Admin API v1beta, read-only).
+
+    ``webStreamData.measurementId`` is the only authoritative ``G-XXXX`` value:
+    the numeric property ID is never a measurement destination. The stream's
+    ``defaultUri`` is what makes it possible to attribute the stream to the
+    client's own domain.
+    https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/list
+    """
+    prop=numeric(c.get('ga4_property',''),'GA4 Property ID')
+    base=ADMIN+'properties/'+prop+'/dataStreams'
+    rows=[];cursor='';seen=set()
+    for _ in range(10):
+        params={'pageSize':200}
+        if cursor:params['pageToken']=cursor
+        out=get(base+'?'+urllib.parse.urlencode(params))
+        for row in out.get('dataStreams',[]):
+            if not isinstance(row,dict):continue
+            web=row.get('webStreamData') or {}
+            rows.append({'stream':str(row.get('name','')),'display_name':str(row.get('displayName',''))[:120],
+                         'type':str(row.get('type','')),'measurement_id':str(web.get('measurementId','')),
+                         'default_uri':str(web.get('defaultUri',''))})
+        cursor=out.get('nextPageToken','')
+        if not cursor:break
+        if cursor in seen:raise e.Problem('Paginación de flujos GA4 repetida.')
+        seen.add(cursor)
+    return {'rows':rows,'truncated':bool(cursor)}
+
+
+def host(value):
+    """Normalized hostname of a domain or URL, ignoring ``www.`` and case."""
+    text=str(value or '').strip().lower()
+    if not text:return ''
+    parts=urllib.parse.urlsplit(text if '://' in text else 'https://'+text)
+    hostname=(parts.hostname or '').lower()
+    return hostname[4:] if hostname.startswith('www.') else hostname
+
+
+def web_measurement_id(c):
+    """Measurement ID of the client's own GA4 *web* stream, checked by domain.
+
+    States are explicit so nothing is reported as verified by default:
+    ``ok`` (one web stream of the property belongs to the client domain),
+    ``no_web_stream``, ``domain_mismatch``, ``domain_unverified`` (stream
+    without ``defaultUri``), ``ambiguous`` (several candidate streams) and
+    ``error``. Only ``ok`` yields a usable measurement ID.
+    """
+    base={'measurement_id':'','stream':'','source':'','web_streams':0,'detail':''}
+    domain=host(c.get('domain',''))
+    if not domain:return {**base,'status':'domain_unverified','detail':'Configura el dominio del cliente.'}
+    try:
+        rows=data_streams(c)['rows']
+    except e.APIProblem as ex:
+        return {**base,'status':'error','detail':ex.reason}
+    except e.Problem as ex:
+        return {**base,'status':'error','detail':str(ex)[:200]}
+    web=[r for r in rows if r['type']=='WEB_DATA_STREAM']
+    if not web:return {**base,'status':'no_web_stream','detail':'La propiedad GA4 no tiene flujo de datos web.'}
+    named=[r for r in web if not r['default_uri']]
+    matching=[r for r in web if r['default_uri'] and host(r['default_uri'])==domain]
+    base={**base,'web_streams':len(web)}
+    if named and not matching:
+        return {**base,'status':'domain_unverified',
+                'detail':'El flujo web no declara dominio (defaultUri); no se puede comprobar que sea del cliente.'}
+    if not matching:
+        return {**base,'status':'domain_mismatch',
+                'detail':'Ningún flujo web de la propiedad corresponde al dominio '+domain+'.'}
+    ids={r['measurement_id'] for r in matching if r['measurement_id']}
+    if not ids:
+        return {**base,'status':'ambiguous','detail':'El flujo web del cliente no expone Measurement ID.'}
+    if len(ids)>1:
+        return {**base,'status':'ambiguous','detail':'Varios flujos web del dominio con Measurement ID distinto.'}
+    chosen=next(r for r in matching if r['measurement_id'])
+    return {'status':'ok','measurement_id':chosen['measurement_id'],'stream':chosen['stream'],
+            'source':'flujo web GA4 '+(chosen['display_name'] or chosen['stream'].rsplit('/',1)[-1]),
+            'web_streams':len(web),'detail':''}
+
+
 def ads_link(c):
     """Only report the direct link to this client's Ads ID; never expose other accounts."""
     prop=numeric(c.get('ga4_property',''),'GA4 Property ID');customer=e.customer(c)

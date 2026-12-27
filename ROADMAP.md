@@ -303,3 +303,39 @@ entrega muestra por separado grupos habilitados y pausados, así como los
 motivos de publicación disponibles en Ads. El diagnóstico de medición precisa
 si falta certificación local o la comprobación en vivo. Las revisiones de solo
 lectura conservan la trazabilidad y omiten el aviso de propuestas.
+
+## Rama `feat/measurement-ga4` — preparación y ejecución de GTM, GA4 y Ads
+
+Objetivo: preparar y ejecutar medición desde el asistente con aprobación humana.
+Base: `feat/measurement-workspace` (af0164b). Una fase por commit; cada fase se
+cierra con `scripts/verify.sh` y este documento. Permisos separados y
+desactivados por defecto; sin borrados, sin reintentos de escritura y sin datos
+personales en eventos, parámetros, registros ni contexto de IA.
+
+### Fase 0 — correcciones (completada, commit `measurement: phase 0 corrections…`)
+
+- Reutilización de activadores limitada al workspace de destino: un activador
+  presente solo en la versión publicada u otro workspace no se referencia
+  (`firingTriggerId` no puede apuntar fuera del workspace) y se informa en
+  `warnings`.
+- Measurement ID desde el flujo web de la propiedad GA4 del cliente
+  (`analyticsadmin v1beta properties.dataStreams` → `webStreamData.measurementId`
+  y `defaultUri`), comprobando el dominio del cliente. Se bloquea con estado
+  explícito si no hay flujo web, el dominio no coincide, el dominio no es
+  comprobable o hay varios flujos. El valor del contenedor es solo contraste.
+- `ALLOW_GTM_CREATE_VERSION` (crear versión) separado de `ALLOW_GTM_PUBLISH`
+  (publicar); ambos por defecto desactivados.
+- Toda escritura de workspace se registra en `measurement_workspace_writes`
+  (estado APPLYING antes del primer POST y CREATED/REVIEW_REQUIRED después,
+  incluidas las parciales); `recover_interrupted_mutations` las marca para
+  revisión tras un reinicio y `GET /api/measurement/workspace/writes` las lista.
+- `gtm_test_workspace` y `gtm_test_destination` configurables desde el perfil del
+  operador (validados; no hay herramienta de modelo para fijarlos).
+- `campaign_actions.set_criterion_bid`: un `bidModifier` ausente equivale a 1
+  (también en los ajustes por grupo de anuncios).
+- `.github/workflows/verify.yml` ejecuta `scripts/verify.sh` en cada push y PR.
+
+Pruebas: 22 casos nuevos en `tests/test_measurement_phase0.py` (fallaron antes de
+cada corrección) y suite completa en 408 pruebas. `scripts/verify.sh` termina con
+código 0. Todo es sintético: no se ha llamado a Google ni se ha escrito en
+ninguna cuenta real.

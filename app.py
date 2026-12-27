@@ -197,6 +197,18 @@ def save_profile(c,body):
         if value and not re.fullmatch(r'\d{1,32}',value):raise e.Problem('ID numérico inválido: '+key)
         p[key]=value
     if bool(p['gtm_account'])!=bool(p['gtm_container']):raise e.Problem('Configura ambos IDs de GTM o deja ambos vacíos.')
+    # The measurement sandbox (GTM workspace + expected Measurement ID) is operator
+    # configuration, never a model tool: it is what authorizes the write target.
+    workspace=str(body.get('gtm_test_workspace',p.get('gtm_test_workspace',''))).strip()
+    if workspace and not re.fullmatch(r'\d{1,32}',workspace):raise e.Problem('gtm_test_workspace debe ser un ID numérico de workspace GTM.')
+    destination=str(body.get('gtm_test_destination',p.get('gtm_test_destination',''))).strip()
+    if destination and not re.fullmatch(r'G-[A-Z0-9]{4,20}',destination):raise e.Problem('gtm_test_destination debe ser un Measurement ID con formato G-XXXX.')
+    if bool(workspace)!=bool(destination):raise e.Problem('Declara el workspace de prueba y su Measurement ID esperado, o deja ambos vacíos.')
+    if workspace and not (p['gtm_account'] and p['gtm_container']):raise e.Problem('El workspace de prueba requiere GTM Account ID y Container ID.')
+    p['gtm_test_workspace']=workspace
+    p['gtm_test_destination']=destination
+    if workspace!=str(c.get('gtm_test_workspace','')) or destination!=str(c.get('gtm_test_destination','')):
+        p['verified_measurement']=False
     if any(p.get(key,'')!=c.get(key,'') for key in ('ga4_property','gtm_account','gtm_container')):p['verified_measurement']=False
     p.pop('automation_measurement_ready',None);p.pop('measurement_declared_by_operator',None)
     approved=body.get('approved_lead_actions',c.get('approved_lead_actions',[]))
@@ -683,7 +695,8 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
-            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
             if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
             if u.path=='/api/measurement/gtm/workspace':return self.send(mi.gtm_workspace_contents(c,q.get('workspace_id',[''])[0]))
             if u.path=='/api/measurement/workspace/authorization':return self.send(mw.authorization(c))
@@ -831,14 +844,14 @@ class Handler(BaseHTTPRequestHandler):
                     control.require(db)
                     fresh=e.client(c['id'])
                     result=mw.create(fresh,{k:v for k,v in body.items() if k in ('kind','workspace_id','tag_name','signal_event','ga4_event_name','event_name','trigger_name')},
-                                     fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                                     fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'),db=db)
                     audit(c['id'],'measurement.workspace.create',result['status']+' '+result['workspace_id'])
                     return self.send(result)
             if path=='/api/measurement/workspace/version':
                 with mutation_lock():
                     control.require(db)
                     result=mw.create_version(e.client(c['id']),body.get('workspace_id'),name=body.get('name'),
-                                             fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                                             fingerprint=body.get('fingerprint'),confirm=body.get('confirm'),reviewed=body.get('reviewed'),db=db)
                     audit(c['id'],'measurement.workspace.version',result['version_id'])
                     return self.send(result)
             if path=='/api/seo/inspect':return self.send(seo_intel.inspect(c,body.get('url')))
@@ -951,7 +964,7 @@ def recover_interrupted_mutations():
     note='Ejecución interrumpida. Inspecciona el estado remoto antes de preparar otro cambio; no se ha reintentado.'
     with mutation_lock(),closing(db()) as d,d:
         tables={r[0] for r in d.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ('plans','work_items','measurement_changes'):
+        for table in ('plans','work_items','measurement_changes','measurement_workspace_writes'):
             if table not in tables:continue
             for r in d.execute(f"SELECT id,client,result FROM {table} WHERE status='APPLYING'").fetchall():
                 try:prior=json.loads(r['result']) if r['result'] else None

@@ -121,9 +121,12 @@ def key_preview(c,event):
 SCOPE_REQUIREMENTS = {
     'inventory': ('tagmanager.readonly', 'analytics.readonly'),
     'gtm_workspace_edit': ('tagmanager.edit.containers',),
-    'gtm_preview_version': ('tagmanager.edit.containerversions',),
+    'gtm_create_version': ('tagmanager.edit.containerversions',),
     'gtm_publish': ('tagmanager.publish',),
     'ga4_key_event': ('analytics.edit',),
+    'ga4_custom_dimension': ('analytics.edit',),
+    'ga4_ads_link': ('analytics.edit',),
+    'ads_conversion_import': ('ads.edit',),
 }
 
 # Creating an event rule, receiving the event from the web, marking it as key and

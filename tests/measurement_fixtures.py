@@ -52,6 +52,13 @@ GA4_OBSERVED = {
 GA4_KEY_EVENTS = {'keyEvents': [{'name': 'properties/%s/keyEvents/1' % PROPERTY, 'eventName': 'form_submit',
                                  'countingMethod': 'ONCE_PER_EVENT', 'custom': False}]}
 
+# Admin API v1beta properties.dataStreams: the authoritative Measurement ID source.
+GA4_DATA_STREAMS = {'dataStreams': [
+    {'name': 'properties/%s/dataStreams/1001' % PROPERTY, 'displayName': 'Web',
+     'type': 'WEB_DATA_STREAM',
+     'webStreamData': {'measurementId': 'G-ABC123', 'defaultUri': 'https://www.example.com'}},
+]}
+
 ADS_ACTIONS = [
     {'conversionAction': {'resourceName': 'customers/%s/conversionActions/99' % CID, 'name': 'form_submit',
                           'status': 'ENABLED', 'primaryForGoal': True, 'category': 'SUBMIT_LEAD_FORM', 'origin': 'WEBSITE'}},
@@ -69,10 +76,12 @@ def published(event_name='lead_form_success'):
     return out
 
 
-def gtm_get(url, *, published_version=None, workspaces=None, workspace=None):
+def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, streams=None):
     """Dispatch a GET on the GTM/GA4-Admin base URLs to a synthetic response."""
     if 'analyticsadmin.googleapis.com' in url and 'keyEvents' in url:
         return copy.deepcopy(GA4_KEY_EVENTS)
+    if 'analyticsadmin.googleapis.com' in url and 'dataStreams' in url:
+        return copy.deepcopy(streams if streams is not None else GA4_DATA_STREAMS)
     if url.endswith('/versions:live'):
         return copy.deepcopy(published_version if published_version is not None else PUBLISHED)
     if url.endswith('/workspaces'):

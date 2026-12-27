@@ -257,8 +257,11 @@ def make(c,a,inv,snap,op):
         if row.get('campaignBudget',{}).get('explicitlyShared') is not False:raise e.Problem('Presupuesto compartido o no confirmado.')
         k,found=find_criterion(inv,cid,target,('location_config','schedule_config','device_config'));obj=found['campaignCriterion']
         if obj.get('status')!='ENABLED' or obj.get('negative') is True:raise e.Problem('Criterio positivo habilitado requerido.')
+        # Google omits bidModifier when the criterion has no modifier; per the Ads
+        # API an absent device/location/schedule bid modifier means 1 (no change),
+        # never an unknown value.
         raw=obj.get('bidModifier')
-        try:old=Decimal(str(raw));new=Decimal(a['bid_modifier'])
+        try:old=Decimal('1') if raw is None else Decimal(str(raw));new=Decimal(a['bid_modifier'])
         except Exception:raise e.Problem('Multiplicador anterior no verificable.') from None
         if not old.is_finite() or old<=0 or new==old or not old*Decimal('.8')<=new<=old*Decimal('1.2'):raise e.Problem('Ajuste debe variar como máximo ±20%; no se deshabilitan dispositivos ni se cambia un multiplicador desconocido.')
         if k=='location_config':
@@ -280,7 +283,8 @@ def make(c,a,inv,snap,op):
                 values.append(v)
             if typ=='device_config':
                 for override in campaign_rows(inv,'group_device_config',cid):
-                    try:v=Decimal(str(override['adGroupBidModifier']['bidModifier']))
+                    raw_override=override.get('adGroupBidModifier',{}).get('bidModifier')
+                    try:v=Decimal('1') if raw_override is None else Decimal(str(raw_override))
                     except Exception:raise e.Problem('Ajuste de dispositivo de grupo no verificable.') from None
                     if not v.is_finite() or v<0:raise e.Problem('Ajuste de dispositivo de grupo inválido.')
                     values.append(v)

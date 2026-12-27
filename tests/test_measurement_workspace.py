@@ -33,14 +33,20 @@ class WorkspaceUnit(unittest.TestCase):
         p = patch.object(api, 'get', side_effect=lambda url: fx.gtm_get(url, **kw))
         p.start(); self.addCleanup(p.stop)
 
-    def test_draft_reuses_google_tag_and_existing_trigger(self):
-        self._patch_get()
+    def test_draft_reuses_google_tag_and_trigger_present_in_the_workspace(self):
+        # Only a trigger that exists in the destination workspace can be reused;
+        # the published copy of the same event is not eligible (see Phase 0 test).
+        workspace = {'workspaceId': fx.TEST_WORKSPACE, 'name': 'Prueba medición', 'tag': [], 'variable': [],
+                     'trigger': [{'triggerId': '55', 'name': 'lead_form_success', 'type': 'customEvent',
+                                  'parameter': [{'type': 'TEMPLATE', 'key': 'eventName', 'value': 'lead_form_success'}]}]}
+        self._patch_get(workspace=workspace)
         d = mw.draft(fx.CLIENT, self._spec())
         self.assertEqual(d['status'], 'DRAFT')
         self.assertEqual(d['confirmation'], 'CREAR EN WORKSPACE 9')
         self.assertEqual([x['entity'] for x in d['create']], ['tag'])
         self.assertEqual({x['entity'] for x in d['reuse']}, {'tag', 'trigger'})
         self.assertEqual(d['destination']['id'], 'G-ABC123')
+        self.assertEqual(d['destination_resolution']['status'], 'ok')
 
     def test_draft_blocks_duplicate_event(self):
         self._patch_get(published_version=fx.published('lead_form_success'))
@@ -73,11 +79,19 @@ class WorkspaceUnit(unittest.TestCase):
             with self.assertRaises(e.Problem):
                 mw.create(fx.CLIENT, self._spec(workspace_id='8'), fingerprint='x', confirm='CREAR EN WORKSPACE 8', reviewed=True)
 
-    def test_draft_blocks_when_destination_unverifiable(self):
+    def test_draft_blocks_when_no_compatible_gtm_resource_remains(self):
         version = copy.deepcopy(fx.PUBLISHED)
         version['tag'] = [t for t in version['tag'] if t.get('type') != 'googtag']
         version['variable'] = [v for v in version['variable'] if v.get('type') != 'c']
         self._patch_get(published_version=version)
+        d = mw.draft(fx.CLIENT, self._spec())
+        self.assertEqual(d['status'], 'BLOCKED')
+        self.assertTrue(any('etiqueta de Google' in c for c in d['conflicts']))
+        # The Measurement ID still comes from the property's own web stream.
+        self.assertEqual(d['destination']['id'], 'G-ABC123')
+
+    def test_draft_blocks_when_ga4_web_stream_is_missing(self):
+        self._patch_get(streams={'dataStreams': []})
         d = mw.draft(fx.CLIENT, self._spec())
         self.assertEqual(d['status'], 'BLOCKED')
         self.assertTrue(any('Measurement ID' in c for c in d['conflicts']))
@@ -156,7 +170,9 @@ class WorkspaceUnit(unittest.TestCase):
              patch.object(e, 'request', side_effect=lambda *a, **k: {}):
             out = mw.create(fx.CLIENT, self._spec(), fingerprint=d['fingerprint'], confirm=d['confirmation'], reviewed=True)
         self.assertEqual(out['status'], 'REVIEW_REQUIRED')
-        self.assertEqual([x['entity'] for x in out['created']], ['tag'])
+        # The trigger is created in this workspace first (the published copy is not
+        # reused), so a failed re-read leaves exactly that entity created.
+        self.assertEqual([x['entity'] for x in out['created']], ['trigger'])
 
     def test_inspection_reports_missing_trigger(self):
         workspace = {'workspaceId': fx.TEST_WORKSPACE, 'name': 'Prueba',
@@ -170,14 +186,14 @@ class WorkspaceUnit(unittest.TestCase):
 
     def test_create_version_is_separate_and_consumes_workspace(self):
         self._patch_get()
-        with self.assertRaisesRegex(e.Problem, 'ALLOW_GTM_PUBLISH'):
+        with self.assertRaisesRegex(e.Problem, 'ALLOW_GTM_CREATE_VERSION'):
             mw.create_version(fx.CLIENT, fx.TEST_WORKSPACE, name='v6', fingerprint='x',
                               confirm='CREAR VERSION 9', reviewed=True)
         captured = {}
         def request(url, data=None, headers=None, method=None, **kwargs):
             captured['url'] = url; captured['data'] = data
             return {'containerVersion': {'containerVersionId': '6', 'name': data['name']}}
-        with patch.dict(os.environ, {'ALLOW_GTM_PUBLISH': 'true'}), patch.object(e, 'request', side_effect=request):
+        with patch.dict(os.environ, {'ALLOW_GTM_CREATE_VERSION': 'true'}), patch.object(e, 'request', side_effect=request):
             with self.assertRaises(e.Problem):
                 mw.create_version(fx.CLIENT, fx.TEST_WORKSPACE, name='v6', fingerprint='x',
                                   confirm='wrong', reviewed=True)
