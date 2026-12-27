@@ -16,6 +16,8 @@ STRUCTURED=frozenset({
     'prepare_strategic_memory','prepare_experiment','save_integrated_diagnosis',
     'execution_result','turn_result','provider_synthesis','provider_protocol',
     'turn_error','expand_tools','provider_usage',
+    # Written by the engine: IDs, counts and states, no external text.
+    'evidence_discovery','evidence_stages','turn_resume',
 })
 REVIEW=frozenset({
     'read_research','search_research','list_client_documents','get_client_document',

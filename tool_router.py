@@ -31,6 +31,7 @@ PATTERNS={
 }
 # The large action schema is only useful for explicit Ads requests or ambiguity.
 ADS_ACTION=r'\b(?:propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|optimiza(?:r|me)?|configura(?:r|me)?|mejora(?:r|me)?|plan)\b'
+LAUNCH=r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?)\b'
 BROAD=r'\b(?:auditoria integral|revision integral|analisis integral|todo el sistema|todas las fuentes|todas las herramientas|auditoria completa|diagnostico completo)\b'
 
 def normalize(text):
@@ -47,6 +48,9 @@ def route(text,mode='focused'):
     if 'campaigns' in hits and specialized and 'ads' not in hits and not named_campaigns:
         hits.discard('campaigns')
     if 'ads' in hits and re.search(ADS_ACTION,norm):hits.add('campaigns')
+    # A launch crosses the study and the operator documents with live Ads, even
+    # when the request names none of them.
+    if re.search(LAUNCH,norm):hits|={'ads','campaigns','research','memory'}
     # A proposal workflow needs live inventory, even if the request says only
     # "revisa el borrador". Ambiguous follow-ups get the full catalogue.
     if 'campaigns' in hits:hits.add('ads')

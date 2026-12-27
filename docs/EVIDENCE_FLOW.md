@@ -1,0 +1,80 @@
+# Evidencia, reanudación y borradores
+
+Recorrido: investigación → evidencia → plan → borrador → validación. Todo lo
+descrito aquí es lectura o registro local; la escritura en Google Ads sigue
+detrás de la tarjeta, el diff vigente y los controles existentes.
+
+## Lecturas que decide el motor
+
+`evidence_flow.py` reconoce la intención y ejecuta las lecturas mínimas antes
+de llamar al modelo. El modelo puede pedir más con las herramientas de siempre.
+
+| Petición | Fuentes |
+|---|---|
+| Lanzar o editar Search | Campaña exacta, configuración, grupos, anuncios, keywords, negativas (campaña, grupo y listas), objetivos, rendimiento, medición, estudio, documentos habilitados y diagnósticos. Search Console si está configurado. |
+| Auditoría | Ads y medición. Estudio, documentos y Search Console cuando se nombran. |
+| Seguimiento | Ads y medición. No lee documentos ni estudio: ese texto obliga a revisar a mano cualquier delegación del turno. |
+
+Cada fuente conserva estado, alcance, fecha de captura, periodo, filas,
+cobertura y `pending_conclusions`. Reglas:
+
+- La campaña se resuelve por nombre o ID exacto, o si es la única posible. Si
+  hay varias, se listan y no se elige.
+- Las métricas son de la campaña Search. Los totales de cuenta y los de Vídeo
+  no llegan al plan.
+- Los conflictos se calculan sobre todas las filas recibidas. Si una consulta
+  toca su límite o falla, el conflicto queda sin concluir.
+- «Sin filas» es entrega desconocida, no cero conversiones.
+- El histórico une dos ventanas de 90 días y las capturas guardadas que no se
+  solapan. Los periodos terminan antes del desfase de conversión del perfil.
+- Evento en GA4, conversión principal efectiva, conversión atribuida y
+  solicitud comercial se informan por separado.
+- El canal recomendado del estudio es la columna `channel`. En importaciones
+  anteriores se recupera de `extra`; ningún otro valor de `extra` se expone.
+- Search Console se pagina con `startRow` y nunca se declara exhaustivo. Al
+  modelo solo llegan términos literales del estudio; el resto se cuenta.
+
+## Reanudar tras un bloqueo del proveedor
+
+Si `TurnContinuity` bloquea una respuesta, se descarta entera: no se reenvía su
+razonamiento ni se ejecutan sus llamadas. El turno empieza un intercambio nuevo
+con la petición, las lecturas confirmadas y los borradores ya guardados. Hay un
+máximo de cuatro reanudaciones. Tras guardar un borrador, el intercambio nuevo
+no ofrece herramientas de guardado. Un borrador idéntico pendiente se reutiliza.
+
+Un disparador reproducido: un ID de campaña de 11 cifras dentro del texto de
+razonamiento coincide con el patrón de teléfono. El filtro no se ha relajado.
+Si el proveedor lo repite en cada respuesta, el turno termina sin borrador y lo
+dice.
+
+## Intención del operador
+
+- «Analiza», «planifica», «dame un plan»: plan, sin borrador.
+- «Guarda», «prepara», «crea»: el modelo propone y el motor guarda. La respuesta
+  muestra el ID real o dice que no hay borrador.
+- «Valida el borrador»: `validate_saved` con `validateOnly=true` y
+  `partialFailure=false`, sin modelo. No acredita que un anuncio sea apto.
+
+`add_keyword` y `add_rsa` exigen un grupo real de la campaña. Si falta, se guarda
+primero `create_ad_group`, en pausa, y el siguiente borrador usa el recurso ya
+confirmado.
+
+## Seguimiento
+
+Cada revisión guarda `mantener`, `investigar` o `ajustar`, con razones y los dos
+periodos comparados. No autoriza ni aplica cambios.
+
+## Traza
+
+`evidence_stages` separa lo descubierto, lo consultado, lo entregado al modelo y
+las fuentes presentes al guardar cada borrador. `turn_resume` registra cada
+reanudación sin copiar el razonamiento.
+
+## Fuera de este cambio: dependencias con IDs temporales
+
+`GoogleAdsService.Mutate` admite IDs negativos para crear un grupo y sus hijos en
+una sola solicitud, en orden padre → hijos. Es viable, pero toca cuatro
+contratos: `action_plan` (los objetivos deben ser recursos reales), `build` (busca
+el grupo en el inventario), la huella del diff y `verify` (cruza cada respuesta
+con su acción). Conviene un cambio propio en el que el motor asigne los IDs,
+valide el lote entero y compruebe que todo nace en pausa.

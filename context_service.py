@@ -22,7 +22,7 @@ DATASETS = (
     'device', 'landing', 'conversion_breakdown', 'daily',
 )
 RESEARCH_FIELDS = ('keyword', 'volume', 'cpc', 'kd', 'intent', 'landing',
-                   'cluster', 'decision', 'priority', 'source', 'date')
+                   'cluster', 'decision', 'priority', 'channel', 'source', 'date')
 PENDING = ('DRAFT', 'VALIDATED', 'VALIDATING', 'REVIEW_REQUIRED')
 _SECRET = ('password', 'passwd', 'secret', 'token', 'credential', 'apikey',
            'authorization', 'cookie', 'privatekey', 'clientsecret',
@@ -201,7 +201,7 @@ TOOLS = [
     e.tool('get_client_context', 'Perfil comercial del cliente seleccionado.', {}, []),
     e.tool('search_research', 'Busca solo columnas normalizadas del estudio local.',
            {**_PAGE, 'query': {'type': 'string'},
-            **{k: {'type': 'string'} for k in ('cluster', 'decision', 'priority')}}, []),
+            **{k: {'type': 'string'} for k in ('cluster', 'decision', 'priority', 'channel')}}, []),
 ]
 _SCHEMAS = {t['function']['name']: t['function']['parameters'] for t in TOOLS}
 
@@ -379,8 +379,12 @@ class ContextService:
             reader = csv.DictReader(stream)
             if not reader.fieldnames or 'keyword' not in reader.fieldnames:
                 return [], None
-            rows = [{k: (row.get(k) or '')[:500] for k in RESEARCH_FIELDS}
-                    for row in reader]
+            rows = []
+            for row in reader:
+                item = {k: (row.get(k) or '')[:500] for k in RESEARCH_FIELDS}
+                # Imports made before the column existed kept it inside extra.
+                item['channel'] = item['channel'] or e.research_channel(row.get('extra'))
+                rows.append(item)
         modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
         return rows, modified
 
@@ -558,7 +562,8 @@ class ContextService:
                 ai = result.get('ai') or {}
                 runs.append({**{k: run[k] for k in ('id', 'started', 'finished', 'status')},
                              'monitor': result.get('monitor'), 'error': result.get('error'),
-                             'turn_id': ai.get('turn_id'), 'changes': ai.get('changes', [])})
+                             'turn_id': ai.get('turn_id'), 'changes': ai.get('changes', []),
+                             'review': result.get('review')})
             return {**_page(runs, args, 'review_runs'), 'note': 'Resultados guardados, no estado remoto actual; no constituyen autorización.'}
         if name == 'list_measurement_changes':
             import measurement_changes as mc
@@ -570,7 +575,7 @@ class ContextService:
             q = args.get('query', '').casefold()
             items = [r for r in rows if (not q or q in ' '.join(r.values()).casefold())
                      and all(not args.get(k) or r[k].casefold() == args[k].casefold()
-                             for k in ('cluster', 'decision', 'priority'))]
+                             for k in ('cluster', 'decision', 'priority', 'channel'))]
             return {**_page(items, args, 'research.normalized_csv'),
                     'available': modified is not None, 'modified_at': modified,
                     'note': 'Estudio local, no consultas crudas ni métricas actuales de Ads.'}

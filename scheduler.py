@@ -92,7 +92,7 @@ def claim(db,c,*,manual=False,at=None):
 def finish(db,ident,status,result):
     with closing(db()) as d,d:d.execute('UPDATE review_runs SET finished=?,status=?,result=? WHERE id=?',(iso(),status,json.dumps(result,ensure_ascii=False),ident))
 
-def run_claim(db,claim,run_chat,monitor):
+def run_claim(db,claim,run_chat,monitor,followup=None):
     from context_service import sanitize
     try:
         c=e.client(claim['client'])
@@ -101,6 +101,10 @@ def run_claim(db,claim,run_chat,monitor):
         setting=config(db,c)['schedule']
         if not setting['enabled'] or setting.get('provider_reauthorization_required') or setting.get('updated')!=claim['updated']:raise e.Problem('Programación cambiada; revisión cancelada.')
         result={'monitor':monitor(c,claim['lookback'])}
+        if claim['mode']!='ai' and followup:
+            # Same planned evidence as the chat; a failure never hides the monitor.
+            try:result['review']=followup(c,claim['lookback'])
+            except e.Problem as ex:result['review']={'campaigns':[],'pending':['Seguimiento no disponible: '+str(ex)[:300]],'sources':{}}
         if claim['mode']=='ai':
             if claim.get('provider_binding')!=_binding():raise e.Problem('Proveedor cambiado; confirma otra vez la revisión programada.')
             msg=f"Revisión programada de {claim['lookback']} días. Analiza evidencia actual y guardada; propone cambios justificados, no inventes medición. No aumentes presupuesto ni publiques medición."
@@ -112,19 +116,20 @@ def run_claim(db,claim,run_chat,monitor):
                 setting=config(db,fresh)['schedule']
                 return bool(learning_ok and setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])
             r=run_chat(c,msg,scheduled=True,apply_authorized=bool(claim['apply_authorized'] and learning_ok),authorization_check=authorized)
+            if r.get('review'):result['review']=r['review']
             result['ai']={'answer':r.get('answer'),'turn_id':r.get('turn_id'),'changes':r.get('changes',[]),'autonomous':r.get('autonomous',[]),'completion':r.get('completion')}
         finish(db,claim['id'],'COMPLETE',sanitize(result))
     except Exception as ex:
         finish(db,claim['id'],'ERROR',{'error':sanitize(str(ex))[:500] if isinstance(ex,e.Problem) else 'Revisión interrumpida; no se repetirá automáticamente.'})
 
-def start(db,run_chat,monitor):
+def start(db,run_chat,monitor,followup=None):
     recover(db)
     def loop():
         while True:
             try:
                 for c in e.clients():
                     record=claim(db,c)
-                    if record:run_claim(db,record,run_chat,monitor)
+                    if record:run_claim(db,record,run_chat,monitor,followup)
             except Exception:
                 # A DB or config failure never launches work without a durable claim.
                 pass

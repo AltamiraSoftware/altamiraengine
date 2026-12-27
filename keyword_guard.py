@@ -63,6 +63,27 @@ def read_shared(c):
                 if len(result)>5000:raise e.Problem('Demasiadas asociaciones de negativas compartidas: cobertura no verificable.')
     return {k:sorted(v,key=lambda row:json.dumps(row,sort_keys=True,ensure_ascii=False)) for k,v in {'links':links,'account':account,'entries':result}.items()}
 
+def conflicts(positives,campaign,shared,cid):
+    """Every effective negative against every positive of one campaign.
+
+    Works on whole captures, never on the rows shown to the model. Accent
+    variants are reported apart: they are warnings, not proven blocks.
+    """
+    own=[r for r in positives if str(r.get('campaign',{}).get('id'))==cid]
+    scope=[('campaña',r['campaignCriterion']['keyword'],None) for r in campaign if str(r.get('campaign',{}).get('id'))==cid]
+    scope+=[('lista compartida',r['keyword'],None) for r in shared if r['campaign_id'] in ('*',cid)]
+    scope+=[('grupo',r['adGroupCriterion']['keyword'],str(r['adGroup']['id'])) for r in own if r['adGroupCriterion'].get('negative')]
+    blocked=[];accents=[]
+    for row in own:
+        if row['adGroupCriterion'].get('negative'):continue
+        key=row['adGroupCriterion']['keyword'];gid=str(row['adGroup']['id'])
+        for level,negative,group in scope:
+            if group not in (None,gid):continue
+            item={'keyword':key['text'],'match':key['matchType'],'group_id':gid,'negative':negative['text'],'negative_match':negative['matchType'],'level':level}
+            if blocks(negative,key):blocked.append(item)
+            elif warnings(negative,key):accents.append(item)
+    return {'conflicts':blocked,'accent_warnings':accents,'positives':sum(not r['adGroupCriterion'].get('negative') for r in own),'negatives':len(scope)}
+
 def check(inv,kind,key,gid,cid):
     """Returns warnings, never equates accented variants with hard conflicts."""
     local=[r for r in inv['keyword_config'] if str(r['campaign']['id'])==cid]

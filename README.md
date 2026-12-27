@@ -828,6 +828,13 @@ El motor no habilita automáticamente grupos/campañas que contengan RSA
 habilitados sin aprobación plena. Los recursos reutilizables y edición
 in-place siguen sujetos a un sprint posterior.
 
+### Evidencia y propuestas
+
+Una petición como «planifica el lanzamiento de…» lee Ads, el estudio y los
+documentos habilitados sin nombrar herramientas. Analizar no guarda nada;
+guardar devuelve un ID real con su tarjeta; validar no aplica. Detalle en
+[docs/EVIDENCE_FLOW.md](docs/EVIDENCE_FLOW.md).
+
 ### Eficiencia de consultas y retención
 
 Cada operación Search consulta únicamente sus datasets de configuración

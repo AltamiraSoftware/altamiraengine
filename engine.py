@@ -262,7 +262,7 @@ def apply_remote(c,p):
 # exports de Excel). El tope real de análisis son las 3.000 filas de parse_research:
 # este límite solo evita rechazar exports legítimos con muchas columnas o URLs largas.
 RESEARCH_MAX_CHARS=8*1024*1024
-RESEARCH_COLUMNS=['keyword','volume','cpc','kd','intent','landing','cluster','decision','priority','source','date','extra']
+RESEARCH_COLUMNS=['keyword','volume','cpc','kd','intent','landing','cluster','decision','priority','channel','source','date','extra']
 def header_key(value):
     import unicodedata
     value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
@@ -274,8 +274,22 @@ RESEARCH_ALIASES={
  'kd':['kd','KD %','Keyword Difficulty','keyword_difficulty','dificultad de palabra clave','dificultad','KD%','Keyword Difficulty %'],
  'intent':['intent','intent_validated','intent_semrush','intencion','intencion validada','intencion semrush'],
  'landing':['landing','original_landing_proposal','url','landing page','url objetivo','URL objetivo recomendada','pagina de destino'],
- 'cluster':['cluster','grupo','tema'],'decision':['decision','accion','accion recomendada'],'priority':['priority','original_priority','prioridad'],'source':['source','fuente'],'date':['date','fecha'],'extra':['extra']
+ 'cluster':['cluster','grupo','tema'],'decision':['decision','accion','accion recomendada'],'priority':['priority','original_priority','prioridad'],'source':['source','fuente'],'date':['date','fecha'],'extra':['extra'],
+ 'channel':['channel','canal','canal recomendado','recommended channel','canal sugerido','canal seo/ads','canal (seo/ads)']
 }
+def research_channel(extra):
+    """Recommended channel kept inside `extra` by imports older than its column.
+
+    Only the channel headings are read; every other preserved value stays local.
+    """
+    text=str(extra or '');start=text.find('{')
+    if start<0:return ''
+    allowed={header_key(x) for x in RESEARCH_ALIASES['channel']}
+    try:items=list(json.JSONDecoder().raw_decode(text[start:])[0].items())
+    except (ValueError,AttributeError):
+        # `extra` is cut at 1,000 characters, which can break its JSON.
+        items=[(k,v) for k,v in re.findall(r'"([^"\\]{1,80})"\s*:\s*"([^"\\]{1,180})"',text[start:])]
+    return next((str(v)[:60] for k,v in items if header_key(k) in allowed and isinstance(v,str) and v.strip()),'')
 def normalize_research_row(r):
     keyed={header_key(k):v for k,v in r.items() if k is not None}
     used=set();row={}
@@ -285,6 +299,7 @@ def normalize_research_row(r):
             if k in keyed and keyed[k] not in (None,''):
                 row[col]=str(keyed[k])[:500];used.add(k);break
         else:row[col]=''
+    if not row['channel']:row['channel']=research_channel(row['extra'])
     if row['cpc'].strip() in ('0','0.0','0.00','n/d','N/D'):row['cpc']=''
     # Preserve a bounded sample of unknown columns; exclude obvious personal/sensitive/credential fields.
     extra={}

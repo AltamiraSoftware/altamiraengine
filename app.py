@@ -35,6 +35,7 @@ import jobs
 import runtime_control as control
 import ai_usage
 import search_actions as sa
+import evidence_flow
 import evidence_policy
 from context_service import ContextService, sanitize
 import turn_store as turns
@@ -894,7 +895,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/reviews/run':
                 record=scheduler.claim(db,c,manual=True)
                 if not record:raise e.Problem('Activa una revisión o espera a que termine la anterior.')
-                threading.Thread(target=scheduler.run_claim,args=(db,record,run_chat,continuous_monitor),daemon=True).start()
+                threading.Thread(target=scheduler.run_claim,args=(db,record,run_chat,continuous_monitor,review_followup),daemon=True).start()
                 return self.send({'id':record['id'],'status':'RUNNING'},202)
             if path=='/api/profile':return self.send(save_profile(c,body))
             if path=='/api/autonomy/grant':return self.send(issue_grant(c,body))
@@ -981,6 +982,9 @@ def continuous_monitor(c,days):
         except e.Problem:result['cro_monitor']={'status':'ERROR','error':'Revisión integrada no disponible.'}
     return result
 
+def review_followup(c,days):
+    return evidence_flow.followup(db,c,days)
+
 @contextmanager
 def server_instance_lock():
     with (DATA/'server.lock').open('a') as lock:
@@ -1015,6 +1019,6 @@ if __name__=='__main__':
         server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
         recover_interrupted_mutations()
         jobs.recover(db)
-        scheduler.start(db,run_chat,continuous_monitor)
+        scheduler.start(db,run_chat,continuous_monitor,review_followup)
         print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
         server.serve_forever()

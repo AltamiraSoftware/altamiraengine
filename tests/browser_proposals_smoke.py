@@ -91,8 +91,10 @@ def main():
                  'after': 'PAUSED', 'reason': 'Evidencia sintética revisada'}]}
             with patch.object(o, 'validate', return_value=validated):
                 proposal.locator('.chat-validate').click()
-                expect(proposal).to_contain_text('VALIDATED')
-            expect(proposal.locator('table')).to_contain_text('Antes')
+                # Every card carries a fixed «DRAFT/VALIDATED» note: wait for the
+                # diff itself, or the mock is gone before the request arrives.
+                expect(proposal.locator('table')).to_contain_text('Antes')
+            expect(proposal).to_contain_text('(VALIDATED)')
             expect(proposal.locator('table')).to_contain_text('ENABLED')
             expect(proposal.locator('table')).to_contain_text('PAUSED')
             expect(proposal.locator('.chat-apply')).to_be_disabled()

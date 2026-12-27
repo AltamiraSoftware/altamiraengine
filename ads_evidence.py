@@ -56,9 +56,12 @@ def detail_spec(args,kinds):
     if scope and kind not in o.CAMPAIGN_DETAIL_KINDS:raise e.Problem('Este informe no admite filtro por campaña.')
     return (kind,days,scope),offset,limit
 
+def source_cap(kind):
+    return int(re.search(r' LIMIT (\d+)$',o.QUERY[kind]).group(1)) if kind in o.QUERY else {'shared_negatives':5000,'conversions':100,'geo':30}.get(kind,500)
+
 def detail_page(rows,key,offset,limit,byte_budget=8500):
     kind,days,scope=key
-    cap=int(re.search(r' LIMIT (\d+)$',o.QUERY[kind]).group(1)) if kind in o.QUERY else (5000 if kind=='shared_negatives' else 500)
+    cap=source_cap(kind)
     source_rows=len(rows)
     if offset>source_rows:raise e.Problem('offset fuera de las filas capturadas.')
     page={'kind':kind,'campaign_id':scope,'days':days,'offset':offset,'rows':[],
