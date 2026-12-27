@@ -55,3 +55,13 @@ Las pruebas son sintéticas. La compatibilidad real de los tipos y parámetros d
 - Relectura actual de eventos, etiquetas, clave GA4 y acción Ads por propiedad/cuenta/evento. Contrato dataLayer sin parámetros para implementar en la web. No ejecuta pruebas ni certifica una conversión comercial.
 - UI y herramientas de consulta del asistente para planes y cruce orgánico. Sin nuevos permisos de escritura.
 - Referencia: https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema .
+
+## Incremento 4: administración GA4 acotada
+
+- Alta supervisada del primer flujo web de una propiedad vacía, exclusivamente para el dominio configurado.
+- Regla de creación alternativa a GTM para dos señales de éxito observadas. No copia parámetros no internos; bloquea destinos ya registrados, reglas previas e inventario GTM ambiguo.
+- Reutiliza propuestas, huella, caducidad, permisos, parada y aprobación existente; relectura posterior y bloqueo de reintentos inciertos.
+- La generación de GTM detecta las reglas GA4 para evitar dos vías de emisión. La instrumentación externa a GTM aún exige revisión humana.
+- Referencias: https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/create ; https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams.eventCreateRules .
+
+No se crea propiedad GA4 ni contenedor GTM desde cero, no se escribe un sitemap, no se cambia código de webs cliente. La publicación de la variable nueva sigue fuera del permiso existente. Pendiente piloto real, reconciliación guiada de incidencias, comprobación runtime CMP/Preview y ampliación de plantillas.

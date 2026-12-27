@@ -890,3 +890,8 @@ La refactorización no está terminada cuando los archivos se han movido, aument
 No rediseñes el producto a partir de la lista de archivos. Toma este documento como contrato funcional. Primero construye una matriz de capacidades existentes vs requisitos y presenta un plan de migración sin pérdida. No alteres las reglas de aprobación, la prohibición de eliminación, la obligación de consentimiento específico para aumentos de presupuesto ni el aislamiento de cliente. No interpretes tests sintéticos como validación en cuentas reales. Prioriza la conservación de JSON maestros y la orquestación determinista de evidencia; después unifica propuestas y experiencia de uso. Cada PR debe describir requisitos cubiertos, contratos preservados, pruebas nuevas, riesgos y criterios de rollback. Ningún refactor debe reducir la capacidad de leer fuentes, auditar, proponer y verificar cambios.
 
 Orden obligatorio de trabajo: inventario y baseline → datos/documentos/evidencias → orquestación → propuesta/seguridad → UX → seguimiento → extensiones.
+
+
+## Rama de infraestructura de medición (no integrada)
+
+Consultar [MEASUREMENT_INFRASTRUCTURE.md](MEASUREMENT_INFRASTRUCTURE.md) para el estado y alcance del P0. Plan maestro persistente, aprovisionamiento GTM en sandbox, cruce GSC–GA4, recorrido de eventos y administración GA4 acotada. Las pruebas son sintéticas hasta completar el piloto autorizado; no equivalen a publicación, recepción real o conversión comercial.

@@ -74,3 +74,8 @@ No hay ninguna capacidad en `live_write_verified`.
 
 Quien complete un piloto anota cliente, fuente, fecha, cobertura y qué se
 comprobó. Un fallo en CI no baja un estado real, y un CI verde no lo sube.
+
+
+## Rama de infraestructura de medición (no integrada)
+
+Consultar [MEASUREMENT_INFRASTRUCTURE.md](MEASUREMENT_INFRASTRUCTURE.md) para el estado y alcance del P0. Plan maestro persistente, aprovisionamiento GTM en sandbox, cruce GSC–GA4, recorrido de eventos y administración GA4 acotada. Las pruebas son sintéticas hasta completar el piloto autorizado; no equivalen a publicación, recepción real o conversión comercial.

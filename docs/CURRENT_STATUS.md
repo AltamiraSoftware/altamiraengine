@@ -60,3 +60,8 @@ llama. Ningún paso borra datos ni tablas.
   biblioteca indexa hasta 20.000 elementos por versión y avisa si se queda corta.
 - `browser_context_smoke` ha fallado de forma intermitente también antes de esta
   rama.
+
+
+## Rama de infraestructura de medición (no integrada)
+
+Consultar [MEASUREMENT_INFRASTRUCTURE.md](MEASUREMENT_INFRASTRUCTURE.md) para el estado y alcance del P0. Plan maestro persistente, aprovisionamiento GTM en sandbox, cruce GSC–GA4, recorrido de eventos y administración GA4 acotada. Las pruebas son sintéticas hasta completar el piloto autorizado; no equivalen a publicación, recepción real o conversión comercial.

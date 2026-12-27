@@ -45,3 +45,8 @@ cuenta real.
 Primero lectura y conciliación; después `validateOnly`; por último una mutación
 autorizada de riesgo acotado y su verificación. El resultado se anota en
 [CAPABILITY_MATRIX](CAPABILITY_MATRIX.md) con fecha y cobertura.
+
+
+## Rama de infraestructura de medición (no integrada)
+
+Consultar [MEASUREMENT_INFRASTRUCTURE.md](MEASUREMENT_INFRASTRUCTURE.md) para el estado y alcance del P0. Plan maestro persistente, aprovisionamiento GTM en sandbox, cruce GSC–GA4, recorrido de eventos y administración GA4 acotada. Las pruebas son sintéticas hasta completar el piloto autorizado; no equivalen a publicación, recepción real o conversión comercial.

@@ -119,7 +119,10 @@ def capture(c):
     # A missing published snapshot is not the same as an empty one.
     if any(len(live.get(k,[])) > 250 for k in TYPES):
         raise e.Problem('Versión publicada demasiado grande.')
-    return {'workspace':ident,'workspace_fingerprint':target['fingerprint'],
+    from altamira.measurement import measurement_admin as admin
+    rules=admin.list_rules(destination['stream'])
+    return {'ga4_rule_destinations':sorted({x.get('destinationEvent','') for x in rules}),
+            'workspace':ident,'workspace_fingerprint':target['fingerprint'],
             'destination':destination['measurement_id'],'stream':destination['stream'],
             'target':raw,'live':live,'other_dirty':sorted(other)}
 
@@ -216,6 +219,9 @@ def build_diff(c, record, events, snap):
     for event in chosen:
         signal = mp.CATALOG[event][0]
         row = rows[event]
+        if event in snap.get('ga4_rule_destinations',[]):
+            blockers.append('GA4 ya tiene una regla para '+event+'; no dupliques el evento desde GTM.')
+            continue
         if row.get('existing_alternatives'):
             blockers.append('Existe una alternativa de medición para '+event+'; no dupliques el objetivo.')
             continue
@@ -275,7 +281,7 @@ def build_diff(c, record, events, snap):
     fingerprint = mw.digest({'scope':mp.scope(c),'plan':record['fingerprint'],'events':chosen,
           'workspace':snap['workspace'],'workspace_fingerprint':snap['workspace_fingerprint'],
           'stream':snap['stream'],'target':_snapshot_digest(target),'live':_snapshot_digest(live),
-          'other_dirty':snap['other_dirty'],'create':add,'reuse':reuse,'blockers':sorted(set(blockers))})
+          'other_dirty':snap['other_dirty'],'ga4_rule_destinations':snap.get('ga4_rule_destinations',[]),'create':add,'reuse':reuse,'blockers':sorted(set(blockers))})
     return {'plan_id':record['id'],'workspace':snap['workspace'],'events':chosen,'destination':mid,
             'create':add,'reuse':reuse,'blockers':list(dict.fromkeys(blockers)),'warnings':list(dict.fromkeys(warnings)),
             'fingerprint':fingerprint,'status':'BLOCKED' if blockers else 'DRAFT' if add else 'NO_CHANGES',
@@ -378,7 +384,7 @@ def apply(db,c,ident,events,*,fingerprint,confirm,reviewed,signals_reviewed,cons
                 raise e.Problem('No coincide la entidad creada.')
         after = capture(c)
         # Ensure nothing else changed, including the published container.
-        if after['destination'] != before['destination'] or after['stream'] != before['stream'] or after['other_dirty'] or _snapshot_digest(after['live']) != _snapshot_digest(before['live']):
+        if after['destination'] != before['destination'] or after['stream'] != before['stream'] or after['other_dirty'] or after.get('ga4_rule_destinations',[])!=before.get('ga4_rule_destinations',[]) or _snapshot_digest(after['live']) != _snapshot_digest(before['live']):
             raise e.Problem('Cambió el entorno durante la creación.')
         for entity,(_,field) in TYPES.items():
             previous = {str(r[field]):_entity_digest(r) for r in before['target'][entity]}
