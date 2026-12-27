@@ -71,6 +71,46 @@ PROVIDER_HINTS={
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
+def keyword_policy_summary(err,payload):
+    """Match GoogleAdsError locations to the submitted keyword operations.
+
+    Only validation requests are described; no retry, exemption or mutation.
+    Do not copy raw violatingText or arbitrary request fields into the error.
+    """
+    if not isinstance(payload,dict) or payload.get('validateOnly') is not True:return ''
+    ops=payload.get('mutateOperations')
+    if not isinstance(ops,list) or not isinstance(err,dict):return ''
+    rejected=[]; policies=[]
+    for detail in err.get('details',[]):
+        if not isinstance(detail,dict):continue
+        for item in detail.get('errors',[]):
+            if not isinstance(item,dict) or not isinstance(item.get('errorCode'),dict):continue
+            if 'policyViolationError' not in item['errorCode'] and 'policyFindingError' not in item['errorCode']:continue
+            fields=item.get('location',{}).get('fieldPathElements',[])
+            first=next((f for f in fields if isinstance(f,dict) and f.get('fieldName') in ('mutate_operations','mutateOperations')), {})
+            # REST protobuf JSON may omit the zero-valued index.
+            idx=first.get('index',0) if first else None
+            if type(idx) is not int or not 0<=idx<len(ops):continue
+            op=ops[idx]
+            if not isinstance(op,dict):continue
+            criterion=op.get('adGroupCriterionOperation') or op.get('campaignCriterionOperation') or {}
+            keyword=criterion.get('create',{}).get('keyword',{})
+            if not isinstance(keyword,dict) or not isinstance(keyword.get('text'),str):continue
+            label=f"[{idx}] {keyword['text'][:80]} ({keyword.get('matchType','?')})"
+            if criterion.get('create',{}).get('negative'):label+=' negativa'
+            if label not in rejected:rejected.append(label)
+            violation=item.get('details',{}).get('policyViolationDetails',{})
+            if isinstance(violation,dict):
+                name=violation.get('externalPolicyName') or violation.get('key',{}).get('policyName')
+                if isinstance(name,str) and name:
+                    info=name[:120]
+                    if 'isExemptible' in violation:info+='; exención '+('posible' if violation['isExemptible'] is True else 'no indicada como posible')
+                    if info not in policies:policies.append(info)
+    if not rejected:return ''
+    policy='; '.join(policies[:3]) or 'no informada en los detalles recibidos'
+    shown='; '.join(rejected[:8])
+    return f'Keywords con rechazo de política: {len(rejected)}. Política: {policy}. Operaciones: {shown}'+(f'; {len(rejected)-8} más no mostradas' if len(rejected)>8 else '')+'. Validación sin cambios.'
+
 def _request_once(url, data=None, headers=None, form=False, timeout=40, *, method=None, strict_destination=False):
     h={'Accept':'application/json', **(headers or {})}
     body=None
@@ -106,6 +146,8 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
                         fields=x.get('location',{}).get('fieldPathElements',[])
                         path='.'.join(str(f.get('fieldName',''))+('['+str(f['index'])+']' if 'index' in f else '') for f in fields if isinstance(f,dict))
                         msgs.append(str(code)+' '+path+' '+x.get('message',''))
+                mapped=keyword_policy_summary(err,data) if url.startswith('https://googleads.googleapis.com/') else ''
+                if mapped:msg=mapped+' | '+msg
                 msg+=' | '+' | '.join(msgs[:5])
         except Exception: msg='Respuesta no JSON';reason=api_runtime.classify(e.code,msg)
         # No devolver tokens, claves ni cabeceras a la interfaz/modelo.

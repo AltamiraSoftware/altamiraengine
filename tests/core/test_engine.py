@@ -32,6 +32,24 @@ class EngineTests(unittest.TestCase):
             e.validate_remote(CLIENT,PLAN)
             self.assertTrue(ads.call_args.args[2]['validateOnly'])
             self.assertFalse(ads.call_args.args[2]['partialFailure'])
+    def test_policy_error_maps_submitted_keyword_and_policy(self):
+        with patch.dict(os.environ,{'BORJA_ADS_CUSTOMER_ID':'1234567890'}):
+            ops=e.operations(CLIENT,PLAN)
+        index=next(i for i,op in enumerate(ops) if 'adGroupCriterionOperation' in op)
+        err={'details':[{'errors':[{'errorCode':{'policyViolationError':'POLICY_ERROR'},
+                                    'location':{'fieldPathElements':[{'fieldName':'mutate_operations','index':index}]},
+                                    'details':{'policyViolationDetails':{'externalPolicyName':'Policy test','isExemptible':False,
+                                                                         'key':{'violatingText':'DO NOT EXPOSE'}}}}]}]}
+        payload={'mutateOperations':ops,'validateOnly':True}
+        summary=e.keyword_policy_summary(err,payload)
+        self.assertIn(f'[{index}] fisioterapia madrid (PHRASE)',summary)
+        self.assertIn('Policy test',summary)
+        self.assertIn('exención no indicada como posible',summary)
+        self.assertNotIn('DO NOT EXPOSE',summary)
+        self.assertEqual(e.keyword_policy_summary(err,dict(payload,validateOnly=False)),'')
+        err['details'][0]['errors'][0]['location']['fieldPathElements'][0]['index']=len(ops)
+        self.assertEqual(e.keyword_policy_summary(err,payload),'')
+
     def test_write_guard(self):
         with patch.dict(os.environ,{'ALLOW_ADS_WRITE':'false'}),patch.object(e,'ads') as ads:
             with self.assertRaises(e.Problem):e.apply_remote(CLIENT,PLAN)
