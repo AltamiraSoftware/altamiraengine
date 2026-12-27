@@ -116,6 +116,25 @@ class Recovery(Case):
         self.assertIn('psicologo infantil prueba', self.f.context(2))
         self.assertEqual(sum(' FROM ad_group WHERE' in q for q in self.f.ads.queries), 1)
 
+    def test_design_recovery_preserves_deliverable_and_no_draft(self):
+        prompt='Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.'
+        truncated=F.reply('Diseño incompleto')
+        truncated['choices'][0]['finish_reason']='length'
+        r=self.f.chat(prompt,self.read(**F.blocked()),truncated,F.reply('Diseño Search: grupo Infantil, keywords, RSA y landing.'))
+        self.assertEqual(r['completion'],'recovered')
+        self.assertIn('Diseño Search:',r['answer'])
+        self.assertEqual(self.f.drafts(),[])
+        self.assertEqual(r['autonomous'],[])
+        self.assertNotIn('tools',self.f.sent[-1])
+        packet=json.loads(self.f.sent[-1]['messages'][-1]['content'])
+        self.assertIn('engine_facts',packet)
+        self.assertIn('plan:research',packet['evidence'])
+        self.assertIn('RSA por grupo',self.f.context(-1))
+        self.assertIn('no una lista de tareas',self.f.context(-1))
+        self.assertIn('Diseña una campaña',self.f.context(-1))
+        self.assertIn('turn_resume',self.tools(r))
+        self.assertNotIn('reasoning_details',json.dumps(self.f.sent[-1]))
+
     def test_block_after_saving_does_not_duplicate(self):
         r = self.f.chat(SAVE, self.save(), self.read(**F.blocked()), self.save('c3'), F.reply('Borrador preparado.'))
         self.check_one_card(r)

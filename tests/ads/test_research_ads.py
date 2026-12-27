@@ -99,11 +99,6 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(view['spend_without_conversions'][0]['conversions'],0)
         self.assertEqual(r['coverage']['negative_entries'],1)
 
-    def test_basic_keyword_report_excludes_negative_criteria(self):
-        with patch.object(e,'query',return_value=[]) as query:
-            e.report(C,'keywords',30)
-        self.assertIn('ad_group_criterion.negative = FALSE',query.call_args.args[1])
-
     def test_other_currency_is_not_compared(self):
         self.save(STUDY.replace('CPC (EUR)','CPC (USD)'))
         r=ra.compare(C,30)
@@ -157,6 +152,13 @@ class StudyTests(unittest.TestCase):
         text='\n'.join(ra.report(ra.brief(ra.compare(C,30))))
         self.assertIn('Oportunidades sin comprar: 2 (coaching de vida, coaching madrid precio)',text)
         self.assertIn('Estudio de palabras clave',integrated.report({'errors':{},'study':ra.brief(ra.compare(C,30))}))
+
+
+class BasicReportTests(unittest.TestCase):
+    def test_basic_keyword_report_excludes_negative_criteria(self):
+        with patch.object(e,'query',return_value=[]) as query:
+            e.report(C,'keywords',30)
+        self.assertIn('ad_group_criterion.negative = FALSE',query.call_args.args[1])
 
 
 if __name__=='__main__':unittest.main()
