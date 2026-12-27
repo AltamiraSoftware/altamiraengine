@@ -752,7 +752,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                 elif name=='compare_research_ads':
                     if set(a)-{'days'}:raise e.Problem('Argumentos de contraste inválidos.')
                     from altamira.ads import research_ads
-                    out=research_ads.model_view(research_ads.compare(c,a.get('days',30)))
+                    out=research_ads.model_view(research_ads.compare(c,a.get('days',30),context_service.db if context_service else None))
                 elif name=='keyword_planner':out=o.kwideas(c,a['seeds'])
                 elif name=='browse_landing':
                     try:out=ba.audit(c,a['url'])

@@ -84,6 +84,15 @@ def main():
                 expect(item.locator('summary').first).to_contain_text('versión 2')
                 expect(item.locator('summary').first).to_contain_text('IA habilitada')
 
+                # The comparison stays on the version the operator chose until told otherwise.
+                line = library.locator('.dataset-line')
+                expect(line).to_contain_text('versión 1')
+                expect(line).to_contain_text('hay una versión 2')
+                item.locator('summary').first.click()
+                item.locator('.library-activate[data-v="2"]').click()
+                expect(line).to_contain_text('versión 2')
+                expect(item.locator('.library-activate')).to_have_count(1)
+
                 library.locator('[name=q]').fill('terapia de pareja')
                 library.locator('.library-search').get_by_role('button', name='Buscar').click()
                 expect(library.locator('.library-differs').first).to_contain_text('170 (v1)')

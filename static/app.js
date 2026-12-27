@@ -28,11 +28,11 @@ async function importResearch(cid,raw,filename,append,file){
     if(!preview.columns.includes(column))throw Error('Selecciona una columna exacta del archivo.');
     payload.column_map={keyword:column};
   }
-  // The table keeps known columns only; the original file goes to the library.
+  if(preview.identity==='NOT_DECLARED'&&!window.confirm('El archivo «'+filename+'» no declara a qué negocio pertenece. ¿Confirmas que es de '+c().name+'?'))throw Error('Importación cancelada; ningún dato modificado.');
+  payload.reviewed=true;
+  // The server archives the original first and links the study to that version.
   if(file)payload.original=await fileBase64(file);
-  const done=await api('/api/research/import',payload);
-  if(done.archive_error)notify('Palabras clave importadas, pero el archivo completo no se guardó: '+done.archive_error,true);
-  return done;
+  return api('/api/research/import',payload);
 }
 function notify(msg,bad=false){const t=$('#toast');t.textContent=msg;t.className='visible'+(bad?' bad':'');clearTimeout(timer);timer=setTimeout(()=>t.className='',5500)}
 function title(h,p,extra=''){return '<div class="title"><div><h1>'+esc(h)+'</h1><p>'+esc(p)+'</p></div>'+extra+'</div>'}
@@ -562,7 +562,7 @@ function studyComparison(r){
  const money=v=>v==null?null:fmt(v)+' '+(r.currency||''),study=x=>x.study_cpc==null?null:fmt(x.study_cpc)+' '+(x.study_cpc_currency||'(moneda sin indicar)'),where=x=>(x.placements||[]).map(p=>(p.campaign||p.campaign_id)+' / '+(p.ad_group||p.ad_group_id)).join(' · ');
  const kw=['Palabra clave',x=>x.keyword],vol=['Búsquedas/mes',x=>x.volume],scpc=['CPC del estudio',study],cost=['Coste',x=>money(x.cost)],clicks=['Clics',x=>x.clicks],conv=['Conversiones',x=>x.conversions],place=['Dónde',where],intent=['Intención',x=>x.intent];
  const part=(key,name,help,cols)=>{const n=r.counts[key];return n?'<details class="card section"'+(['opportunities','spend_without_conversions'].includes(key)?' open':'')+'><summary>'+esc(name)+' · '+n+'</summary><p class="muted">'+esc(help)+(n>r[key].length?' Se muestran '+r[key].length+'.':'')+'</p>'+rowsReadable(r[key],cols)+'</details>':''};
- return '<h2>Estudio frente a Google Ads · '+r.days+' días</h2><p>'+esc(r.counts.study)+' palabras en el estudio · '+esc(r.counts.bought)+' también en Google Ads ('+esc(r.counts.active)+' activas)</p>'+(r.complete?'':'<p class="warning">Comparación parcial. '+esc([...Object.entries(r.errors).map(([k,v])=>k+': '+v),...r.partial_sources.map(k=>k+': lista cortada por tamaño')].join(' · '))+'</p>')+
+ return '<h2>Estudio frente a Google Ads · '+r.days+' días</h2><p>'+esc(r.counts.study)+' palabras en el estudio · '+esc(r.counts.bought)+' también en Google Ads ('+esc(r.counts.active)+' activas)</p>'+datasetLine(r.dataset)+(r.complete?'':'<p class="warning">Comparación parcial. '+esc([...Object.entries(r.errors).map(([k,v])=>k+': '+v),...r.partial_sources.map(k=>k+': lista cortada por tamaño')].join(' · '))+'</p>')+
   part('opportunities','Oportunidades sin comprar','Candidatas del estudio sin palabra propia en Google Ads. SEO explícito y no priorizar quedan fuera; UNKNOWN exige revisión. Si otra más amplia la cubre, se indica.',[kw,['Canal del estudio',x=>x.recommended_channel],vol,['Ya la cubre',x=>(x.covered_by||[]).join(', ')||'No'],scpc,intent,['KD',x=>x.kd]])+
   part('spend_without_conversions','Gasto sin conversiones','Con clics suficientes y ninguna conversión registrada. Comprueba antes la medición.',[kw,cost,clicks,vol,place])+
   part('cpc_above_study','Pagas bastante más que el estudio','CPC real superior a 1,5 veces el estimado, en la misma moneda.',[kw,['CPC real',x=>money(x.cpc)],scpc,cost,place])+

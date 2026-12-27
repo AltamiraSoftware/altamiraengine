@@ -395,6 +395,10 @@ class ContextService:
         modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
         return rows, modified
 
+    def _dataset(self):
+        from altamira.evidence import research_archive as archive
+        return archive.dataset(self.db, self.c)
+
     def query(self, name, args=None):
         args = {} if args is None else args
         if name not in _SCHEMAS or not isinstance(args, dict):
@@ -593,7 +597,7 @@ class ContextService:
                      and all(not args.get(k) or r[k].casefold() == args[k].casefold()
                              for k in ('cluster', 'decision', 'priority', 'channel'))]
             return {**_page(items, args, 'research.normalized_csv'),
-                    'available': modified is not None, 'modified_at': modified,
+                    'available': modified is not None, 'modified_at': modified, 'dataset': self._dataset(),
                     'note': 'Estudio local, no consultas crudas ni métricas actuales de Ads.'}
         raise e.Problem('Consulta no autorizada.')
 

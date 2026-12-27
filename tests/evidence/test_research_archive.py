@@ -311,13 +311,65 @@ class ArchiveHTTP(ContextHTTP):
         self.assertEqual(json.loads(base64.b64decode(got['data'])), doc)
         self.assertEqual(self.req('/api/research/archive/section?client=borja&id=' + ident)[0], 400)
 
-    def test_plain_import_archives_the_file_and_survives_an_archive_error(self):
+    def test_plain_import_archives_the_file_first_and_changes_nothing_on_error(self):
         raw = 'Keyword,Volume\nterapia,170\n'
-        with patch('altamira.web.app.ROOT', Path(self.tmp)):
-            status, out = self.req('/api/research/import', {'client': 'daniela', 'csv': raw, 'filename': 'a.csv', 'original': base64.b64encode(raw.encode()).decode()})
+        with patch('altamira.web.app.ROOT', Path(self.tmp)), patch.object(e, 'ROOT', Path(self.tmp)):
+            status, out = self.req('/api/research/import', {'client': 'daniela', 'csv': raw, 'filename': 'a.csv', 'reviewed': True, 'original': base64.b64encode(raw.encode()).decode()})
             self.assertEqual((status, out['rows'], out['archive']['version']), (200, 1, 1))
-            status, out = self.req('/api/research/import', {'client': 'daniela', 'csv': raw, 'filename': 'a.csv', 'original': '***'})
-            self.assertEqual((status, out['rows'], 'archive_error' in out), (200, 1, True))
+            self.assertEqual(out['dataset']['state'], 'LINKED')
+            before = (Path(self.tmp) / 'research' / 'daniela.csv').read_bytes()
+            for bad in ('***', base64.b64encode(b'\x00\x01binario').decode()):
+                self.assertEqual(self.req('/api/research/import', {'client': 'daniela', 'csv': raw, 'filename': 'a.csv', 'original': bad, 'reviewed': True})[0], 400)
+            self.assertEqual((Path(self.tmp) / 'research' / 'daniela.csv').read_bytes(), before)
+
+    def test_every_import_route_checks_before_touching_the_study(self):
+        table = Path(self.tmp) / 'research' / 'daniela.csv'
+        with patch('altamira.web.app.ROOT', Path(self.tmp)), patch.object(e, 'ROOT', Path(self.tmp)):
+            self.assertEqual(self.req('/api/research/import', {'client': 'daniela', 'csv': 'Keyword,Volume\nterapia,170\n', 'reviewed': True})[0], 200)
+            before = table.read_bytes()
+            for name, body in {
+                    'credential': {'csv': 'Keyword,api_key\nterapia,valor-muy-secreto\n', 'reviewed': True},
+                    'other domain': {'json': json.dumps({'business': {'domain': 'otro.example'}, 'keywords': ['x']}), 'reviewed': True},
+                    'other domain in the original only': {'csv': 'Keyword\nx\n', 'filename': 'a.json', 'reviewed': True,
+                                                          'original': pack({'business': {'domain': 'otro.example'}, 'keywords': ['x']})['data']},
+                    'not declared': {'csv': 'Keyword,Volume\notra,1\n'},
+                    'only personal data': {'csv': 'Keyword,Nota\nana,llamar al 600 123 123\n', 'reviewed': True},
+                    'too many combined': {'csv': 'Keyword\n' + '\n'.join('k%d' % i for i in range(3000)), 'append': True, 'reviewed': True}}.items():
+                with self.subTest(name):
+                    status, out = self.req('/api/research/import', {'client': 'daniela', **body})
+                    self.assertEqual(status, 400, out)
+                    self.assertNotIn('valor-muy-secreto', json.dumps(out))
+                    self.assertEqual(table.read_bytes(), before)
+            self.assertEqual(len(self.req('/api/research/archive?client=daniela')[1]['items'][0]['versions']), 1)
+            status, out = self.req('/api/research/import', {'client': 'daniela', 'csv': 'Keyword,Nota\nbuena,ok\nana,llamar al 600 123 123\n', 'reviewed': True})
+            self.assertEqual((status, out['rows'], out['withheld_rows']), (200, 1, 1))
+            self.assertNotIn('600 123', table.read_text(encoding='utf-8'))
+
+    def test_the_comparison_names_the_archived_version_it_uses(self):
+        doc = {**MASTER, 'business': {'domain': 'example.com'}}
+        newer = copy.deepcopy(doc)
+        newer['obtained_at'], newer['keywords'][0]['volume'] = '2026-12-20', 210
+        with patch('altamira.web.app.ROOT', Path(self.tmp)), patch.object(e, 'ROOT', Path(self.tmp)):
+            first = self.commit(pack(doc), study='replace')[1]
+            self.commit(pack(newer))
+            def dataset():
+                return self.req('/api/research/archive?client=daniela')[1]['dataset']
+            used = dataset()
+            self.assertEqual((used['state'], used['rows'], used['sources'][0]['version'], used['sources'][0]['newer_version'], used['sources'][0]['sha256']), ('LINKED', 2, 1, 2, first['sha256']))
+            self.assertEqual(e.research(self.clients[0])[0]['volume'], '170')
+            status, out = self.req('/api/research/archive/activate', {'client': 'daniela', 'id': first['artifact_id'], 'version': 2, 'study': 'replace'})
+            self.assertEqual((status, out['rows']), (200, 2), out)
+            self.assertEqual((e.research(self.clients[0])[0]['volume'], dataset()['sources'][0]['version']), ('210', 2))
+            # Committing the same bytes again still activates that version.
+            self.assertEqual(self.commit(pack(doc), study='replace')[1]['dataset']['sources'][0]['version'], 1)
+            # Rows added from another file keep their own origin.
+            out = self.req('/api/research/import', {'client': 'daniela', 'csv': 'Keyword,Volume\nnueva,5\n', 'filename': 'extra.csv', 'append': True, 'reviewed': True})[1]
+            self.assertEqual([(s['title'], s['rows']) for s in out['dataset']['sources']], [('maestro', 2), ('extra', 1)])
+            # A table changed by hand is never attributed to a version.
+            table = Path(self.tmp) / 'research' / 'daniela.csv'
+            table.write_text(table.read_text(encoding='utf-8') + 'a mano' + ',' * 12 + '\n', encoding='utf-8')
+            self.assertEqual((dataset()['state'], dataset()['sources']), ('UNLINKED', []))
+            self.assertEqual(self.req('/api/research/archive/activate', {'client': 'borja', 'id': first['artifact_id'], 'version': 1, 'study': 'replace'})[0], 400)
 
     # AT-14: text inside a study is evidence, and it blocks automatic execution.
     def test_instructions_inside_a_study_do_not_authorize_anything(self):

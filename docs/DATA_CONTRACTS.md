@@ -41,8 +41,7 @@ Las tablas se crean si no existen. No se modifica ninguna anterior.
 | `truncated` | El índice llegó a su límite; el original está entero |
 | `not_indexed` | Solo se conserva el original |
 
-Límites: 8 MB por archivo, 20.000 elementos por versión, 60 versiones por
-investigación y 48 MB comprimidos por cliente.
+Límites: 8 MB por archivo, 20.000 elementos por versión, 500 versiones y 48 MB comprimidos por cliente.
 
 ## Referencia
 
@@ -67,8 +66,36 @@ patrones, no sustituye la revisión del operador.
 leen versiones permitidas, por páginas. Son texto externo: un turno que las usa
 puede proponer cambios, no ejecutarlos.
 
-## Compatibilidad
+## Una sola puerta de importación
 
-`/api/research/import` conserva su contrato y su límite de 3.000 filas. Si recibe
-el archivo original, lo archiva también; si eso falla, la importación se mantiene
-y la respuesta trae `archive_error`.
+`/api/research/import`, la biblioteca y la activación de una versión pasan por las
+mismas comprobaciones, en este orden: formato, credenciales, identidad del cliente,
+datos personales y tamaño. Después se archiva el original y solo al final cambia el
+estudio. Si algo falla, el estudio anterior queda como estaba.
+
+- Un archivo que no declara a qué negocio pertenece necesita `reviewed: true`.
+- Las filas con datos personales no entran en el estudio; se devuelve cuántas son
+  en `withheld_rows`.
+- El límite sigue siendo de 3.000 filas.
+
+## Estudio activo
+
+El contraste con Google Ads usa `research/<cliente>.csv`. A su lado,
+`research/<cliente>.source.json` guarda qué versión archivada aporta cada tramo de
+filas, con su SHA-256, y el SHA-256 de la propia tabla (`altamira/evidence/active_study.py`).
+
+| Estado | Significa |
+|---|---|
+| `LINKED` | Todas las filas proceden de versiones archivadas |
+| `PARTIAL` | Hay filas anteriores a esta función, sin versión conocida |
+| `UNLINKED` | La tabla se cambió fuera del motor o su versión no está archivada |
+| `ABSENT` | No hay estudio |
+
+Guardar una versión nueva no cambia el estudio activo: se elige con **Usar en el
+contraste**. Todo resultado del comparador incluye `dataset`.
+
+## Punteros
+
+Solo se acepta la forma canónica de RFC 6901. Un índice como `00`, `-1` o `+1`, o un
+escape `~` incompleto, se rechaza: apuntaría al mismo lugar con otro nombre y
+esquivaría la comprobación de apartados reservados.

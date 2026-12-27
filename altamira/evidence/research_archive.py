@@ -26,13 +26,14 @@ from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 from altamira.core import engine as e
+from altamira.evidence import active_study
 from altamira.evidence import client_documents as docs
 from altamira.evidence import context_service as cs
 from altamira.evidence import document_extract
 
 MAX_BYTES = e.RESEARCH_MAX_CHARS
 MAX_ENTITIES = 20000
-MAX_VERSIONS = 60
+MAX_VERSIONS = 500
 # Compressed bytes per client; the encrypted database backup is capped at 256 MB.
 MAX_CLIENT_BYTES = 48 * 1024 * 1024
 VIEW_CHARS = 6000
@@ -522,7 +523,7 @@ def _prepare(db, c, body):
                 target = _artifact(d, c, wanted)
     title = docs._safe((title or '').strip())[:120] or (target['title'] if target else re.sub(r'[_-]+', ' ', PurePosixPath(filename).stem).strip()[:120] or 'Investigación')
     key = [c['id'], _domain(c['domain']), sha, target['id'] if target else 'new', target['version'] if target else 0, title, str(provider)[:40].lower(), obtained]
-    return {'raw': raw, 'kind': kind, 'filename': filename, 'sha256': sha, 'entities': entities, 'hidden': hidden, 'summary': summary, 'title': title,
+    return {'raw': raw, 'kind': kind, 'doc': doc, 'personal': personal, 'filename': filename, 'sha256': sha, 'entities': entities, 'hidden': hidden, 'summary': summary, 'title': title,
             'provider': str(provider)[:40].lower() or None, 'obtained': obtained, 'target': target, 'duplicate': dict(duplicate) if duplicate else None,
             'fingerprint': hashlib.sha256(json.dumps(key).encode()).hexdigest()}
 
@@ -590,9 +591,76 @@ def commit(db, c, body):
     return store(db, c, p, shared=body.get('shared', False))
 
 
-def archive(db, c, filename, data):
-    """Keep the original behind a plain keyword import. Never shared by default."""
-    return store(db, c, _prepare(db, c, {'filename': filename, 'data': data}), shared=False)
+def admit(db, c, filename, raw, *, reviewed, column_map=None):
+    """Every keyword import passes here before the study changes.
+
+    Same checks as the library: credentials, personal data and client identity.
+    Returns the prepared file, its usable rows and how many were withheld.
+    """
+    name = filename if isinstance(filename, str) and filename.strip() else 'estudio.csv'
+    if PurePosixPath(name).suffix.lower() not in ('.json', '.csv', '.tsv'):
+        name += '.csv'
+    p = _prepare(db, c, {'filename': name, 'data': base64.b64encode(raw).decode()})
+    rows, withheld = keyword_rows(c, p, column_map)
+    if p['summary']['identity'] == 'NOT_DECLARED' and reviewed is not True:
+        raise e.Problem('El archivo no declara a qué negocio pertenece. Confirma que es de ' + c['name'] + ' antes de importarlo.')
+    return p, rows, withheld
+
+
+def keyword_rows(c, p, column_map=None):
+    """(normalized rows, withheld count) for the table compared with Google Ads."""
+    records = _study(p['entities'], p['hidden'])
+    withheld = len(_study(p['entities'], [False] * len(p['hidden']))) - len(records)
+    if column_map is not None or not records:
+        doc = p['doc']
+        at = '' if isinstance(doc, list) else next(('/' + k for k in ('keywords', 'rows', 'data') if isinstance(doc, dict) and k in doc), None)
+        found = doc if at == '' else doc[at[1:]] if at else None
+        if not isinstance(found, list):
+            raise e.Problem('El archivo no contiene una lista propia de palabras clave.')
+        keep = [not hidden for hidden in _hidden([{'pointer': at + '/' + str(i)} for i in range(len(found))], p['personal'])]
+        records, withheld = [r for r, ok in zip(found, keep) if ok], keep.count(False)
+    if not records:
+        raise e.Problem('Ninguna fila se puede usar: ' + ('todas contienen datos personales o búsquedas reales.' if withheld else 'estudio sin filas interpretables.'))
+    rows = e.parse_research(c, json.dumps(records, ensure_ascii=False), column_map)
+    for r in rows:
+        r['source'] = r['source'] or p['filename'][:100]
+    return rows, withheld
+
+
+def activate(db, c, artifact, version, *, append=False, root=None):
+    """Make one archived version the study compared with Google Ads."""
+    if type(version) is not int or type(append) is not bool:
+        raise e.Problem('Indica la versión que quieres usar.')
+    filename, raw = original(db, c, artifact, version)
+    with closing(db()) as d:
+        v = _version(d, c, artifact, version, ai=False)
+    # Checked again: rules or the client's profile may have changed since the import.
+    p = _prepare(db, c, {'filename': filename, 'data': base64.b64encode(raw).decode()})
+    rows, withheld = keyword_rows(c, p)
+    rows, sources = active_study.merge(c, rows, source(v), append=append, root=root)
+    return {**active_study.save(c, rows, sources, root), 'withheld_rows': withheld}
+
+
+def source(v):
+    return {'artifact_id': v['artifact'], 'version': v['version'], 'sha256': v['sha256'], 'title': v['title'], 'obtained_at': v['obtained']}
+
+
+def dataset(db, c, root=None):
+    """Active table with each version checked against the archive."""
+    out = active_study.read(c, root)
+    with closing(db()) as d:
+        versions = {(v['artifact'], v['version']): v for v in _versions(d, c, ai=False)}
+    latest = {}
+    for artifact, number in versions:
+        latest[artifact] = max(number, latest.get(artifact, 0))
+    for s in out['sources']:
+        if s['artifact_id']:
+            v = versions.get((s['artifact_id'], s['version']))
+            s['archived'] = bool(v and v['sha256'] == s['sha256'])
+            s['newer_version'] = latest[s['artifact_id']] if latest.get(s['artifact_id'], 0) > s['version'] else None
+    if any(s['artifact_id'] and not s['archived'] for s in out['sources']):
+        out.update(state='UNLINKED', note='La versión que originó el estudio no está en la biblioteca. Vuelve a activarla.')
+    return out
 
 
 def store(db, c, p, *, shared):
@@ -601,9 +669,9 @@ def store(db, c, p, *, shared):
         d.executescript(SCHEMA)
         with d:
             d.execute('BEGIN IMMEDIATE')
-            existing = d.execute('SELECT artifact,version FROM research_versions WHERE client=? AND domain=? AND sha256=?', (*_own(c), p['sha256'])).fetchone()
+            existing = d.execute('SELECT v.artifact,v.version,a.title FROM research_versions v JOIN research_artifacts a ON a.id=v.artifact WHERE v.client=? AND v.domain=? AND v.sha256=?', (*_own(c), p['sha256'])).fetchone()
             if existing:  # Same bytes, same observation: sharing never changes silently.
-                return {'artifact_id': existing[0], 'version': existing[1], 'created': False, 'sha256': p['sha256'], 'study': []}
+                return {'artifact_id': existing[0], 'version': existing[1], 'title': existing[2], 'created': False, 'sha256': p['sha256']}
             blob = zlib.compress(p['raw'], 6)
             used, count = d.execute('SELECT COALESCE(SUM(length(original)),0),COUNT(*) FROM research_versions WHERE client=?', (c['id'],)).fetchone()
             if used + len(blob) > MAX_CLIENT_BYTES or count >= MAX_VERSIONS:
@@ -620,7 +688,7 @@ def store(db, c, p, *, shared):
             d.executemany('INSERT INTO research_entities VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', (
                 (ident, c['id'], i, x['kind'], x['ekey'], x['label'], x['path'], x['pointer'], x['phase'], int(hidden), json.dumps(x['data'], ensure_ascii=False), x['text'])
                 for i, (x, hidden) in enumerate(zip(p['entities'], p['hidden']))))
-    return {'artifact_id': artifact, 'version': version, 'created': True, 'sha256': p['sha256'], 'study': _study(p['entities'], p['hidden'])}
+    return {'artifact_id': artifact, 'version': version, 'title': p['target']['title'] if p['target'] else p['title'], 'created': True, 'sha256': p['sha256']}
 
 
 # -- reading -------------------------------------------------------------

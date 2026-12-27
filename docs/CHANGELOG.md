@@ -20,6 +20,11 @@ Requisitos: P0, P1, F03, H-04, H-06, NFR-05, NFR-06, NFR-07, NFR-09 y NFR-12.
   Ninguna función la generaba; faltaba el tope.
 - **Corregido:** restaurar la configuración apaga los seis interruptores de
   escritura, no tres. La comprobación previa también informa de los seis.
+- **Corregido antes de integrar:** un puntero con un índice no canónico
+  (`/keywords/00/nota`) abría al modelo un apartado reservado.
+- **Corregido antes de integrar:** la importación rápida cambiaba el estudio antes de
+  comprobar credenciales, datos personales e identidad.
+- El contraste con Google Ads indica qué versión archivada está usando.
 - Nada se ha retirado. Rutas, herramientas y acciones quedan fijadas en
   `tests/contract/baseline.json`.
 

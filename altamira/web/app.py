@@ -1,5 +1,5 @@
 """Loopback-only local web application. Run: python app.py"""
-import base64, csv, json, os, re, sqlite3, uuid, secrets, threading, traceback
+import base64, json, os, re, sqlite3, uuid, secrets, threading, traceback
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +31,7 @@ from altamira.ads import experiments
 from altamira.evidence import knowledge
 from altamira.ops import scheduler
 from altamira.evidence import client_documents as docs
+from altamira.evidence import active_study
 from altamira.evidence import research_archive
 from altamira.evidence import document_extract
 import hashlib
@@ -155,22 +156,6 @@ def update_settings(c,body):
         tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
         audit(c['id'],'settings.update','Presupuesto, dominio y geo')
     return public_client(e.client(c['id']))
-
-def save_study(c,rows,*,append):
-    """Normalized keyword table used by the Google Ads comparison."""
-    dest=ROOT/'research';dest.mkdir(exist_ok=True)
-    with LOCK:
-        target=dest/(c['id']+'.csv')
-        if append and target.exists():
-            old=e.parse_research(c,target.read_text(encoding='utf-8-sig'))
-            if len(old)+len(rows)>3000:raise e.Problem('Máximo de 3.000 filas en el estudio combinado.')
-            rows=list({json.dumps(r,sort_keys=True,ensure_ascii=False):r for r in old+rows}.values())
-        tmp=dest/(c['id']+'.tmp')
-        with tmp.open('w',encoding='utf-8',newline='') as f:
-            writer=csv.DictWriter(f,fieldnames=e.RESEARCH_COLUMNS);writer.writeheader();writer.writerows(rows)
-        os.chmod(tmp,0o600);tmp.replace(target)
-    audit(c['id'],'research.import',str(len(rows))+' filas')
-    return rows
 
 def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
@@ -719,7 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:offset=int(q.get('offset',['0'])[0])
                 except ValueError:raise e.Problem('Posición inválida.') from None
                 return self.send(docs.get(db,c,q.get('id',[''])[0],offset))
-            if u.path=='/api/research/archive':return self.send({'items':research_archive.list_artifacts(db,c)})
+            if u.path=='/api/research/archive':return self.send({'items':research_archive.list_artifacts(db,c),'dataset':research_archive.dataset(db,c,ROOT)})
             if u.path in ('/api/research/archive/section','/api/research/archive/original','/api/research/archive/conflicts','/api/research/archive/search'):
                 ident=q.get('id',[''])[0]
                 try:version=int(q['version'][0]) if 'version' in q else None;offset=int(q.get('offset',['0'])[0])
@@ -951,40 +936,48 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ga4':return self.send(o.ga4(c,body.get('days',30)))
             if path=='/api/gsc':return self.send(o.gsc(c,body.get('days',30)))
             if path=='/api/research/import':
-                raw=body.get('csv',body.get('json'))
+                # One gate for every import: the file is checked and archived first, and
+                # only then does its reviewed version become the study in use.
+                raw=body.get('csv',body.get('json'));original=body.get('original')
                 if not isinstance(raw,str) or not raw.strip() or len(raw)>e.RESEARCH_MAX_CHARS:raise e.Problem('Estudio vacío o demasiado grande (máximo '+str(e.RESEARCH_MAX_CHARS//(1024*1024))+' MB de texto).')
-                rows=e.parse_research(c,raw,body.get('column_map'))
-                recognized=sum(bool(r['keyword'].strip()) for r in rows)
-                if body.get('preview') is True:return self.send({'rows':len(rows),'recognized_keywords':recognized,'columns':e.research_headers(raw)})
-                filename=body.get('filename','')
-                if isinstance(filename,str) and filename:
-                    for r in rows:
-                        if not r.get('source'):r['source']=Path(filename).name[:100]
-                rows=save_study(c,rows,append=body.get('append') is True)
-                # The table keeps only known columns; the file itself is archived whole.
-                archived={}
-                if body.get('original') is not None:
-                    try:
-                        kept=research_archive.archive(db,c,filename,body['original'])
-                        archived={'archive':{k:kept[k] for k in ('artifact_id','version','created')}}
-                        if kept['created']:audit(c['id'],'research.archive',kept['artifact_id']+' v'+str(kept['version']))
-                    except e.Problem as ex:archived={'archive_error':str(ex)[:500]}
-                return self.send({**archived,'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+                if type(body.get('append',False)) is not bool:raise e.Problem('Destino del estudio inválido.')
+                try:content=raw.encode('utf-8') if original is None else base64.b64decode(original,validate=True)
+                except (ValueError,TypeError):raise e.Problem('Archivo original no interpretable. No se ha importado nada.') from None
+                args=(body.get('filename'),content);opts={'column_map':body.get('column_map')}
+                if body.get('preview') is True:
+                    seen,rows,withheld=research_archive.admit(db,c,*args,reviewed=True,**opts)
+                    return self.send({'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'columns':e.research_headers(raw),'identity':seen['summary']['identity'],'withheld_rows':withheld})
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    seen,rows,withheld=research_archive.admit(db,fresh,*args,reviewed=body.get('reviewed'),**opts)
+                    # Checks the combined size before the archive or the table change.
+                    active_study.merge(fresh,rows,active_study.UNLINKED,append=body.get('append') is True,root=ROOT)
+                    kept=research_archive.store(db,fresh,seen,shared=False)
+                    merged,origins=active_study.merge(fresh,rows,{**kept,'title':kept['title'],'obtained_at':seen['obtained']},append=body.get('append') is True,root=ROOT)
+                    linked=active_study.save(fresh,merged,origins,ROOT)
+                    if kept['created']:audit(c['id'],'research.archive',kept['artifact_id']+' v'+str(kept['version']))
+                    audit(c['id'],'research.import',str(len(merged))+' filas · '+kept['artifact_id']+' v'+str(kept['version']))
+                return self.send({'rows':len(merged),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in merged),'withheld_rows':withheld,'format':'json' if seen['kind']=='json' else 'csv',
+                                  'archive':{k:kept[k] for k in ('artifact_id','version','created')},'dataset':linked})
             if path=='/api/research/archive/preview':return self.send(research_archive.preview(db,c,body))
             if path=='/api/research/archive/commit':
                 if body.get('study') not in (None,'append','replace'):raise e.Problem('Destino del estudio inválido.')
                 with mutation_lock():
                     fresh=e.client(c['id'])
-                    result=research_archive.commit(db,fresh,body);study=result.pop('study')
+                    result=research_archive.commit(db,fresh,body)
                     if result['created']:audit(c['id'],'research.archive',result['artifact_id']+' v'+str(result['version']))
-                    if body.get('study') and result['created']:
+                    if body.get('study'):
                         try:
-                            if not study:raise e.Problem('El archivo no contiene una lista propia de palabras clave.')
-                            if len(study)>3000:raise e.Problem('Más de 3.000 palabras clave: el contraste con Google Ads no se ha actualizado.')
-                            rows=e.parse_research(fresh,json.dumps(study,ensure_ascii=False))
-                            for r in rows:r['source']=r.get('source') or Path(str(body.get('filename'))).name[:100]
-                            result['study_rows']=len(save_study(fresh,rows,append=body['study']=='append'))
+                            linked=research_archive.activate(db,fresh,result['artifact_id'],result['version'],append=body['study']=='append',root=ROOT)
+                            result.update(study_rows=linked['rows'],withheld_rows=linked['withheld_rows'],dataset=linked)
+                            audit(c['id'],'research.activate',result['artifact_id']+' v'+str(result['version'])+' · '+str(linked['rows'])+' filas')
                         except e.Problem as ex:result['study_error']=str(ex)[:500]
+                return self.send(result)
+            if path=='/api/research/archive/activate':
+                if body.get('study') not in ('append','replace'):raise e.Problem('Destino del estudio inválido.')
+                with mutation_lock():
+                    result=research_archive.activate(db,e.client(c['id']),body.get('id'),body.get('version'),append=body['study']=='append',root=ROOT)
+                    audit(c['id'],'research.activate',str(body['id'])+' v'+str(body['version'])+' · '+str(result['rows'])+' filas')
                 return self.send(result)
             if path=='/api/research/archive/share':
                 with mutation_lock():
@@ -996,7 +989,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=research_archive.resolve(db,e.client(c['id']),body)
                     audit(c['id'],'research.resolve',str(body.get('artifact_id'))+' '+str(body.get('field'))[:80])
                 return self.send(result)
-            if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30)))
+            if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30),db))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
             if path=='/api/work/validate':

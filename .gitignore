@@ -13,6 +13,8 @@ __pycache__/
 *.pyc
 .venv/
 research/*.csv
+research/*.source.json
+research/*.tmp
 !research/template.csv
 
 # Archivos locales temporales y copias de seguridad

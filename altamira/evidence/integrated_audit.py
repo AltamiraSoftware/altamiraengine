@@ -195,7 +195,7 @@ def run(c,latest,save_diagnosis,save_changes,context_service,record_tool,proposa
     else:s['errors']['seo/cro']='Almacén de capturas no disponible.'
     if research_ads.available(c):
         try:
-            s['study']=research_ads.brief(research_ads.compare(c,days))
+            s['study']=research_ads.brief(research_ads.compare(c,days,context_service.db if context_service else None))
             event('compare_research_ads','ok',s['study'])
         except e.Problem as ex:failure('compare_research_ads',ex)
     summary=sanitize(s)
