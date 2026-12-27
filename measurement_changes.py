@@ -16,6 +16,19 @@ import turn_store
 TTL=timedelta(minutes=30)
 SUCCESS_EVENTS={'generate_lead','form_submit_success','contact_form_success','lead_confirmed','appointment_booked','booking_confirmed','form_success','contact_success'}
 
+# Only these custom dimensions can ever be created from the assistant: a fixed,
+# allowlisted list of non-personal, non-health EVENT-scope parameters. Anything
+# else — and especially a USER-scope dimension — is rejected before any remote
+# call, because that is where personal data ends up.
+ALLOWED_CUSTOM_DIMENSIONS={
+    'EVENT:servicio_solicitado':'Servicio solicitado',
+    'EVENT:formulario':'Formulario',
+    'EVENT:tipo_pagina':'Tipo de página',
+    'EVENT:modalidad':'Modalidad',
+    'EVENT:canal_contacto':'Canal de contacto',
+}
+_DIMENSION_VALUE=re.compile(r'^(EVENT):([a-z][a-z0-9_]{1,40})$')
+
 def now():return datetime.now(timezone.utc)
 def stamp():return now().isoformat()
 def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()).hexdigest()
@@ -175,8 +188,57 @@ def preview(c,kind,value):
         bound={k:v for k,v in detail.items() if k!='observed_count'}
     elif kind=='gtm_publish':
         detail=compare_versions(c,value);bound=detail
+    elif kind=='ga4_custom_dimension':
+        detail=dimension_preview(c,value);bound=detail
+    elif kind=='ga4_ads_link':
+        detail=ads_link_preview(c,value);bound=detail
     else:raise e.Problem('Tipo de cambio de medición no autorizado.')
     return detail,digest({'scope':scope(c),'kind':kind,'value':value,'diff':bound})
+
+
+def dimension_preview(c,value):
+    """Validate an allowlisted custom dimension. Read-only; never creates it."""
+    prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+    if not isinstance(value,str):raise e.Problem('Identificador de dimensión inválido.')
+    match=_DIMENSION_VALUE.fullmatch(value)
+    if not match:raise e.Problem('Formato de dimensión inválido: usa EVENT:<nombre_en_minusculas>.')
+    scope_id,parameter=match.group(1),match.group(2)
+    key=scope_id+':'+parameter
+    if key not in ALLOWED_CUSTOM_DIMENSIONS:
+        raise e.Problem('Dimensión fuera de la lista permitida. Permitidas: '+', '.join(sorted(ALLOWED_CUSTOM_DIMENSIONS))+'.')
+    if m.looks_personal(parameter):
+        raise e.Problem('La dimensión sugiere datos personales o de salud; no se crea.')
+    current=m.custom_dimensions(c)
+    if current['truncated']:raise e.Problem('Inventario de dimensiones incompleto; no se puede garantizar que no exista.')
+    if any(r['parameter_name']==parameter and r['scope'].upper()==scope_id for r in current['rows']):
+        raise e.Problem('La dimensión ya existe en la propiedad; no se duplica.')
+    return {'operation':'create','property':'properties/'+prop,'parameter_name':parameter,
+            'display_name':ALLOWED_CUSTOM_DIMENSIONS[key],'scope':scope_id,
+            'disallow_ads_personalization':True,'existing_count':len(current['rows']),
+            'note':('Dimensión de alcance de evento con personalización publicitaria desactivada. El valor del '
+                    'parámetro lo envía la web; aquí solo se declara el contenedor.')}
+
+
+def ads_link_preview(c,value):
+    """Validate linking this client's own Ads account with personalization off."""
+    prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+    customer=e.customer(c)
+    if str(value or '').replace('-','')!=customer:
+        raise e.Problem('Solo se puede vincular la cuenta de Google Ads del cliente configurado.')
+    current=m.ads_links(c)
+    if current['truncated']:raise e.Problem('Inventario de vínculos incompleto; no se puede garantizar el estado.')
+    if len(current['rows'])>1:raise e.Problem('Hay más de un vínculo a la misma cuenta; revisa duplicados en GA4 antes de continuar.')
+    if not current['rows']:
+        return {'operation':'create','property':'properties/'+prop,'customer_id':customer,
+                'ads_personalization_enabled':False,'other_links_not_shown':current['other_links'],
+                'note':('El vínculo se crea con adsPersonalizationEnabled=false de forma explícita: la API lo '
+                        'activa por defecto si el campo no se envía.')}
+    link=current['rows'][0]
+    if link['ads_personalization_enabled'] is False:
+        raise e.Problem('El vínculo ya existe con la personalización publicitaria desactivada; no hay cambio que aplicar.')
+    return {'operation':'update','property':'properties/'+prop,'customer_id':customer,
+            'resource':link['name'],'ads_personalization_enabled':False,
+            'note':'Se desactiva la personalización publicitaria del vínculo existente. No se crea ni se elimina nada.'}
 
 def ensure(db):
     with closing(db()) as d,d:d.execute("""CREATE TABLE IF NOT EXISTS measurement_changes(
@@ -187,7 +249,9 @@ def ensure(db):
 def present(r):
     item=dict(r);item.pop('scope',None);item['diff']=json.loads(item['diff']);item['diff'].pop('remote_fingerprint',None)
     item['result']=json.loads(item['result']) if item['result'] else None
-    item['confirmation']=('CREAR EVENTO '+item['value'] if item['kind']=='ga4_key_event' else 'PUBLICAR VERSION '+item['value'])
+    confirmations={'ga4_key_event':'CREAR EVENTO ','gtm_publish':'PUBLICAR VERSION ',
+                   'ga4_custom_dimension':'CREAR DIMENSION ','ga4_ads_link':'VINCULAR ADS '}
+    item['confirmation']=confirmations.get(item['kind'],'APLICAR ')+item['value']
     return item
 
 def list_changes(db,c):
@@ -208,6 +272,42 @@ def stage(db,c,kind,value):
 def _state(db,ident,status,result=None):
     with closing(db()) as d,d:d.execute('UPDATE measurement_changes SET status=?,result=? WHERE id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,ident))
 
+# Each staged kind has exactly one write permission, all disabled by default.
+KIND_FLAGS={'ga4_key_event':'ALLOW_MEASUREMENT_WRITE','ga4_custom_dimension':'ALLOW_MEASUREMENT_WRITE',
+            'ga4_ads_link':'ALLOW_MEASUREMENT_WRITE','gtm_publish':'ALLOW_GTM_PUBLISH'}
+
+
+def _execute(c,item,detail):
+    """Perform the approved remote write. Returns ``(verified, evidence)``."""
+    prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
+    headers={'Authorization':'Bearer '+e.token()}
+    if item['kind']=='ga4_key_event':
+        e.request(m.ADMIN+'properties/'+prop+'/keyEvents',{'eventName':item['value'],'countingMethod':'ONCE_PER_EVENT'},headers)
+        return any(x.get('eventName')==item['value'] for x in m.key_events(c)['rows']),{}
+    if item['kind']=='ga4_custom_dimension':
+        body={'parameterName':detail['parameter_name'],'displayName':detail['display_name'],
+              'scope':detail['scope'],'disallowAdsPersonalization':True}
+        e.request(m.ADMIN+'properties/'+prop+'/customDimensions',body,headers)
+        after=m.custom_dimensions(c)
+        found=[r for r in after['rows'] if r['parameter_name']==detail['parameter_name']
+               and r['scope'].upper()==detail['scope']]
+        return (bool(found) and not after['truncated'],
+                {'read_back':[{'parameter_name':r['parameter_name'],'scope':r['scope'],
+                               'disallow_ads_personalization':r['disallow_ads_personalization']} for r in found]})
+    if item['kind']=='ga4_ads_link':
+        if detail['operation']=='create':
+            body={'customerId':detail['customer_id'],'adsPersonalizationEnabled':False}
+            e.request(m.ADMIN+'properties/'+prop+'/googleAdsLinks',body,headers)
+        else:
+            e.request(m.ADMIN+detail['resource'],{'adsPersonalizationEnabled':False},headers,method='PATCH')
+        after=m.ads_links(c)
+        ok=len(after['rows'])==1 and after['rows'][0]['ads_personalization_enabled'] is False and not after['truncated']
+        return ok,{'read_back':[{'ads_personalization_enabled':x['ads_personalization_enabled']} for x in after['rows']]}
+    url=m.GTM+parent(c)+'/versions/'+item['value']+':publish?'+urlencode({'fingerprint':detail['remote_fingerprint']})
+    response=e.request(url,headers=headers,method='POST')
+    return (not response.get('compilerError') and str(_version(c)['containerVersionId'])==item['value']),{}
+
+
 def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     """Caller must hold the shared mutation lock. Never call from LLM/scheduler."""
     ensure(db)
@@ -215,7 +315,8 @@ def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     if not r or r['status']!='VALIDATED':raise e.Problem('Propuesta no validada para esta cuenta.')
     item=present(r)
     if not fp or fp!=item['fingerprint'] or confirm!=item['confirmation'] or reviewed is not True:raise e.Problem('Revisa el diff exacto y confirma la comprobación manual.')
-    flag='ALLOW_MEASUREMENT_WRITE' if item['kind']=='ga4_key_event' else 'ALLOW_GTM_PUBLISH'
+    flag=KIND_FLAGS.get(item['kind'])
+    if not flag:raise e.Problem('Tipo de cambio de medición no autorizado.')
     if e.env(flag).lower()!='true':raise e.Problem('Escritura deshabilitada: '+flag)
     if now()-datetime.fromisoformat(item['created'])>TTL:_state(db,ident,'STALE');raise e.Problem('Validación caducada; prepara otra.')
     try:detail,new_fp=preview(c,item['kind'],item['value'])
@@ -225,15 +326,9 @@ def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     invalidate(c)
     _state(db,ident,'APPLYING')
     try:
-        if item['kind']=='ga4_key_event':
-            prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
-            e.request(m.ADMIN+'properties/'+prop+'/keyEvents',{'eventName':item['value'],'countingMethod':'ONCE_PER_EVENT'},{'Authorization':'Bearer '+e.token()})
-            verified=any(x.get('eventName')==item['value'] for x in m.key_events(c)['rows'])
-        else:
-            url=m.GTM+parent(c)+'/versions/'+item['value']+':publish?'+urlencode({'fingerprint':detail['remote_fingerprint']})
-            response=e.request(url,headers={'Authorization':'Bearer '+e.token()},method='POST')
-            verified=not response.get('compilerError') and str(_version(c)['containerVersionId'])==item['value']
-        _state(db,ident,'VERIFIED' if verified else 'REVIEW_REQUIRED',{'verified':verified,'measurement_certified':False})
+        verified,evidence=_execute(c,item,detail)
+        _state(db,ident,'VERIFIED' if verified else 'REVIEW_REQUIRED',
+               {'verified':verified,'measurement_certified':False,**evidence})
     except Exception:
         _state(db,ident,'REVIEW_REQUIRED',{'message':'Resultado remoto incierto; no reintentar sin inspeccionar el estado actual.'})
         raise e.Problem('Resultado incierto. Revisa Google antes de otra acción.') from None

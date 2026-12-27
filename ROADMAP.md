@@ -379,3 +379,41 @@ Pruebas: `tests/test_measurement_ga4_audit.py` (20 casos, incluidos permiso
 denegado, lista vacía, dimensión con PII, personalización publicitaria activa,
 cuenta sin vínculo y endpoint HTTP). Suite completa 428 pruebas OK.
 Todo simulado: ninguna llamada real a Google.
+
+### Fase 2 — escrituras GA4 (completada; sin ejecutar en cuentas reales)
+
+Se reutiliza el flujo de cambios ya existente (`measurement_changes.py`: staging,
+huella, caducidad de 30 minutos, aprobación exacta, relectura y verificación).
+No hay un segundo flujo paralelo. Dos tipos nuevos, más el evento clave que ya
+existía:
+
+- `ga4_custom_dimension`: solo dimensión de **alcance de evento** y solo nombres de
+  una lista permitida (`EVENT:servicio_solicitado`, `EVENT:formulario`,
+  `EVENT:tipo_pagina`, `EVENT:modalidad`, `EVENT:canal_contacto`). Se rechaza
+  cualquier otro nombre, cualquier alcance USER y cualquier parámetro que sugiera
+  datos personales o de salud (comprobación compartida con la auditoría,
+  `measurement.looks_personal`). Se envía `disallowAdsPersonalization=true` de
+  forma explícita y se verifica releyendo el inventario.
+- `ga4_ads_link`: solo la cuenta de Ads del cliente (`e.customer(c)`). Si no hay
+  vínculo, se crea con `adsPersonalizationEnabled=false` **explícito** (la API lo
+  activa por defecto si el campo no se envía). Si existe con personalización
+  activada, se desactiva con un `PATCH` del propio recurso: no se crea ni se
+  borra nada. Si ya está desactivada no hay cambio que proponer.
+- Confirmaciones exactas: `CREAR DIMENSION …`, `VINCULAR ADS …` (el evento clave y
+  la publicación GTM conservan las suyas). Permiso de escritura: `ALLOW_MEASUREMENT_WRITE`
+  para los tres tipos GA4, `ALLOW_GTM_PUBLISH` para publicar; desactivados por
+  defecto. Cualquier error remoto deja el cambio en `REVIEW_REQUIRED` y no se
+  reintenta.
+- Interfaz (Medición): selector con las cuatro acciones, pista del campo según la
+  acción, botón «Auditar GA4» con tabla de hallazgos y sección «Revisión manual en
+  Google», y tarjeta propia por tipo de cambio con el botón de aprobar deshabilitado
+  cuando el permiso está apagado.
+
+Pruebas: `tests/test_measurement_ga4_changes.py` (20 casos: lista permitida,
+rechazo de PII, duplicados, inventario truncado, permiso apagado, confirmación y
+huella exactas, cuerpo enviado, relectura no verificada, error remoto sin reintento,
+regresión del evento clave y endpoint `/api/measurement/prepare`).
+Suite completa 448 pruebas OK; `scripts/verify.sh` exit 0.
+QA de navegador: `tests/browser_measurement_ga4_smoke.py` con el Chromium incluido
+(auditoría renderizada, selectores nuevos, dos tarjetas preparadas con aprobación
+deshabilitada). Ninguna escritura real: todo con fixtures y flags apagados.

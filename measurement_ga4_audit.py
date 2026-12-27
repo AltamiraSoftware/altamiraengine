@@ -26,13 +26,6 @@ BLOCKED = 'conflicto'
 PENDING = 'pendiente'
 UNKNOWN = 'no_comprobado'
 
-# A custom dimension carrying any of these tokens would store personal or health
-# data in GA4, which is prohibited here (and against the Analytics terms).
-PII_TOKENS = ('email', 'correo', 'mail', 'phone', 'telefono', 'tlfn', 'movil', 'whatsapp',
-              'nombre', 'name', 'apellido', 'surname', 'dni', 'nif', 'nie', 'pasaporte',
-              'iban', 'tarjeta', 'card', 'direccion', 'address', 'paciente', 'patient',
-              'historia', 'diagnos', 'sintoma', 'symptom', 'salud', 'health', 'medicacion',
-              'treatment', 'consulta_texto', 'mensaje', 'message', 'comentario')
 _TAG = re.compile(r'[^a-z0-9]+')
 
 
@@ -56,11 +49,6 @@ def _capture(fn, *args, **kwargs):
         return {'ok': False, 'reason': str(ex)[:200]}
     except (KeyError, TypeError, ValueError, OSError, AttributeError) as ex:
         return {'ok': False, 'reason': ('respuesta ilegible: ' + type(ex).__name__)}
-
-
-def _looks_personal(parameter):
-    tokens = [t for t in _TAG.split(str(parameter or '').lower()) if t]
-    return [t for t in tokens if any(t.startswith(k) for k in PII_TOKENS)]
 
 
 def _streams_finding(c):
@@ -168,8 +156,8 @@ def _custom_dimensions_finding(c):
                         'No se pudieron leer las dimensiones personalizadas: ' + got['reason'], {})
     rows = got['value']['rows']
     suspects = [{'parameter_name': r['parameter_name'], 'display_name': r['display_name'],
-                 'scope': r['scope'], 'tokens': _looks_personal(r['parameter_name'])}
-                for r in rows if _looks_personal(r['parameter_name'])]
+                 'scope': r['scope'], 'tokens': m.looks_personal(r['parameter_name'])}
+                for r in rows if m.looks_personal(r['parameter_name'])]
     evidence = {'count': len(rows), 'scopes': sorted({r['scope'] for r in rows}),
                 'truncated': got['value'].get('truncated'), 'personal_like': suspects}
     # Parameter names only: values are never read from GA4 or shown here.

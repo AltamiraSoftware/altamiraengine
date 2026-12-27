@@ -109,6 +109,22 @@ def web_measurement_id(c):
             'web_streams':len(web),'detail':''}
 
 
+# A custom dimension or event parameter carrying any of these tokens would store
+# personal or health data in GA4, which is prohibited in this project.
+PII_TOKENS = ('email', 'correo', 'mail', 'phone', 'telefono', 'tlfn', 'movil', 'whatsapp',
+              'nombre', 'name', 'apellido', 'surname', 'dni', 'nif', 'nie', 'pasaporte',
+              'iban', 'tarjeta', 'card', 'direccion', 'address', 'paciente', 'patient',
+              'historia', 'diagnos', 'sintoma', 'symptom', 'salud', 'health', 'medicacion',
+              'treatment', 'consulta_texto', 'mensaje', 'message', 'comentario')
+_NAME_TAG = re.compile(r'[^a-z0-9]+')
+
+
+def looks_personal(value):
+    """Tokens of a name/parameter that suggest personal or health data."""
+    tokens = [t for t in _NAME_TAG.split(str(value or '').lower()) if t]
+    return [t for t in tokens if any(t.startswith(k) for k in PII_TOKENS)]
+
+
 def stream_id(row):
     """Numeric data stream id from ``properties/{p}/dataStreams/{id}``."""
     return numeric(str(row.get('stream','')).rsplit('/',1)[-1],'GA4 Data Stream ID')
