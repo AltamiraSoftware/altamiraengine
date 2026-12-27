@@ -131,6 +131,37 @@ def keyword_plan(target=GROUP, text='psicologo infantil chamartin'):
                      'actions': [{'type': 'add_keyword', 'target': target, 'text': text, 'match': 'PHRASE', 'reason': 'Clúster infantil del estudio'}]}}
 
 
+REQUEST = 'Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing'
+
+
+def outline(**extra):
+    """Structure a model would return: two services, tidy enough to be accepted."""
+    return {'name': 'Search Infantil Madrid', 'monthly_budget': 150, 'max_cpc': 1.2, 'landing': 'https://example.com/', 'conversion_goal': 'Solicitud de primera sesión',
+            'negatives': ['empleo', 'curso'], 'assumptions': ['La disponibilidad presencial no consta'],
+            'groups': [{'name': 'Infantil', 'landing': 'https://example.com/infantil', 'reason': 'Servicio principal del estudio', 'landing_advice': 'Destacar la primera sesión',
+                        'keywords': [{'text': 'psicologo infantil madrid', 'match': 'PHRASE'}, {'text': 'psicologo infantil', 'match': 'EXACT'}]},
+                       {'name': 'Adolescentes', 'landing': 'https://example.com/adolescentes', 'reason': 'Segundo servicio',
+                        'keywords': [{'text': 'psicologo adolescentes madrid', 'match': 'PHRASE'}]}], **extra}
+
+
+def ads(*groups, headlines=('Psicología infantil', 'Pide tu primera sesión', 'Consulta en Madrid')):
+    return {'groups': [{'group': g, 'headlines': list(headlines), 'descriptions': ['Sesiones presenciales con cita previa.', 'Escríbenos y te orientamos.']} for g in groups or (1, 2)]}
+
+
+def compose(args, **message):
+    return reply(calls=[call('compose_campaign' if 'monthly_budget' in args else 'compose_ads', args)], **message)
+
+
+def cut(text='Diseño incompleto'):
+    out = reply(text)
+    out['choices'][0]['finish_reason'] = 'length'
+    return out
+
+
+def down(_=None):
+    raise e.Problem('Proveedor sin servicio (503).')
+
+
 class Launch:
     def __init__(self, *, clients=None, research=500, document=True, diagnosis=True, env=None):
         self.stack = ExitStack()
@@ -139,13 +170,14 @@ class Launch:
         (root / 'research').mkdir(parents=True)
         (root / 'config').mkdir()
         shutil.copy(e.ROOT / 'config/playbook.md', root / 'config/playbook.md')
-        self.ads, self.script, self.sent = Ads(), [], []
+        self.ads, self.script, self.sent, self.landings = Ads(), [], [], {}
         self.clients = clients or [client(), {**client(), 'id': 'borja', 'name': 'Otra cuenta'}]
         for ctx in (patch.object(app, 'DB', self.tmp / 'fixture.sqlite3'), patch.object(e, 'ROOT', root),
                     patch.object(e, 'clients', side_effect=lambda: self.clients),
                     patch.dict(os.environ, {'ALLOW_ADS_WRITE': 'false', 'OPENROUTER_API_KEY': 'fixture', 'OPENROUTER_MODEL': 'fixture', 'AI_PROVIDER': '',
                                             'DANIELA_ADS_CUSTOMER_ID': CUSTOMER, 'BORJA_ADS_CUSTOMER_ID': '2222222222', **(env or {})}),
-                    patch.object(e, 'query', side_effect=self.ads.query), patch.object(e, 'request', side_effect=self._request)):
+                    patch.object(e, 'query', side_effect=self.ads.query), patch.object(e, 'request', side_effect=self._request),
+                    patch.object(o, 'check_landing', side_effect=lambda c, url: {'url': url, 'final_url': url, 'status': self.landings.get(url, 200)})):
             self.stack.enter_context(ctx)
         self.execute = self.stack.enter_context(patch.object(o, 'execute', side_effect=AssertionError('No real mutation')))
         with closing(app.db()) as d, d:

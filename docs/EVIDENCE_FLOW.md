@@ -78,3 +78,34 @@ contratos: `action_plan` (los objetivos deben ser recursos reales), `build` (bus
 el grupo en el inventario), la huella del diff y `verify` (cruza cada respuesta
 con su acción). Conviene un cambio propio en el que el motor asigne los IDs,
 valide el lote entero y compruebe que todo nace en pausa.
+
+## Tareas y entregables
+
+`altamira/ai/tasks.py` guarda qué pidió el operador, separado de la conversación.
+
+| Estado | Significado | Qué puede hacer el operador |
+|---|---|---|
+| `READING`, `COMPOSING`, `SAVING` | En curso | Esperar |
+| `PREVIEW` | Diseño completo sin guardar | «Guárdala», pedir un cambio o descartar |
+| `NEEDS_DATA` | Falta un dato, casi siempre de la ficha del cliente | Completarlo y «guárdala» |
+| `INTERRUPTED` | Truncamiento, error del proveedor o reinicio | «Continúa» |
+| `NEEDS_DECISION` | Ya hay un borrador muy parecido | «Actualiza el existente» o «guárdalo como nuevo» |
+| `SAVED`, `DELIVERED`, `DISCARDED`, `SUPERSEDED` | Cerrada | — |
+
+- Las campañas nuevas las construye `altamira/ads/campaign_builder.py`: primero la
+  estructura y después los anuncios, por lotes. `engine.check_plan` devuelve todos los
+  problemas por campo y es el mismo control que aplica el guardado.
+- La geografía sale de la ficha del cliente. El modelo no escribe IDs ni estados.
+- La evidencia de una tarea se reutiliza durante 24 horas; después se vuelve a leer.
+- Una tarea no autoriza nada en Google Ads. Las revisiones programadas no crean tareas.
+
+## Apartados del estudio y herramientas por fase
+
+- `altamira/evidence/research_sections.py` relaciona la petición con los apartados del
+  archivo: primero los que nombra el operador, después los propios del objetivo. Si se
+  cita una fase, filtra por ella. Límite: 6 tipos y unos 10 000 caracteres. El permiso
+  para la IA y los campos reservados se aplican igual que en las consultas del modelo.
+- `altamira/ai/guides.py` guarda las instrucciones de cada grupo de herramientas. Las
+  reglas de seguridad viajan siempre; el resto, con su grupo o al ampliarlo.
+- En lanzamientos y ediciones no se vuelven a ofrecer las lecturas generales que el
+  motor ya ha hecho; al guardar, solo quedan las que completan o comprueban la propuesta.

@@ -80,6 +80,8 @@ def restore(source,destination,password):
             db.execute('UPDATE runtime_control SET frozen=1,epoch=epoch+1,updated=? WHERE singleton=1',(control.stamp(),))
             tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if 'auto_grants' in tables:db.execute("UPDATE auto_grants SET status='REVOKED' WHERE status='ACTIVE'")
+            from altamira.ads import policy
+            policy.revoke_all(db)
             if 'review_schedules' in tables:db.execute('UPDATE review_schedules SET enabled=0,apply_authorized=0,updated=?',(control.stamp(),))
             if 'audit' in tables:db.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',('__global__','backup.restore','Instancia recuperada; escritura congelada, delegaciones revocadas y revisiones desactivadas.',control.stamp()))
         if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Integridad SQLite restaurada incorrecta.')

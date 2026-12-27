@@ -33,3 +33,23 @@ la prueba de contrato.
 
 Un operador, en su equipo, con el servidor en loopback. No es una aplicación
 multiusuario ni debe exponerse a Internet.
+
+## Exenciones de política
+
+Google rechaza una operación y devuelve una clave por infracción. Reenviar la misma
+operación con esas claves **es** la solicitud de exención
+([keywords](https://developers.google.com/google-ads/api/docs/policy-exemption/keywords),
+[anuncios](https://developers.google.com/google-ads/api/docs/policy-exemption/ads)).
+
+- Las claves viven solo en la base local, en tablas que no admiten cambios ni borrado.
+  No llegan al modelo, al navegador, a los mensajes ni a la auditoría.
+- Una infracción sin exención posible, sin operación identificada o en una negativa de
+  campaña impide toda la solicitud: hay que cambiar el texto.
+- **Preparar** exige tres declaraciones y un motivo. **Autorizar** exige la frase
+  exacta y la huella; vale para una revisión y 24 horas. Ninguno de los dos envía nada.
+- El transporte rechaza cualquier petición con claves sin esa autorización, también con
+  `validateOnly`: la documentación no aclara si una validación con claves ya cuenta.
+- Aplicar después la campaña pide su propia confirmación. Un envío sin respuesta queda
+  `UNCERTAIN` y no reutiliza la autorización.
+- Una exención aceptada guarda el recurso, pero no garantiza que se publique.
+- Restaurar una copia cancela las autorizaciones vivas.

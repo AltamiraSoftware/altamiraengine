@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 class Problem(Exception): pass
 
 class APIProblem(Problem):
+    # Google Ads errors as data (altamira.ads.policy.parse); never in the message.
+    errors=()
     def __init__(self,status,reason,message,retry_after=None):
         super().__init__(message)
         self.status=status
@@ -128,6 +130,7 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
             # Alternate providers may echo full requests in error bodies.
             hint=PROVIDER_HINTS.get(e.code,'revisa modelo, herramientas y configuración.')
             raise APIProblem(e.code,api_runtime.classify(e.code,''),f'Proveedor IA HTTP {e.code}; {hint} No se repite la petición automáticamente.') from None
+        structured=()
         try:
             parsed=json.loads(e.read())
             # searchStream answers with a LIST of chunks, errors included.
@@ -146,6 +149,9 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
                         fields=x.get('location',{}).get('fieldPathElements',[])
                         path='.'.join(str(f.get('fieldName',''))+('['+str(f['index'])+']' if 'index' in f else '') for f in fields if isinstance(f,dict))
                         msgs.append(str(code)+' '+path+' '+x.get('message',''))
+                if url.startswith('https://googleads.googleapis.com/'):
+                    from altamira.ads import policy
+                    structured=policy.parse(err,data)
                 mapped=keyword_policy_summary(err,data) if url.startswith('https://googleads.googleapis.com/') else ''
                 if mapped:msg=mapped+' | '+msg
                 msg+=' | '+' | '.join(msgs[:5])
@@ -155,7 +161,9 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
             if env(key):msg=str(msg).replace(env(key),'[REDACTADO]')
         retry_after=e.headers.get('Retry-After','') if e.headers else ''
         delay=int(retry_after) if retry_after.isdigit() else (60 if retry_after else None)
-        raise APIProblem(e.code,reason,f'API HTTP {e.code}: {str(msg)[:1000]}',delay) from None
+        problem=APIProblem(e.code,reason,f'API HTTP {e.code}: {str(msg)[:1000]}',delay)
+        problem.errors=structured
+        raise problem from None
     except (OSError,ValueError) as e:
         raise Problem('No se pudo completar la conexión; comprueba red y configuración.') from None
 
@@ -238,48 +246,70 @@ def strings(v,lo,hi,n,label):
     return out
 
 def validate_plan(c,p):
-    if not isinstance(p,dict):raise Problem('Borrador no válido.')
-    if c.get('monthly_cap') is None:raise Problem('Configura monthly_cap del cliente primero.')
-    monthly=money(p.get('monthly_budget'),'Presupuesto mensual')
-    if monthly>money(c['monthly_cap'],'Techo mensual'):raise Problem('Presupuesto supera el techo configurado.')
-    bid=money(p.get('max_cpc'),'CPC máximo')
-    daily=(monthly/Decimal('30.4')).quantize(Decimal('.01'),rounding=ROUND_DOWN)
-    if daily<Decimal('.01') or bid>daily:raise Problem('CPC debe ser inferior o igual al presupuesto diario.')
+    plan,problems=check_plan(c,p)
+    if problems:raise Problem(problems[0]['message'])
+    return plan
+
+def _own_url(c,value,label):
+    url=txt(value,500,label)
+    u=urllib.parse.urlsplit(url);domain=c['domain'].removeprefix('www.')
+    if u.scheme!='https' or u.hostname not in {domain,'www.'+domain} or u.username or u.password or u.port or u.query or u.fragment:
+        raise Problem(label+' HTTPS del dominio autorizado, sin parámetros ni fragmentos.')
+    return url
+
+def check_plan(c,p):
+    """(normalized plan, problems by field). One validator for previews and drafts.
+
+    `owner` says who can solve a problem: the plan's author, or the operator in the
+    client settings. The plan is only complete when there are no problems.
+    """
+    problems=[]
+    def step(field,fn,owner='plan'):
+        try:return fn()
+        except Problem as ex:problems.append({'field':field,'message':str(ex),'owner':owner})
+    def fail(message):raise Problem(message)
+    if not isinstance(p,dict):return None,[{'field':'plan','message':'Borrador no válido.','owner':'plan'}]
+    cap=step('monthly_cap',lambda:money(c['monthly_cap'],'Techo mensual') if c.get('monthly_cap') is not None else fail('Configura monthly_cap del cliente primero.'),'operator')
+    monthly=step('monthly_budget',lambda:money(p.get('monthly_budget'),'Presupuesto mensual'))
+    if monthly and cap and monthly>cap:step('monthly_budget',lambda:fail('Presupuesto supera el techo configurado.'))
+    bid=step('max_cpc',lambda:money(p.get('max_cpc'),'CPC máximo'))
+    daily=(monthly/Decimal('30.4')).quantize(Decimal('.01'),rounding=ROUND_DOWN) if monthly else None
+    if monthly and bid and (daily<Decimal('.01') or bid>daily):step('max_cpc',lambda:fail('CPC debe ser inferior o igual al presupuesto diario.'))
     geo=p.get('geo_ids')
     approved={str(x) for x in c.get('geo_ids',[])}
     if not isinstance(geo,list) or not geo or len(geo)>20 or any(not re.fullmatch(r'\d+',str(x)) or str(x) not in approved for x in geo):
-        raise Problem('Selecciona IDs geográficos verificados y autorizados en clients.local.json.')
-    url=txt(p.get('landing'),500,'Landing')
-    u=urllib.parse.urlsplit(url)
-    domain=c['domain'].removeprefix('www.')
-    if u.scheme!='https' or u.hostname not in {domain,'www.'+domain} or u.username or u.password or u.port or u.query or u.fragment:
-        raise Problem('Landing HTTPS del dominio autorizado, sin parámetros ni fragmentos.')
+        step('geo_ids',lambda:fail('Selecciona IDs geográficos verificados y autorizados en clients.local.json.'),'plan' if approved else 'operator');geo=[]
+    url=step('landing',lambda:_own_url(c,p.get('landing'),'Landing'))
     groups=p.get('groups')
-    if not isinstance(groups,list) or not 1<=len(groups)<=8:raise Problem('Añade entre 1 y 8 grupos.')
-    normalized=[]
-    for g in groups:
-        if not isinstance(g,dict):raise Problem('Grupo inválido.')
-        kws=g.get('keywords')
+    if not isinstance(groups,list) or not 1<=len(groups)<=8:
+        step('groups',lambda:fail('Añade entre 1 y 8 grupos.'));groups=[]
+    def keywords(kws):
         if not isinstance(kws,list) or not 1<=len(kws)<=40:raise Problem('De 1 a 40 keywords por grupo.')
         k=[]
         for item in kws:
             if not isinstance(item,dict) or item.get('match') not in ('EXACT','PHRASE'):raise Problem('Solo EXACT y PHRASE.')
             k.append({'text':txt(item.get('text'),80,'Keyword'),'match':item['match']})
         if len({(i['text'].casefold(),i['match']) for i in k})!=len(k):raise Problem('Keywords duplicadas.')
-        item={'name':txt(g.get('name'),100,'Grupo'),'keywords':k,'headlines':strings(g.get('headlines'),3,15,30,'Titulares'),'descriptions':strings(g.get('descriptions'),2,4,90,'Descripciones')}
-        if 'landing' in g:
-            group_url=txt(g['landing'],500,'Landing de grupo')
-            parsed=urllib.parse.urlsplit(group_url)
-            if parsed.scheme!='https' or parsed.hostname not in {domain,'www.'+domain} or parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
-                raise Problem('Landing de grupo HTTPS del dominio autorizado, sin parámetros ni fragmentos.')
-            item['landing']=group_url
+        return k
+    normalized=[]
+    for n,g in enumerate(groups):
+        at='groups['+str(n)+']'
+        if not isinstance(g,dict):
+            step(at,lambda:fail('Grupo inválido.'));continue
+        k=step(at+'.keywords',lambda:keywords(g.get('keywords')))
+        item={'name':step(at+'.name',lambda:txt(g.get('name'),100,'Grupo')),'keywords':k or [],
+              'headlines':step(at+'.headlines',lambda:strings(g.get('headlines'),3,15,30,'Titulares')) or [],
+              'descriptions':step(at+'.descriptions',lambda:strings(g.get('descriptions'),2,4,90,'Descripciones')) or []}
+        if 'landing' in g:item['landing']=step(at+'.landing',lambda:_own_url(c,g['landing'],'Landing de grupo'))
         normalized.append(item)
-    if len({x['name'].casefold() for x in normalized})!=len(normalized):raise Problem('Grupos duplicados.')
-    negatives=strings(p.get('negatives',[]),0,100,80,'Negativas')
+    names=[x['name'].casefold() for x in normalized if x['name']]
+    if len(set(names))!=len(names):step('groups',lambda:fail('Grupos duplicados.'))
+    negatives=step('negatives',lambda:strings(p.get('negatives',[]),0,100,80,'Negativas')) or []
     from altamira.ads.keyword_guard import blocks
     if any(blocks({'text':negative,'matchType':'PHRASE'},{'text':kw['text'],'matchType':kw['match']}) for negative in negatives for group in normalized for kw in group['keywords']):
-        raise Problem('Conflicto léxico entre negativa y keyword positiva del borrador.')
-    return {'name':txt(p.get('name'),100,'Campaña'),'monthly_budget':str(monthly),'daily_budget':str(daily),'max_cpc':str(bid),'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':negatives,'groups':normalized}
+        step('negatives',lambda:fail('Conflicto léxico entre negativa y keyword positiva del borrador.'))
+    name=step('name',lambda:txt(p.get('name'),100,'Campaña'))
+    return {'name':name,'monthly_budget':str(monthly) if monthly else None,'daily_budget':str(daily) if monthly else None,'max_cpc':str(bid) if bid else None,'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':negatives,'groups':normalized},problems
 
 def operations(c,p):
     p=validate_plan(c,p); base='customers/'+customer(c); budget=base+'/campaignBudgets/-1'; campaign=base+'/campaigns/-2'
@@ -296,10 +326,15 @@ def operations(c,p):
         ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[g.get('landing',p['landing'])],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
     return ops
 
-def validate_remote(c,p):
-    return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':True})
+def _with_exemption(c,p,exemption):
+    """Fields per operation from policy.authorized; the transport checks the permit."""
+    from altamira.ads import policy
+    return policy.attach(operations(c,p),exemption) if exemption else operations(c,p)
 
-def apply_remote(c,p):
+def validate_remote(c,p,exemption=None):
+    return ads(c,'mutate',{'mutateOperations':_with_exemption(c,p,exemption),'partialFailure':False,'validateOnly':True})
+
+def apply_remote(c,p,exemption=None):
     if env('ALLOW_ADS_WRITE').lower()!='true':raise Problem('Escritura desactivada: ALLOW_ADS_WRITE=false.')
     a=report(c,'account')
     if not a or a[0].get('customer',{}).get('currencyCode')!='EUR':raise Problem('La cuenta debe estar en EUR.')
@@ -307,8 +342,8 @@ def apply_remote(c,p):
     inv=report(c,'inventory')
     if len(inv)>=500:raise Problem('Inventario demasiado grande; revisión manual necesaria.')
     if any(x.get('campaign',{}).get('name','').casefold()==p['name'].casefold() for x in inv):raise Problem('Campaña con el mismo nombre ya existe.')
-    validate_remote(c,p)
-    return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':False})
+    validate_remote(c,p,exemption) if exemption else validate_remote(c,p)
+    return ads(c,'mutate',{'mutateOperations':_with_exemption(c,p,exemption),'partialFailure':False,'validateOnly':False})
 
 # Texto máximo aceptado en una importación de estudio (Semrush, Search Console,
 # exports de Excel). El tope real de análisis son las 3.000 filas de parse_research:

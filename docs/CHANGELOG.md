@@ -4,6 +4,30 @@ Lo más reciente va primero. A partir de «Estado de desarrollo y traspaso» se
 conserva el ROADMAP anterior sin cambios: sus pendientes y nombres de rama son de
 su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
 
+## 27 de diciembre de 2026 — cierre de los pilotos
+
+- **Políticas de Google Ads (fase A):** los rechazos se guardan como datos, ligados a la
+  revisión y a la operación exacta del borrador. La tarjeta muestra cada infracción,
+  una auditoría de cumplimiento y, si procede, la solicitud de exención. Ver
+  [SECURITY_POLICY](SECURITY_POLICY.md#exenciones-de-política).
+- **Un solo generador de campañas (fase B):** diseñar y guardar usan la misma
+  estructura y el mismo validador. Diseñar muestra una vista previa; «guárdala»
+  persiste exactamente esa pieza, sin volver a llamar al modelo; validar actúa sobre
+  el borrador guardado. Un cambio posterior crea una revisión.
+- **Tareas con estado (fase C):** la petición, la evidencia y cada parte aceptada
+  sobreviven a truncamientos, errores del proveedor y reinicios. «Continúa» genera
+  solo lo que falta. Un diagnóstico ya no sustituye a la campaña pedida. Ver
+  [EVIDENCE_FLOW](EVIDENCE_FLOW.md#tareas-y-entregables).
+- **Investigación según la petición (fase D):** el motor elige qué apartados del estudio
+  leer (fases, tareas, competidores, decisiones…) y los cita con versión y fecha, sin
+  esperar a que el modelo los pida. Si un apartado no existe, lo dice.
+- **Contexto más corto (fase E):** las instrucciones del asistente se envían por grupo
+  de herramientas y cada fase ofrece solo las que necesita. En la cuenta sintética, las
+  instrucciones bajan entre un 31 % y un 51 %; el diseño de una campaña pasa de unos
+  66 000 a 18 000 caracteres por llamada.
+- **Borradores equivalentes (fase E):** si ya hay uno pendiente muy parecido, el
+  asistente ofrece revisarlo antes de crear otro.
+
 ## 27 de diciembre de 2026 — contrato de producto y archivo de investigaciones
 
 Requisitos: P0, P1, F03, H-04, H-06, NFR-05, NFR-06, NFR-07, NFR-09 y NFR-12.
