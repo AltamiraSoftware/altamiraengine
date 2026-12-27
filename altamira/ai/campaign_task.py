@@ -63,7 +63,7 @@ def command(text, task, previous):
 
 def _brief(request, planned):
     """The part of the evidence a campaign needs, complete sources only, most useful first."""
-    order = ('research', 'research_archive', 'documents', 'ads_config', 'ads_negatives', 'measurement', 'seo')
+    order = ('research', 'research_sections', 'documents', 'ads_config', 'ads_negatives', 'measurement', 'seo')
     chosen, omitted = {}, []
     packet = planned.packet()
     for kind in order:

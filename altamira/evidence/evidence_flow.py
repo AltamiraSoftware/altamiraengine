@@ -17,6 +17,7 @@ from altamira.evidence import integrated_audit as integrated
 from altamira.ads import keyword_guard as kg
 from altamira.measurement import measurement_reporting as reporting
 from altamira.ads import optimization as o
+from altamira.evidence import research_sections
 from altamira.evidence.context_service import ContextService, sanitize
 
 CONFIG = ('groups', 'ads', 'keyword_config', 'negatives', 'shared_negatives', 'locations', 'goal_config', 'goals')
@@ -397,6 +398,11 @@ class Collector:
             if item['conflicts_unresolved']:
                 pending.append('Estudio «' + item['title'] + '»: ' + str(item['conflicts_unresolved']) + ' datos contradictorios sin decisión del operador.')
         self._add('research_archive', 'OK', scope={'client': self.c['id']}, rows=found['total'], pending=pending, data=found['items'], note=found['note'])
+        # Which sections to read is an engine decision, not an optional tool call.
+        chosen, trace = research_sections.collect(self.ctx, self.text, self.goal, focus=_words(*self.c.get('services', []), *[t.get('name') for t in self.targets]), record=self.record)
+        self.trace += trace
+        if chosen:
+            self._add('research_sections', chosen['status'], scope={'client': self.c['id']}, rows=chosen['rows'], coverage=chosen['coverage'], pending=chosen['pending'], data=chosen['data'], note=chosen['note'])
 
     def research(self):
         rows, modified = self.ctx._research()
@@ -569,6 +575,8 @@ def summary(flow):
             for d in data:
                 lines.append('Investigación archivada «' + d['title'] + '» v' + str(d['version']) + (', datos del ' + d['obtained_at'] if d['obtained_at'] else ', sin fecha de datos')
                              + ': ' + ', '.join(str(n) + ' ' + k for k, n in list(d['entities'].items())[:6]) + '.')
+        elif kind == 'research_sections' and data:
+            lines.append(research_sections.line(s))
         elif kind == 'documents' and data:
             for ident in dict.fromkeys(d['id'] for d in data):
                 own = [d for d in data if d['id'] == ident]
