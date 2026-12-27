@@ -83,6 +83,22 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.names(r,'not_in_study'),['formacion barata'])
         self.assertEqual([x['term'] for x in r['converting_terms_not_bought']],['busqueda-privada'])
 
+    def test_explicit_seo_and_excluded_channels_are_not_paid_opportunities(self):
+        self.save('Keyword,Intent,Canal recomendado\nsolo seo,Commercial,SEO\nmixta,Commercial,SEO+ADS\nsolo ads,Commercial,ADS\nno usar,Commercial,No priorizar\npendiente,Commercial,\n')
+        r=ra.compare(C,30)
+        self.assertEqual(set(self.names(r,'opportunities')),{'mixta','solo ads','pendiente'})
+        self.assertEqual(r['opportunity_channels'],{'ADS':1,'SEO+ADS':1,'UNKNOWN':1})
+
+    def test_missing_metric_rows_are_unknown_and_explicit_zero_survives(self):
+        r=ra.compare(C,30)
+        paused=r['paused'][0]
+        self.assertIsNone(paused['clicks'])
+        self.assertIsNone(paused['conversions'])
+        self.assertEqual(paused['metric_rows_observed'],0)
+        view=ra.model_view(r)
+        self.assertEqual(view['spend_without_conversions'][0]['conversions'],0)
+        self.assertEqual(r['coverage']['negative_entries'],1)
+
     def test_other_currency_is_not_compared(self):
         self.save(STUDY.replace('CPC (EUR)','CPC (USD)'))
         r=ra.compare(C,30)
@@ -136,6 +152,13 @@ class StudyTests(unittest.TestCase):
         text='\n'.join(ra.report(ra.brief(ra.compare(C,30))))
         self.assertIn('Oportunidades sin comprar: 2 (coaching de vida, coaching madrid precio)',text)
         self.assertIn('Estudio de palabras clave',integrated.report({'errors':{},'study':ra.brief(ra.compare(C,30))}))
+
+
+class BasicReportTests(unittest.TestCase):
+    def test_basic_keyword_report_excludes_negative_criteria(self):
+        with patch.object(e,'query',return_value=[]) as query:
+            e.report(C,'keywords',30)
+        self.assertIn('ad_group_criterion.negative = FALSE',query.call_args.args[1])
 
 
 if __name__=='__main__':unittest.main()

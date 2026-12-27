@@ -30,6 +30,15 @@ def intent(text):
         if re.search(pattern,norm) or code in codes:return level
     return None
 
+def recommended_channel(value):
+    """Explicit study recommendation; unknown is not an Ads approval."""
+    norm=kg.accentless(value or '')
+    if re.search(r'\b(?:no priorizar|no usar|descartar|excluir)\b',norm):return 'EXCLUDED'
+    seo=bool(re.search(r'\b(?:seo|organico|organic)\b',norm))
+    ads=bool(re.search(r'\b(?:ads|sem|ppc|paid|pago)\b',norm))
+    return 'SEO+ADS' if seo and ads else 'SEO' if seo else 'ADS' if ads else 'UNKNOWN'
+
+
 def study(c):
     path=e.ROOT/'research'/(c['id']+'.csv')
     if not path.is_file():raise e.Problem('No hay estudio importado. Sube el CSV de Semrush en Investigación o en el chat.')
@@ -44,6 +53,7 @@ def study(c):
                   'study_cpc_currency':currency[1] if currency else None,'kd':number(row['kd']),
                   'intent':row['intent'][:40],'intent_level':intent(row['intent']),'landing':row['landing'][:300],
                   'cluster':row['cluster'][:80],'decision':row['decision'][:80],'priority':row['priority'][:20],
+                  'recommended_channel':recommended_channel(row['channel']),
                   'excluded':bool(EXCLUDED.search(kg.accentless(row['decision'])))}
     if not out:raise e.Problem('El estudio no tiene una columna de palabras clave reconocible.')
     return out
@@ -54,7 +64,7 @@ def _add(total,row):
         total[key]=total.get(key,0)+float(m.get(field,0) or 0)/scale
 
 def _tidy(m):
-    if not m:return {'impressions':0,'clicks':0,'cost':0,'conversions':0,'cpc':None,'cpa':None}
+    if not m:return dict.fromkeys(('impressions','clicks','cost','conversions','cpc','cpa'))
     return {'impressions':int(m['impressions']),'clicks':int(m['clicks']),'cost':round(m['cost'],2),'conversions':round(m['conversions'],2),
             'cpc':round(m['cost']/m['clicks'],2) if m['clicks'] else None,'cpa':round(m['cost']/m['conversions'],2) if m['conversions'] else None}
 
@@ -104,13 +114,14 @@ def compare(c,days=30):
                 m=metrics.get(p['resource'])
                 if m:
                     for k,v in m.items():total[k]=total.get(k,0)+v
-            matched.append({**s,**_tidy(total),'state':'ACTIVE' if any(p['active'] for p in exact) else 'PAUSED',
+            observed=sum(p['resource'] in metrics for p in exact)
+            matched.append({**s,**_tidy(total if observed==len(exact) else {}),'metric_rows_observed':observed,'metric_placements':len(exact),'state':'ACTIVE' if any(p['active'] for p in exact) else 'PAUSED',
                             'placements':[{k:p[k] for k in ('campaign','campaign_id','ad_group','ad_group_id','match','active')} for p in exact[:5]]})
         # A negative matters only where the keyword is bought or covered.
         where=[p for p in exact+wide if any(cid in ('*',p['campaign_id']) and gid in (None,p['ad_group_id']) for cid,gid,n in stops)]
         if where and not s['excluded']:
             blocked.append({**s,'negatives':sorted({n['text'] for cid,gid,n in stops})[:5],'campaigns':sorted({p['campaign'] or p['campaign_id'] for p in where})[:5]})
-        if not exact and not s['excluded'] and s['intent_level'] not in (0,1):
+        if not exact and not s['excluded'] and s['recommended_channel'] not in ('SEO','EXCLUDED') and s['intent_level'] not in (0,1):
             opportunities.append({**s,'covered_by':sorted({p['text'] for p in wide})[:3]})
 
     minimum=o.profile(c)['min_clicks']
@@ -119,11 +130,11 @@ def compare(c,days=30):
     active=[m for m in matched if m['state']=='ACTIVE']
     lists={
         'opportunities':opportunities,
-        'spend_without_conversions':sorted((m for m in matched if m['clicks']>=minimum and not m['conversions']),key=lambda m:-m['cost']),
+        'spend_without_conversions':sorted((m for m in matched if m['clicks'] is not None and m['clicks']>=minimum and m['conversions']==0),key=lambda m:-m['cost']),
         # Different or unknown currencies are never compared.
-        'cpc_above_study':sorted(({**m,'ratio':round(m['cpc']/m['study_cpc'],2)} for m in matched if m['clicks']>=10 and m['study_cpc'] and currency
+        'cpc_above_study':sorted(({**m,'ratio':round(m['cpc']/m['study_cpc'],2)} for m in matched if m['clicks'] is not None and m['clicks']>=10 and m['cpc'] is not None and m['study_cpc'] and currency
                                   and m['study_cpc_currency']==currency and m['cpc']>m['study_cpc']*1.5),key=lambda m:-m['cost']),
-        'against_study':sorted((m for m in active if m['excluded'] or m['intent_level'] in (0,1)),key=lambda m:-m['cost']),
+        'against_study':sorted((m for m in active if m['excluded'] or m['recommended_channel'] in ('SEO','EXCLUDED') or m['intent_level'] in (0,1)),key=lambda m:-(m['cost'] or 0)),
         'blocked_by_negatives':sorted(blocked,key=lambda s:-(s['volume'] or 0)),
         'paused':sorted((m for m in matched if m['state']=='PAUSED' and not m['excluded']),key=rank),
         'performing':sorted((m for m in matched if m['conversions']),key=lambda m:-m['conversions']),
@@ -144,9 +155,13 @@ def compare(c,days=30):
     return {'days':days,'currency':currency,'study_currency':study_currency,
             'counts':{'study':len(rows),'bought':len(matched),'active':len(active),'ads_keywords':len(positives),**{k:len(v) for k,v in lists.items()}},
             'errors':errors,'partial_sources':partial,'complete':not errors and not partial,
+            'opportunity_channels':{k:sum(s['recommended_channel']==k for s in opportunities) for k in ('ADS','SEO+ADS','UNKNOWN')},
+            'coverage':{'keyword_config_rows':len(config),'keyword_performance_rows':len(performance),'term_performance_rows':len(terms),'negative_entries':len(negatives),'matched_with_complete_metrics':sum(m['metric_rows_observed']==m['metric_placements'] for m in matched)},
             **{k:v[:LIMIT] for k,v in lists.items()},
             'note':('Volumen, dificultad y CPC del estudio son estimaciones de terceros; coste, clics y conversiones son de Google Ads. '
-                    'La coincidencia es por texto (sin tildes), no simula la concordancia de Google. Que una palabra no aparezca en el estudio no significa que no sirva.'
+                    'La coincidencia es por texto (sin tildes), no simula la concordancia de Google. Que una palabra no aparezca en el estudio no significa que no sirva. '
+                    'ads_keywords cuenta criterios positivos; bought cuenta términos del estudio con coincidencia. Oportunidades excluye SEO explícito y no priorizar; UNKNOWN requiere revisión. '
+                    'Las negativas se consultan en este contraste; blocked_by_negatives solo comprueba colocaciones compradas o cubiertas. Ausencia de métricas para una colocación es desconocida, no cero.'
                     +('' if study_currency==[currency] else ' CPC no comparado: la moneda del estudio no consta o no coincide con la cuenta.'))}
 
 LABELS={'opportunities':'Oportunidades sin comprar','spend_without_conversions':'Gasto sin conversiones','cpc_above_study':'CPC muy por encima del estudio',
@@ -174,7 +189,7 @@ def model_view(result):
     # Leave room for every list inside the tool result limit.
     for key,value in out.items():
         if isinstance(value,list) and value and isinstance(value[0],dict):
-            out[key]=[{k:v for k,v in row.items() if v not in (None,'',[],False) and k not in ('intent_level','landing','placements')}
+            out[key]=[{k:v for k,v in row.items() if v is not None and v != '' and v != [] and k not in ('intent_level','landing','placements')}
                       |({'placements':row['placements'][:2]} if row.get('placements') else {}) for row in value[:8]]
     while len(json.dumps(out,ensure_ascii=False))>10000:
         longest=max((k for k,v in out.items() if isinstance(v,list)),key=lambda k:len(json.dumps(out[k])))

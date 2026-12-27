@@ -169,7 +169,7 @@ def report(c,kind,days=30):
     metrics='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions'
     specs={
       'campaigns':f'SELECT campaign.id, campaign.name, campaign.status, {metrics} FROM campaign WHERE {where} AND campaign.status != REMOVED ORDER BY metrics.cost_micros DESC LIMIT 200',
-      'keywords':f'SELECT campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, {metrics} FROM keyword_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 200',
+      'keywords':f'SELECT campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, {metrics} FROM keyword_view WHERE {where} AND ad_group_criterion.negative = FALSE ORDER BY metrics.cost_micros DESC LIMIT 200',
       'terms':f'SELECT campaign.name, ad_group.name, search_term_view.search_term, {metrics} FROM search_term_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 100',
       'conversions':'SELECT conversion_action.id, conversion_action.resource_name, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal, conversion_action.category, conversion_action.origin, conversion_action.type, conversion_action.owner_customer FROM conversion_action LIMIT 100',
       'account':'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1',
