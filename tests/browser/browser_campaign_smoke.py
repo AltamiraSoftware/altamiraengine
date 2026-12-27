@@ -46,6 +46,7 @@ def main():
             expect(cut).to_contain_text('Diseño sin terminar')
             expect(cut).not_to_contain_text('Análisis parcial')
             page.reload()                                   # the pending design survives the page
+            expect(page.locator('.message.bot:not(.pending)')).to_have_count(1)     # history loaded, before counting again
             expect(strip).to_contain_text('Search Infantil Madrid')
             done = press('Continuar', F.compose(F.ads()))
             expect(done).to_contain_text('Pide tu primera sesión')

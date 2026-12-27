@@ -47,13 +47,16 @@ No hay ninguna capacidad en `live_write_verified`.
 | F03 Biblioteca de investigación | `synthetic_tested` | `evidence/research_archive.py`, `static/research.js` | PDF en Windows: se guarda el original sin leer su texto |
 | F04 Auditoría de Ads | `synthetic_tested` | `ads/`, `evidence/evidence_flow.py` | Contrato común de hallazgos (`planned`) |
 | F04 Cambios en Search | `synthetic_tested` | `ads/optimization.py`, `ads/*_actions.py` | Piloto real |
+| F04 Diseño de campañas Search | `synthetic_tested`. El operador documentó en su piloto el diseño y un `validateOnly` correcto con exenciones, con la versión anterior | `ads/campaign_builder.py`, `ads/sem_candidates.py`, `evidence/campaign_brief.py` | Repetirlo con esta versión |
+| F04 Objetivo de conversión de la campaña | `synthetic_tested` | `measurement/conversion_contract.py` | Lectura real; certificar las acciones de solicitud |
+| F04 Comprobación tras crear y elegibilidad | `synthetic_tested` | `ads/campaign_verification.py` | Primera creación real en pausa |
 | F04 PMax, Display y vídeo | Lectura de inventario `implemented` | `ads/inventory_audit.py` | Edición fuera de alcance |
 | F05 GA4 | `synthetic_tested` | `measurement/` | Piloto fuera de Daniela |
 | F06 GTM | `synthetic_tested` | `measurement/measurement_workspace.py` | Preview y Tag Assistant son manuales |
 | F07 Search Console y SEO | `synthetic_tested` | `seo/` | Lectura real |
 | F08 Landings y CRO | `synthetic_tested` | `seo/cro_intelligence.py` | Lectura real |
 | F09 Auditoría integrada | `synthetic_tested` parcial | `evidence/integrated_audit.py`, `evidence/evidence_flow.py` | Cobertura obligatoria de todas las fuentes (`planned`, P2) |
-| F10 Propuestas | `synthetic_tested` | `ads/proposal_service.py` | Envoltura común (`planned`, P3) |
+| F10 Propuestas | `synthetic_tested` | `ads/proposal_service.py`, `ads/draft_store.py`, `ads/draft_match.py` | Envoltura común (`planned`, P3) |
 | F11 Ejecución y verificación | `synthetic_tested` | `web/app.py`, `core/runtime_control.py` | `PolicyEngine` único (`planned`, P3); piloto real |
 | F12 Seguimiento y aprendizaje | `synthetic_tested` | `evidence/learning.py`, `ops/scheduler.py` | Resultados comerciales reales |
 

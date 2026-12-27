@@ -66,11 +66,21 @@
     if (p.objective != null) html += section('Objetivo', value(p.objective));
     if (p.evaluation != null) html += section('Evaluación', value(p.evaluation));
     if (aa.length) html += section('Acciones propuestas','<ol>'+aa.map(a => '<li><strong>'+esc(actions[a.type] || a.type || 'Acción sin especificar')+'</strong>'+fields(a,['target','reason','name','cpc_eur','text','match','daily_eur','strategy','target_cpa','landing','headlines','descriptions','asset_type','asset_resource','description1','description2','header','values','price_type','price_qualifier','language_code','offerings','promotion_target','discount_percent','discount_eur','start_date','end_date'])+'</li>').join('')+'</ol>');
+    const lines = items => '<ul>'+list(items).map(x => '<li>'+esc(x)+'</li>').join('')+'</ul>';
+    // For a created campaign, what Google holds matters more than what was drafted.
+    if (object(result.verification) && list(facts.verification_lines).length) {
+      const v = result.verification, wrong = list(v.checks).filter(x => object(x) && x.ok !== true && !x.informative);
+      html += section('Comprobado en Google Ads'+(v.checked_at ? ' · '+when(v.checked_at) : ''),lines(facts.verification_lines));
+      if (wrong.length) html += table(['Elemento','Aprobado','En Google Ads'],wrong.map(x => [esc(x.item),value(x.expected),x.ok == null ? 'Sin comprobar'+(x.reason ? ': '+esc(x.reason) : '') : value(x.found)]));
+      const waiting = list(object(v.eligibility) ? v.eligibility.pending : []);
+      if (waiting.length) html += '<details class="evidence"><summary>Revisión de políticas: por resolver ('+esc(waiting.length)+')</summary>'+lines(waiting.map(x => x.item+' · '+({DISAPPROVED:'rechazado',PENDING_REVIEW:'en revisión',LIMITED:'aprobado con restricciones',ELIGIBILITY_UNKNOWN:'sin comprobar'}[x.state] || x.state)+(list(x.topics).length ? ' · '+x.topics.join(', ') : '')))+'</details>';
+      if (object(result.exemption) || object(v.eligibility) && v.eligibility.state !== 'ELIGIBLE') html += '<p class="muted">Crear la campaña o aceptar una exención no equivale a que Google apruebe los anuncios.</p>';
+    } else if (result.verification != null) html += section('Comprobación guardada',value(result.verification));
+    if (result.verification_error != null) html += '<p class="warning">'+esc(result.verification_error)+'</p>';
     if (r.kind === 'plans' || Array.isArray(p.groups)) {
       html += section('Configuración de campaña', fields(p,['name','monthly_budget','max_cpc','landing','geo_ids','negatives']));
-      html += list(p.groups).filter(object).map(g => section('Grupo: '+(g.name ?? 'Sin nombre'),fields(g,['landing','keywords','headlines','descriptions']))).join('');
+      html += list(p.groups).filter(object).map(g => section('Grupo: '+(g.name ?? 'Sin nombre'),fields({...g,keywords:list(g.keywords).map(k => object(k) ? k.text+' · '+({PHRASE:'frase',EXACT:'exacta',BROAD:'amplia'}[k.match] || k.match) : k)},['landing','keywords','headlines','descriptions']))).join('');
     }
-    const lines = items => '<ul>'+list(items).map(x => '<li>'+esc(x)+'</li>').join('')+'</ul>';
     if (list(facts.goal_lines).length) html += section('Objetivos de conversión',lines(facts.goal_lines));
     if (list(facts.keyword_lines).length) html += '<details class="evidence"><summary>Por qué estas keywords ('+esc(facts.keyword_lines.length)+')</summary>'+lines(facts.keyword_lines.map(x => x.replaceAll('**','')))+(list(facts.excluded_lines).length ? '<p class="muted">El resto del estudio</p>'+lines(facts.excluded_lines) : '')+'</details>';
     if (diff.length) html += section('Diferencias validadas',table(['Acción','Campaña / recurso','Antes','Después','Justificación'],diff.map(d => [esc(actions[d.action] || d.action),value(d.campaign)+(d.campaign_status != null ? ' · '+value(d.campaign_status) : '')+'<br>'+value(d.target),value(d.before),value(d.after),value(d.reason)+(list(d.warnings).length ? value(d.warnings) : '')])));
@@ -79,15 +89,6 @@
     if (object(result.policy)) html += '<p class="warning">Google rechaza '+esc(result.policy.violations)+' textos por política ('+esc(list(result.policy.policies).join('; '))+'); en '+esc(result.policy.exemptible)+' admite solicitar exención.</p>';
     if (object(result.exemption)) html += '<p class="warning">Esta campaña lleva una solicitud de exención autorizada. Aplicarla la envía a Google junto con la campaña pausada.</p>';
     if (result.message != null) html += section('Resultado registrado',value(result.message));
-    if (object(result.verification) && list(facts.verification_lines).length) {
-      const v = result.verification, wrong = list(v.checks).filter(x => object(x) && x.ok !== true && !x.informative);
-      html += section('Comprobado en Google Ads'+(v.checked_at ? ' · '+when(v.checked_at) : ''),lines(facts.verification_lines));
-      if (wrong.length) html += table(['Elemento','Aprobado','En Google Ads'],wrong.map(x => [esc(x.item),value(x.expected),x.ok == null ? 'Sin comprobar'+(x.reason ? ': '+esc(x.reason) : '') : value(x.found)]));
-      const waiting = list(object(v.eligibility) ? v.eligibility.pending : []);
-      if (waiting.length) html += '<details class="evidence"><summary>Revisión de políticas: '+esc(waiting.length)+' elementos por resolver</summary>'+lines(waiting.map(x => x.item+' · '+({DISAPPROVED:'rechazado',PENDING_REVIEW:'en revisión',LIMITED:'aprobado con restricciones',ELIGIBILITY_UNKNOWN:'sin comprobar'}[x.state] || x.state)+(list(x.topics).length ? ' · '+x.topics.join(', ') : '')))+'</details>';
-      if (object(result.exemption) || object(v.eligibility) && v.eligibility.state !== 'ELIGIBLE') html += '<p class="muted">Crear la campaña o aceptar una exención no equivale a que Google apruebe los anuncios.</p>';
-    } else if (result.verification != null) html += section('Comprobación guardada',value(result.verification));
-    if (result.verification_error != null) html += '<p class="warning">'+esc(result.verification_error)+'</p>';
     if (review) html += '<p class="warning">Requiere revisar el diff vigente y confirmarlo individualmente. No se ejecuta mediante autorización general del chat ni delegación de campaña.</p>';
     if (increase) html += '<p class="warning">Aumento de presupuesto: requiere consentimiento humano explícito y exacto tras revisar las diferencias. La validación no autoriza la ejecución.</p>';
     if (r.status === 'REVIEW_REQUIRED') html += '<p class="warning">El resultado requiere revisión. No se ha confirmado que todos los cambios estén aplicados correctamente; consulta las evidencias antes de actuar.</p>';

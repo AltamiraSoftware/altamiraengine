@@ -26,10 +26,40 @@ Una ruta, herramienta o acción de esa lista no puede desaparecer sin que falle
 | P1 Datos y JSON maestro | Hecha en esta rama, con pruebas sintéticas |
 | P2 Plan de evidencias y auditoría integral | Empezada: ver H-02 y H-03 en la matriz |
 | Cierre de los pilotos (fases A–E) | Hecho con cuentas y respuestas simuladas. Falta repetir los casos con el proveedor y la cuenta reales: ver [ACCEPTANCE_TESTS](ACCEPTANCE_TESTS.md#defectos-de-los-pilotos) |
+| Continuidad del piloto (siete fases) | Hecho en `feat/continuidad-piloto` con cuentas y respuestas simuladas. Falta el piloto real: ver [Versión candidata](#versión-candidata) |
 | P3 Propuestas y controles unificados | Empezada: diseño y borrador comparten generador y validador |
 | P4 Experiencia entre disciplinas | Pendiente, salvo la pantalla de investigaciones |
 | P5 Seguimiento y aprendizaje | Hay base en `evidence/learning.py`; falta el origen comercial real |
 | P6 Más integraciones | No empezar antes de P5 |
+
+## Versión candidata
+
+La rama `feat/continuidad-piloto` parte de `bf3a9e7`. Prepara el primer piloto real de
+crear una campaña en pausa, comprobarla y activarla después con supervisión.
+
+| Medida en local, Windows 11 | Resultado |
+|---|---|
+| Python | 735 pruebas en 68 archivos, correctas |
+| Node | 28 correctas |
+| Chromium | 12 recorridos correctos |
+
+Todo lo anterior usa fuentes simuladas. En esta rama no se ha consultado ni cambiado
+ninguna cuenta, y no se ha llamado a ningún proveedor de IA.
+
+Para el piloto real, por este orden y con el operador delante:
+
+1. Copia de seguridad y apertura de la base actual. Los cuatro borradores existentes
+   siguen siendo válidos; no llevan objetivo ni evidencia registrados y la tarjeta lo dice.
+2. Repetir la petición literal del piloto y «Guárdala como borrador…». Comprobar que no
+   se llama al proveedor al guardar y que el equivalente se muestra antes de duplicar.
+3. Validar el borrador. Los objetivos de conversión se releen en ese momento.
+4. Aplicar en pausa con la confirmación de la tarjeta y revisar la comprobación.
+5. Esperar la revisión de políticas y pulsar «Volver a comprobar». Solo entonces
+   preparar la activación, que es otra propuesta.
+
+Decisiones que dependen del operador: certificar qué acciones de Ads son solicitudes
+reales. Sin ese paso, la campaña hereda los objetivos de la cuenta y la activación y las
+pujas automáticas quedan bloqueadas.
 
 ## Plan sin pérdida
 
@@ -47,6 +77,13 @@ llama. Ningún paso borra datos ni tablas.
 | P4 y P5 | Navegación entre oportunidad, evidencia, propuesta y seguimiento | Pantallas y rutas actuales | Ocultar los enlaces nuevos |
 
 ## Limitaciones conocidas
+
+- La interpretación de frases ambiguas usa una llamada al modelo; esa parte no se ha
+  probado con un modelo real. Las órdenes habituales no la necesitan.
+- El comprobador del texto del modelo solo detecta contradicciones directas (estado de
+  una campaña, anuncios generados, medición leída, alcance del estudio).
+- Relacionar una keyword con un servicio se hace por palabras comunes. Si hay empate, el
+  servicio queda «sin confirmar».
 
 - Ninguna escritura real está verificada con ningún cliente.
 - El generador de campañas no se ha probado con un modelo real: las pruebas usan

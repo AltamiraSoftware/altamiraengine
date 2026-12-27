@@ -84,7 +84,7 @@ function renderProposals(host,items,cid,mine,reload){
    // Read the exact target back before presenting a successful local transition.
    await api('/api/proposals/get?'+new URLSearchParams({client:cid,id:rec.id,kind:rec.kind}));
    if(mine!==seq||cid!==current)return;
-   if(action!=='validate'&&host.id==='chatApprovals'&&$('#proposal-status')?.value==='PENDING'&&!['DRAFT','VALIDATED','VALIDATING','REVIEW_REQUIRED'].includes(done.status))$('#proposal-status').value='';
+   if(action!=='validate'&&host.id==='chatApprovals'&&$('#proposal-status')?.value==='PENDING'&&!['DRAFT','VALIDATED','VALIDATING','CREATED_PAUSED','REVIEW_REQUIRED'].includes(done.status))$('#proposal-status').value='';
    count();notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+AltamiraView.stateName(done.status));await reload();
   }catch(e){
    if(mine!==seq||cid!==current)return;

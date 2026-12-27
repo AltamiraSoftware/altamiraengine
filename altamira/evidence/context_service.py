@@ -23,7 +23,7 @@ DATASETS = (
 )
 RESEARCH_FIELDS = ('keyword', 'volume', 'cpc', 'kd', 'intent', 'landing',
                    'cluster', 'decision', 'priority', 'channel', 'source', 'date')
-PENDING = ('DRAFT', 'VALIDATED', 'VALIDATING', 'REVIEW_REQUIRED')
+PENDING = ('DRAFT', 'VALIDATED', 'VALIDATING', 'CREATED_PAUSED', 'REVIEW_REQUIRED')
 _SECRET = ('password', 'passwd', 'secret', 'token', 'credential', 'apikey',
            'authorization', 'cookie', 'privatekey', 'clientsecret',
            'termperformance', 'searchtermview', 'searchterm', 'patient',

@@ -95,6 +95,14 @@ def _micros(value):
     return str(int(Decimal(str(value)) * 1000000))
 
 
+def _money(micros):
+    """Account currency, exact: 2960000 -> 2,96."""
+    try:
+        return format((Decimal(str(micros)) / 1000000).normalize(), 'f').replace('.', ',')
+    except ArithmeticError:
+        return 'no informado'
+
+
 def _same(text):
     return ' '.join(str(text).split()).casefold()
 
@@ -116,7 +124,7 @@ def configuration(c, plan, target, rows, failed, goals):
     add('Nombre', 'campaign', plan['name'], lambda: camp.get('name'))
     add('Estado', 'campaign', 'PAUSED', lambda: camp.get('status'))
     add('Tipo y puja', 'campaign', 'SEARCH · MANUAL_CPC', lambda: str(camp.get('advertisingChannelType')) + ' · ' + str(camp.get('biddingStrategyType')))
-    add('Presupuesto diario', 'campaign', _micros(plan['daily_budget']) + ' micros, propio', lambda: str(budget.get('amountMicros')) + ' micros, ' + ('compartido' if budget.get('explicitlyShared') else 'propio'))
+    add('Presupuesto diario', 'campaign', _money(_micros(plan['daily_budget'])) + ', propio', lambda: _money(budget.get('amountMicros')) + ', ' + ('compartido' if budget.get('explicitlyShared') else 'propio'))
     net = camp.get('networkSettings') or {}
     add('Redes', 'campaign', ['Google'], lambda: [label for key, label in (('targetGoogleSearch', 'Google'), ('targetSearchNetwork', 'Partners de búsqueda'), ('targetPartnerSearchNetwork', 'Partners'), ('targetContentNetwork', 'Display')) if net.get(key)])
     add('Alcance geográfico', 'campaign', 'PRESENCE', lambda: (camp.get('geoTargetTypeSetting') or {}).get('positiveGeoTargetType'))
@@ -124,8 +132,8 @@ def configuration(c, plan, target, rows, failed, goals):
     add('Ubicaciones', 'criteria', sorted('geoTargetConstants/' + str(g) for g in plan['geo_ids']),
         lambda: sorted((x.get('location') or {}).get('geoTargetConstant') or str(x.get('type')) for x in criteria if x.get('type') != 'KEYWORD' and not x.get('negative')))
     add('Negativas', 'criteria', sorted(_same(n) for n in plan['negatives']), lambda: sorted(_same(x['keyword'].get('text')) for x in criteria if x.get('type') == 'KEYWORD' and x.get('negative')))
-    add('Grupos', 'groups', sorted([g['name'], 'ENABLED', _micros(plan['max_cpc'])] for g in plan['groups']),
-        lambda: sorted([str(r['adGroup'].get('name')), str(r['adGroup'].get('status')), str(r['adGroup'].get('cpcBidMicros'))] for r in rows['groups']))
+    add('Grupos', 'groups', sorted([g['name'], 'ENABLED', 'CPC ' + _money(_micros(plan['max_cpc']))] for g in plan['groups']),
+        lambda: sorted([str(r['adGroup'].get('name')), str(r['adGroup'].get('status')), 'CPC ' + _money(r['adGroup'].get('cpcBidMicros'))] for r in rows['groups']))
     add('Keywords', 'keywords', sorted([g['name'], _same(k['text']), k['match']] for g in plan['groups'] for k in g['keywords']),
         lambda: sorted([r['adGroup'].get('name'), _same(r['adGroupCriterion']['keyword'].get('text')), r['adGroupCriterion']['keyword'].get('matchType')] for r in rows['keywords'] if not r['adGroupCriterion'].get('negative') and r['adGroupCriterion'].get('status') == 'ENABLED'))
     texts = lambda ad, key: sorted(str(x.get('text')) for x in (ad.get('responsiveSearchAd') or {}).get(key) or [])
@@ -182,7 +190,7 @@ def describe(found):
         return []
     out = ['Configuración: ' + ('distinta de la aprobada en ' + ', '.join(found['different']) if found['different'] else 'sin comprobar del todo (' + ', '.join(found['unread']) + ')' if found['unread'] else 'coincide con el borrador aprobado')]
     seen, state = found['eligibility'], found['eligibility']['state']
-    count = lambda kind: ', '.join(str(n) + ' ' + LABELS[s] for s, n in sorted(seen[kind].items(), key=lambda p: STATES.index(p[0]))) or 'sin datos'
+    count = lambda kind: ', '.join(LABELS[s] + ' ' + str(n) for s, n in sorted(seen[kind].items(), key=lambda p: STATES.index(p[0]))) or 'sin datos'
     out.append('Revisión de políticas: ' + {'ELIGIBLE': 'todo aprobado', 'LIMITED': 'aprobado con restricciones', 'PENDING_REVIEW': 'pendiente en Google', 'DISAPPROVED': 'hay elementos rechazados', 'ELIGIBILITY_UNKNOWN': 'sin comprobar'}[state] + ' · anuncios: ' + count('ads') + ' · keywords: ' + count('keywords'))
     if found['campaign_status']:
         out.append('Estado de la campaña: ' + {'PAUSED': 'en pausa', 'ENABLED': 'activa', 'REMOVED': 'eliminada'}.get(found['campaign_status'], str(found['campaign_status'])))

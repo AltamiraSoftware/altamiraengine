@@ -4,6 +4,31 @@ Lo más reciente va primero. A partir de «Estado de desarrollo y traspaso» se
 conserva el ROADMAP anterior sin cambios: sus pendientes y nombres de rama son de
 su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
 
+## 27 de diciembre de 2026 — continuidad del piloto
+
+- **Intención (fase 1):** «Guárdala como borrador…» guarda el diseño ya mostrado sin
+  llamar al proveedor. Las órdenes claras se resuelven en el motor; las ambiguas se
+  clasifican una vez y el motor las contrasta con las palabras del operador. Una negación
+  o una condición nunca autoriza.
+- **Un solo guardado (fase 2):** cada propuesta se compara en la misma transacción que la
+  guarda y se clasifica como idéntica, equivalente, variante, revisión o nueva. Una
+  equivalente se enseña antes de crear otra, también desde los formularios.
+- **Evidencia y keywords (fase 3):** cada fuente tiene su propio límite, se resume antes
+  de omitirse y, si falta, se dice. El estudio completo contrastado con Ads decide las
+  candidatas SEM. La propuesta justifica cada keyword incluida y agrupa las excluidas por
+  motivo; lo que no está en el estudio se marca como hipótesis.
+- **Objetivo de conversión (fase 4):** se guarda con el borrador, separado del objetivo
+  comercial, el evento de GA4 y la acción de Ads. Con acciones certificadas, la creación
+  incluye los objetivos propios de la campaña. Se relee al validar y al aplicar; si ya no
+  significa lo mismo, se detiene.
+- **Comprobación (fase 5):** tras crear en pausa se relee cada pieza. La revisión de
+  políticas se muestra aparte y bloquea la activación si hay elementos rechazados, en
+  revisión o sin leer. Nueva ruta de lectura `/api/plans/verify`.
+- **Coherencia (fase 6):** el motor corrige el texto del modelo cuando contradice lo
+  leído. `VERIFIED_PAUSED` exige ahora comprobar todas las piezas, no solo nombre y estado.
+- **Capacidades (fase 7):** «términos de búsqueda» e «investiga oportunidades» llegan a
+  sus herramientas. Una prueba llama a todas las de lectura desde el chat.
+
 ## 27 de diciembre de 2026 — cierre de los pilotos
 
 - **Políticas de Google Ads (fase A):** los rechazos se guardan como datos, ligados a la

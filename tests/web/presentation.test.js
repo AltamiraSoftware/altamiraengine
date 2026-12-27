@@ -68,7 +68,7 @@ test('real optimization diff and validated_diff preserve zero and falsy values',
 });
 test('plan groups keywords and RSA are readable before advanced details', () => {
   const html = main(view.proposal({...base,kind:'plans',payload:{name:'Search',monthly_budget:100,groups:[{name:'Fisioterapia',keywords:[{text:'fisioterapia madrid',match:'PHRASE'}],headlines:['Consulta disponibilidad'],descriptions:['Solicita información']} ]}}));
-  for (const text of ['Fisioterapia','fisioterapia madrid','Consulta disponibilidad','Solicita información','Concordancia']) assert.ok(html.includes(text));
+  for (const text of ['Fisioterapia','fisioterapia madrid · frase','Consulta disponibilidad','Solicita información']) assert.ok(html.includes(text));
 });
 test('REVIEW_REQUIRED communicates uncertainty, not successful verification', () => {
   const html = main(view.proposal({...base,status:'REVIEW_REQUIRED',execution_note:'APPLIED no equivale a verificación actual.'}));

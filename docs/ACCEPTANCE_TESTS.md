@@ -40,6 +40,29 @@ cuenta real.
 | Contexto redundante y demasiadas herramientas | Medida con datos sintéticos; falta comprobar la calidad con el proveedor real | `tests/ai/test_phase_context.py` |
 | Borradores repetidos de la misma campaña | Cubierta con datos sintéticos | `tests/ai/test_draft_duplicates.py` |
 
+## Continuidad del piloto
+
+Las dos instrucciones literales del piloto están en `tests/ai/test_operator_intent.py`
+(`DESIGN` y `KEEP`). Todo está cubierto con datos simulados; nada se ha verificado en una
+cuenta real.
+
+| Prueba pedida | Respaldo |
+|---|---|
+| 1. Diseño estructurado | `tests/ai/test_campaign_task.py`, `tests/integration/test_pilot_cycle.py` |
+| 2. Continuidad contextual | `tests/ai/test_operator_intent.py` |
+| 3. Guardar sin regenerar | `tests/ai/test_operator_intent.py::test_design_then_natural_save_uses_the_stored_design` |
+| 4. Propuestas equivalentes | `tests/ai/test_draft_duplicates.py` |
+| 5. Revisiones e idempotencia | `tests/ai/test_draft_duplicates.py`, `tests/integration/test_pilot_cycle.py`, `tests/ai/test_task_recovery.py` |
+| 6. Negaciones e instrucciones compuestas | `tests/ai/test_operator_intent.py` |
+| 7. Evidencia crítica conservada | `tests/evidence/test_campaign_brief.py::test_pilot_request_receives_every_mandatory_source` |
+| 8. Clasificación de candidatas SEM | `tests/evidence/test_campaign_brief.py` (`Candidates`) |
+| 9. Objetivos persistentes | `tests/measurement/test_conversion_contract.py` |
+| 10. Configuración remota | `tests/ads/test_campaign_verification.py::test_each_difference_is_detected` |
+| 11. Elegibilidad | `tests/ads/test_campaign_verification.py::test_real_api_values_are_mapped` |
+| 12. Operaciones no autorizadas | `tests/contract/test_invariants.py`, `tests/ads/test_policy.py`, `tests/ads/test_campaign_verification.py::test_unresolved_policy_blocks_activation` |
+| 13. Recuperación | `tests/ai/test_task_recovery.py`, `tests/ads/test_campaign_verification.py::test_uncertain_send_is_settled_by_reading` |
+| 14. Compatibilidad | `tests/measurement/test_conversion_contract.py::test_drift_between_validation_and_application` (borrador sin objetivo registrado), `tests/ads/test_policy.py` (borrador anterior) |
+
 ## Piloto real, por cliente
 
 Primero lectura y conciliación; después `validateOnly`; por último una mutación

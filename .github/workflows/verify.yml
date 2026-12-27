@@ -69,3 +69,5 @@ jobs:
         run: python tests/browser/browser_policy_smoke.py
       - name: Campaign design, draft and recovery smoke
         run: python tests/browser/browser_campaign_smoke.py
+      - name: Created campaign verification smoke
+        run: python tests/browser/browser_verification_smoke.py

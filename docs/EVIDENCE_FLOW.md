@@ -99,6 +99,26 @@ valide el lote entero y compruebe que todo nace en pausa.
 - La evidencia de una tarea se reutiliza durante 24 horas; después se vuelve a leer.
 - Una tarea no autoriza nada en Google Ads. Las revisiones programadas no crean tareas.
 
+## Evidencia obligatoria de una campaña
+
+`altamira/evidence/campaign_brief.py` prepara siempre los mismos apartados: cuenta, campaña
+relacionada, negativas, objetivos de conversión, medición, candidatas SEM, exclusiones,
+apartados del estudio, documentos, Search Console, landings y cobertura. Cada uno tiene su
+límite en `BUDGET`; `muestras_recortadas` indica cuántas filas se muestran y cuántas hay.
+
+`altamira/ads/sem_candidates.py` clasifica todas las filas del estudio con
+`research_ads.compare`. Quedan fuera las que el estudio reserva para SEO o pide no
+priorizar, las informativas o de marca sin canal de pago, las ya activas y las bloqueadas
+por una negativa de cuenta. El operador puede pedir una por su nombre; se incluye y se dice.
+
+## Contrato del objetivo de conversión
+
+`plan['conversion']` guarda el objetivo comercial, el nivel (`CUSTOMER` o `CAMPAIGN`), los
+pares categoría–origen, las acciones y su evento de GA4, y si están certificadas. Solo usa
+recursos existentes. Con nivel `CAMPAIGN`, la creación añade un
+`campaignConversionGoalOperation.update` por cada par de la cuenta. Los borradores
+anteriores no lo llevan y siguen siendo válidos.
+
 ## Apartados del estudio y herramientas por fase
 
 - `altamira/evidence/research_sections.py` relaciona la petición con los apartados del
