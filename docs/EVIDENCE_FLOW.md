@@ -6,7 +6,7 @@ detrás de la tarjeta, el diff vigente y los controles existentes.
 
 ## Lecturas que decide el motor
 
-`evidence_flow.py` reconoce la intención y ejecuta las lecturas mínimas antes
+`altamira/evidence/evidence_flow.py` reconoce la intención y ejecuta las lecturas mínimas antes
 de llamar al modelo. El modelo puede pedir más con las herramientas de siempre.
 
 | Petición | Fuentes |

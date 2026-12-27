@@ -11,7 +11,7 @@ La memoria y las aprobaciones históricas no autorizan nuevas escrituras.
 
 ## Fase 2 — UX unificada (implementada, QA de navegador pendiente)
 
-- `proposal_service.py`: lectura unificada y paginada de `plans` y `work_items`.
+- `altamira/ads/proposal_service.py`: lectura unificada y paginada de `plans` y `work_items`.
 - `static/presentation.js`: presentación compartida de propuestas, diagnósticos,
   tablas, diferencias y trazas; JSON opcional en detalles avanzados.
 - `static/tasks.js`: Tareas/cambios, filtros y formularios guiados.
@@ -23,7 +23,7 @@ La memoria y las aprobaciones históricas no autorizan nuevas escrituras.
 - Última ejecución: 112/112 pruebas Python y 11/11 pruebas Node aprobadas.
 - Sintaxis de `static/app.js` y `static/tasks.js`: correcta.
 - Smoke Chromium de contexto aprobado en la sesión de implementación.
-- Smoke `tests/browser_proposals_smoke.py`: NO aprobado. La última ejecución falla
+- Smoke `tests/browser/browser_proposals_smoke.py`: NO aprobado. La última ejecución falla
   en la aserción de estado tras una revalidación fallida: esperaba VALIDATED,
   pero el servidor devuelve DRAFT con `validation_error` (línea 93 al publicar).
 - También se observó que el catch de validación en `static/app.js` no refresca
@@ -335,14 +335,14 @@ personales en eventos, parámetros, registros ni contexto de IA.
   (también en los ajustes por grupo de anuncios).
 - `.github/workflows/verify.yml` ejecuta `scripts/verify.sh` en cada push y PR.
 
-Pruebas: 22 casos nuevos en `tests/test_measurement_phase0.py` (fallaron antes de
+Pruebas: 22 casos nuevos en `tests/measurement/test_measurement_phase0.py` (fallaron antes de
 cada corrección) y suite completa en 408 pruebas. `scripts/verify.sh` termina con
 código 0. Todo es sintético: no se ha llamado a Google ni se ha escrito en
 ninguna cuenta real.
 
 ### Fase 1 — auditoría GA4 de solo lectura (completada)
 
-`measurement_ga4_audit.py` compone una auditoría de solo lectura de la propiedad
+`altamira/measurement/measurement_ga4_audit.py` compone una auditoría de solo lectura de la propiedad
 GA4 del cliente y expone `GET /api/measurement/ga4/audit?client=…&days=…&lead_event=…`.
 Nueve hallazgos, cada uno con estado y evidencia:
 
@@ -375,14 +375,14 @@ https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/p
 https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.customDimensions/list
 https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list
 
-Pruebas: `tests/test_measurement_ga4_audit.py` (20 casos, incluidos permiso
+Pruebas: `tests/measurement/test_measurement_ga4_audit.py` (20 casos, incluidos permiso
 denegado, lista vacía, dimensión con PII, personalización publicitaria activa,
 cuenta sin vínculo y endpoint HTTP). Suite completa 428 pruebas OK.
 Todo simulado: ninguna llamada real a Google.
 
 ### Fase 2 — escrituras GA4 (completada; sin ejecutar en cuentas reales)
 
-Se reutiliza el flujo de cambios ya existente (`measurement_changes.py`: staging,
+Se reutiliza el flujo de cambios ya existente (`altamira/measurement/measurement_changes.py`: staging,
 huella, caducidad de 30 minutos, aprobación exacta, relectura y verificación).
 No hay un segundo flujo paralelo. Dos tipos nuevos, más el evento clave que ya
 existía:
@@ -409,12 +409,12 @@ existía:
   Google», y tarjeta propia por tipo de cambio con el botón de aprobar deshabilitado
   cuando el permiso está apagado.
 
-Pruebas: `tests/test_measurement_ga4_changes.py` (20 casos: lista permitida,
+Pruebas: `tests/measurement/test_measurement_ga4_changes.py` (20 casos: lista permitida,
 rechazo de PII, duplicados, inventario truncado, permiso apagado, confirmación y
 huella exactas, cuerpo enviado, relectura no verificada, error remoto sin reintento,
 regresión del evento clave y endpoint `/api/measurement/prepare`).
 Suite completa 448 pruebas OK; `scripts/verify.sh` exit 0.
-QA de navegador: `tests/browser_measurement_ga4_smoke.py` con el Chromium incluido
+QA de navegador: `tests/browser/browser_measurement_ga4_smoke.py` con el Chromium incluido
 (auditoría renderizada, selectores nuevos, dos tarjetas preparadas con aprobación
 deshabilitada). Ninguna escritura real: todo con fixtures y flags apagados.
 
@@ -427,7 +427,7 @@ sí puede cambiar `status` de `HIDDEN` a `ENABLED` —que es justamente importar
 `primary_for_goal`, `category`, el nombre y `value_settings`, y cualquier otro
 cambio responde `MUTATE_NOT_ALLOWED`.
 
-`measurement_ads_conversions.py`:
+`altamira/measurement/measurement_ads_conversions.py`:
 - Inventario de solo lectura de las conversiones de origen GA4 de la cuenta, con
   evento, estado, principal y las conversiones atribuidas en el periodo.
 - Evidencia con GAQL válido: `metrics.*` no se puede seleccionar sobre el recurso
@@ -456,7 +456,7 @@ Correcciones de motor encontradas durante el piloto de solo lectura:
 - `engine.ads_headers()` / `engine.ads_service()`: cabeceras de Ads reutilizables y
   llamada a servicios concretos con `validateOnly` explícito.
 
-Pruebas: `tests/test_measurement_ads_conversions.py` (24 casos). Suite completa 472
+Pruebas: `tests/measurement/test_measurement_ads_conversions.py` (24 casos). Suite completa 472
 pruebas OK; `scripts/verify.sh` exit 0; smoke de navegador ampliado y aprobado.
 Lectura real (solo lectura) de la cuenta de Daniela: 7 conversiones de origen GA4,
 `form_submit` habilitada y principal, `purchase` en HIDDEN, `page_view` y clics
@@ -487,7 +487,7 @@ Añadidas al catálogo del asistente, al enrutador y a la política de evidencia
 
 ### Fase 5 — alta de cliente (completada)
 
-`measurement_onboarding.py` con `GET /api/measurement/onboarding` y panel en
+`altamira/measurement/measurement_onboarding.py` con `GET /api/measurement/onboarding` y panel en
 Medición («Alta de cliente»): seis pasos —GTM configurado, prueba en Preview,
 publicación, evento recibido, evento clave y conversión en Ads— cada uno con
 estado, evidencia y la acción concreta. `next_step` es el primero no verificado.
@@ -527,7 +527,7 @@ en la recuperación tras crear y en los pasos GTM/publicación del alta de clien
 La vista de inventario expone `event_names` y `regex_patterns` además de
 `event_name`.
 
-Pruebas: `tests/test_measurement_trigger_regex.py` (8 casos). Suite completa 495
+Pruebas: `tests/measurement/test_measurement_trigger_regex.py` (8 casos). Suite completa 495
 pruebas OK. Verificado contra el contenedor real: 5 pasos verificados, 1 manual
 (Preview) y 0 pendientes.
 
@@ -575,8 +575,8 @@ siguen separados: configuración publicada, evento recibido en GA4 y conversión
 atribuida en Ads. El texto de Preview explica que `quick_preview` solo compila una
 versión temporal y que el disparo real se comprueba con Tag Assistant o navegador.
 
-Regresiones: `tests/test_measurement_hardening.py` (37 casos) y
-`tests/test_transport_guard.py` (8 casos: `validateOnly` pasa y una mutación sin
+Regresiones: `tests/measurement/test_measurement_hardening.py` (37 casos) y
+`tests/core/test_transport_guard.py` (8 casos: `validateOnly` pasa y una mutación sin
 autorización se rechaza **antes** de salir a la red, también con parada de
 emergencia). Suite completa **540 pruebas OK**; `scripts/verify.sh` exit 0; smoke de
 Chromium OK. Nuevo trabajo en CI: job separado `chromium-smoke` además de `verify`.
@@ -602,8 +602,8 @@ Subir un export real fallaba en **dos** muros distintos: el tope de cuerpo HTTP 
 - El tope analítico no cambia: `parse_research` sigue aceptando **3.000 filas** como
   máximo. Un export mayor se rechaza con ese mensaje, no con el de tamaño.
 
-Regresiones: `tests/test_research_import_limit.py` (6 casos: estudio de 1,2 MB
+Regresiones: `tests/web/test_research_import_limit.py` (6 casos: estudio de 1,2 MB
 aceptado, preview sin escribir, texto por encima del nuevo tope con el tamaño real en
 el mensaje, tope de filas intacto, cuerpo grande rechazado en otras rutas, estudio
-vacío) y `tests/browser_study_limit_smoke.py` (Chromium: 1,2 MB subidos por el
+vacío) y `tests/browser/browser_study_limit_smoke.py` (Chromium: 1,2 MB subidos por el
 `<input type=file>` real, archivo escrito en disco y aviso de 8 MB al pasarse).
