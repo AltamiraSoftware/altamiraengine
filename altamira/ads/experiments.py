@@ -35,13 +35,13 @@ def _get(d,c,ident):
 def get(db,c,ident):
     with closing(db()) as d:
         r=_get(d,c,ident)
-        r['captures']=[{'id':x['id'],'created':x['created'],**json.loads(x['payload'])} for x in d.execute('SELECT * FROM experiment_captures WHERE plan_id=? ORDER BY created DESC LIMIT 10',(ident,))]
+        r['captures']=[{'id':x['id'],'created':x['created'],**json.loads(x['payload'])} for x in d.execute('SELECT * FROM experiment_captures WHERE plan_id=? ORDER BY created DESC,rowid DESC LIMIT 10',(ident,))]
         return r
 
 def list_items(db,c):
     with closing(db()) as d:
         if not business._has(d,'experiment_plans') or not learning.scope(c)[1]:return []
-        return [_present(r) for r in d.execute('SELECT * FROM experiment_plans WHERE client=? AND customer=? ORDER BY created DESC LIMIT 100',_scope(c))]
+        return [_present(r) for r in d.execute('SELECT * FROM experiment_plans WHERE client=? AND customer=? ORDER BY created DESC,rowid DESC LIMIT 100',_scope(c))]
 
 def prepare(db,c,body,*,assistant=False):
     if not assistant and body.get('reviewed') is not True:raise e.Problem('Confirma hipótesis, variable única y ausencia de datos personales.')

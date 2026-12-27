@@ -27,6 +27,8 @@ su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
   revisión o sin leer. Nueva ruta de lectura `/api/plans/verify`.
 - **Coherencia (fase 6):** el motor corrige el texto del modelo cuando contradice lo
   leído. `VERIFIED_PAUSED` exige ahora comprobar todas las piezas, no solo nombre y estado.
+- **Orden de los registros:** dos registros con la misma hora conservan su orden de llegada.
+  Antes, «la última revisión» podía ser la anterior.
 - **Capacidades (fase 7):** «términos de búsqueda» e «investiga oportunidades» llegan a
   sus herramientas. Una prueba llama a todas las de lectura desde el chat.
 

@@ -137,7 +137,7 @@ def set_state(c,i,state,result=None):
     with closing(db()) as d,d:d.execute('UPDATE plans SET status=?,result=? WHERE client=? AND id=?',(state,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
     audit(c['id'],'draft.'+state.lower(),i)
 def list_plans(c):
-    with closing(db()) as d,d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
+    with closing(db()) as d,d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC,rowid DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
 def public_client(c):
     return {**{k:v for k,v in c.items() if k!='measurement_binding'},'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c)}
 
@@ -295,7 +295,7 @@ def revise_proposal(c,kind,ident,plan):
 
 
 def grants(c):
-    with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
+    with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC,rowid DESC LIMIT 100',(c['id'],turns.customer(c)))]
 
 @control.scoped(lambda:db(),write=True)
 def issue_grant(c,body):
@@ -527,7 +527,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     if a['type'] not in ('enable_campaign','change_bidding'):raise e.Problem('Acción no delegable.')
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     with closing(db()) as d,d:
-        grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
+        grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC,rowid DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
         recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
     if not grant:raise e.Problem('Falta delegación específica para esta campaña y acción.')
     if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja.')
@@ -781,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/chat/turn':return self.send(turns.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/plans':return self.send(list_plans(c))
             if u.path=='/api/work':
-                with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
+                with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC,rowid DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
             if u.path=='/api/chat/task':return self.send(tasks.public(tasks.latest(db,c)))

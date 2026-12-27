@@ -286,9 +286,9 @@ class ContextService:
             raise e.Problem('Fuente no autorizada.')
         with closing(self.db()) as connection:
             rows = connection.execute(
-                'SELECT * FROM ' + table + ' WHERE client=? ORDER BY created DESC, id DESC'
+                'SELECT * FROM ' + table + ' WHERE client=? ORDER BY created DESC, rowid DESC'
                 if table != 'auto_grants' else
-                'SELECT * FROM auto_grants WHERE client=? ORDER BY expires DESC, id DESC',
+                'SELECT * FROM auto_grants WHERE client=? ORDER BY expires DESC, rowid DESC',
                 (self.c['id'],)).fetchall()
         found, legacy = [], 0
         customer = self.customer

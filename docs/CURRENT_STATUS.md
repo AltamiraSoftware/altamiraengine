@@ -39,7 +39,7 @@ crear una campaña en pausa, comprobarla y activarla después con supervisión.
 
 | Medida en local, Windows 11 | Resultado |
 |---|---|
-| Python | 736 pruebas en 68 archivos, correctas |
+| Python | 737 pruebas en 68 archivos, correctas |
 | Node | 28 correctas |
 | Chromium | 12 recorridos correctos |
 

@@ -15,7 +15,7 @@ TABLES = {'plans': 'plans', 'work': 'work_items'}
 def _rows(db, c):
     with closing(db()) as d:
         for kind, table in TABLES.items():
-            for row in d.execute('SELECT * FROM ' + table + ' WHERE client=? ORDER BY created DESC,id DESC', (c['id'],)):
+            for row in d.execute('SELECT * FROM ' + table + ' WHERE client=? ORDER BY created DESC,rowid DESC', (c['id'],)):
                 item = dict(row)
                 payload = json.loads(item['payload'])
                 if not payload.get('_context_customer'):
