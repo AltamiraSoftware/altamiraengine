@@ -14,6 +14,7 @@ import measurement as measurement_api
 import measurement_changes as mc
 import measurement_gate as mg
 import measurement_ga4_audit as ga4_audit
+import measurement_ads_conversions as ads_conversions
 import measurement_inventory as mi
 import measurement_workspace as mw
 import seo_intelligence as seo_intel
@@ -696,7 +697,12 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
-            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db),'ads_write':e.env('ALLOW_ADS_WRITE').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/ads/conversions':
+                try:days=int(q.get('days',['30'])[0] or '30')
+                except ValueError:raise e.Problem('Periodo inválido.') from None
+                if not 1<=days<=90:raise e.Problem('Periodo fuera de rango (1-90 días).')
+                return self.send(ads_conversions.inventory(c,days))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
             if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
             if u.path=='/api/measurement/ga4/audit':

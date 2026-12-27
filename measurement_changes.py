@@ -11,6 +11,7 @@ from datetime import datetime,timezone,timedelta
 from urllib.parse import urlencode
 import engine as e
 import measurement as m
+import measurement_ads_conversions as mads
 import turn_store
 
 TTL=timedelta(minutes=30)
@@ -192,6 +193,9 @@ def preview(c,kind,value):
         detail=dimension_preview(c,value);bound=detail
     elif kind=='ga4_ads_link':
         detail=ads_link_preview(c,value);bound=detail
+    elif kind=='ads_ga4_conversion':
+        detail=mads.plan(c,value);bound={'operation':detail['operation'],'action':detail['action'],
+                                        'diff':detail['diff']}
     else:raise e.Problem('Tipo de cambio de medición no autorizado.')
     return detail,digest({'scope':scope(c),'kind':kind,'value':value,'diff':bound})
 
@@ -250,7 +254,8 @@ def present(r):
     item=dict(r);item.pop('scope',None);item['diff']=json.loads(item['diff']);item['diff'].pop('remote_fingerprint',None)
     item['result']=json.loads(item['result']) if item['result'] else None
     confirmations={'ga4_key_event':'CREAR EVENTO ','gtm_publish':'PUBLICAR VERSION ',
-                   'ga4_custom_dimension':'CREAR DIMENSION ','ga4_ads_link':'VINCULAR ADS '}
+                   'ga4_custom_dimension':'CREAR DIMENSION ','ga4_ads_link':'VINCULAR ADS ',
+                   'ads_ga4_conversion':'CONVERSION ADS '}
     item['confirmation']=confirmations.get(item['kind'],'APLICAR ')+item['value']
     return item
 
@@ -274,7 +279,8 @@ def _state(db,ident,status,result=None):
 
 # Each staged kind has exactly one write permission, all disabled by default.
 KIND_FLAGS={'ga4_key_event':'ALLOW_MEASUREMENT_WRITE','ga4_custom_dimension':'ALLOW_MEASUREMENT_WRITE',
-            'ga4_ads_link':'ALLOW_MEASUREMENT_WRITE','gtm_publish':'ALLOW_GTM_PUBLISH'}
+            'ga4_ads_link':'ALLOW_MEASUREMENT_WRITE','gtm_publish':'ALLOW_GTM_PUBLISH',
+            'ads_ga4_conversion':'ALLOW_ADS_WRITE'}
 
 
 def _execute(c,item,detail):
@@ -294,6 +300,13 @@ def _execute(c,item,detail):
         return (bool(found) and not after['truncated'],
                 {'read_back':[{'parameter_name':r['parameter_name'],'scope':r['scope'],
                                'disallow_ads_personalization':r['disallow_ads_personalization']} for r in found]})
+    if item['kind']=='ads_ga4_conversion':
+        # validateOnly first: a dry run must pass before the real mutation is sent.
+        mads.mutate(c,detail['diff'],validate_only=True)
+        mads.mutate(c,detail['diff'],validate_only=False)
+        expected={'status':'ENABLED'} if detail['operation']=='enable' else {'primary_for_goal':True}
+        ok,read_back=mads.verify(c,detail['action']['resource_name'],expected)
+        return ok,{'read_back':read_back,'operation':detail['operation']}
     if item['kind']=='ga4_ads_link':
         if detail['operation']=='create':
             body={'customerId':detail['customer_id'],'adsPersonalizationEnabled':False}

@@ -540,6 +540,15 @@ function rowsReadable(items,cols){
  return '<div class="tablewrap"><table><thead><tr>'+cols.map(c=>'<th>'+esc(c[0])+'</th>').join('')+'</tr></thead><tbody>'+items.map(x=>'<tr>'+cols.map(c=>'<td>'+esc(c[1](x)??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 }
 function detailsJSON(x){return '<details><summary>Datos técnicos completos</summary><pre>'+esc(JSON.stringify(x,null,2))+'</pre></details>'}
+function measurementAdsConversionsView(r){
+ if(r.state==='error')return '<h3>Conversiones de Ads (GA4)</h3><p class="warning">No se pudo leer: '+esc(r.detail)+'</p>'
+ if(r.state==='no_rows')return '<h3>Conversiones de Ads (GA4)</h3><p class="muted">La cuenta no tiene conversiones de origen GA4. La API no puede crearlas: crea el evento clave en GA4 y usa Importar en Google Ads.</p>'+(r.manual_steps||[]).map(x=>'<p class="muted">'+esc(x)+'</p>').join('')
+ return '<h3>Conversiones de Ads (GA4)</h3>'+
+  rowsReadable(r.rows||[],[['Nombre',x=>x.name],['EventoGA4',x=>x.event_name],['Estado',x=>x.status],['Principal',x=>String(x.primary_for_goal)],['Tipo',x=>x.type],['Conversiones',x=>x.evidence?.conversions??(x.evidence?.error||'no comprobado')]])+
+  '<h4>Conversiones principales actuales</h4>'+((r.primaries||[]).length?rowsReadable(r.primaries,[['Nombre',x=>x.name],['Evento',x=>x.event_name],['ID',x=>x.id]]):'<p class="muted">Ninguna.</p>')+
+  '<h4>Pasos manuales (crear la conversión)</h4>'+(r.manual_steps||[]).map(x=>'<p class="muted">'+esc(x)+'</p>').join('')+
+  '<p class="note">'+esc(r.note)+'</p>'+detailsJSON(r)
+}
 function measurementAuditView(r){
  const summary=Object.entries(r.summary||{}).map(([k,v])=>esc(k)+': '+esc(v)).join(' · ');
  return '<h3>Auditoría GA4 ('+esc(r.period_days)+' días · evento '+esc(r.lead_event)+')</h3><p class="muted">'+summary+'</p>'+
@@ -549,13 +558,19 @@ function measurementAuditView(r){
 }
 function measurementTitle(item){
  const titles={ga4_key_event:'Evento clave GA4: ',gtm_publish:'Publicar GTM versión ',
-  ga4_custom_dimension:'Dimensión personalizada GA4: ',ga4_ads_link:'Vínculo con Google Ads: '};
+  ga4_custom_dimension:'Dimensión personalizada GA4: ',ga4_ads_link:'Vínculo con Google Ads: ',
+  ads_ga4_conversion:'Conversión de Ads (GA4): '};
  return (titles[item.kind]||'Cambio de medición: ')+item.value
 }
 function measurementDetail(item,d){
  if(item.kind==='ga4_key_event')return '<p>Eventos observados: '+esc(d.observed_count)+' · '+esc(d.period)+'</p>'
  if(item.kind==='gtm_publish')return '<p>Versión publicada '+esc(d.live_version)+' → '+esc(d.target_version)+'</p>'+rowsReadable(d.changes,[['Tipo',x=>x.entity],['Nombre',x=>x.name],['Cambio',x=>x.operation]])
  if(item.kind==='ga4_custom_dimension')return '<p>'+esc(d.operation==='create'?'Crear':'Actualizar')+' '+esc(d.parameter_name)+' · alcance '+esc(d.scope)+' · nombre visible '+esc(d.display_name)+'</p><p>Personalización publicitaria: '+(d.disallow_ads_personalization?'desactivada':'no desactivada')+'</p>'
+ if(item.kind==='ads_ga4_conversion')return '<p>'+esc(d.operation==='enable'?'Habilitar (importar)':'Marcar como principal')+' · '+esc(d.action?.name)+' · estado actual '+esc(d.action?.status)+' · evento '+esc(d.action?.event_name||'—')+'</p>'+
+  '<p>Se enviará: <code>'+esc(d.diff?.updateMask)+'</code> sobre <code>'+esc(d.diff?.update?.resourceName)+'</code>, primero con validateOnly y sin tocar ninguna otra conversión.</p>'+
+  '<p>Conversiones registradas en el periodo: '+esc(d.evidence?.conversions??'no comprobado')+'</p>'+
+  (d.warnings||[]).map(x=>'<p class="note">'+esc(x)+'</p>').join('')+
+  '<h4>Pasos manuales en Google (la API no puede crearla)</h4>'+ (d.manual_steps||[]).map(x=>'<p class="muted">'+esc(x)+'</p>').join('')
  if(item.kind==='ga4_ads_link')return '<p>'+esc(d.operation==='create'?'Crear vínculo':'Desactivar personalización del vínculo')+' · cuenta '+esc(d.customer_id)+'</p><p>Personalización publicitaria: '+(d.ads_personalization_enabled?'activada':'desactivada')+'</p>'
  return detailsJSON(d)
 }
@@ -571,7 +586,7 @@ async function measurementCards(host,cid,mine,compact=false){
  (d.blockers||[]).map(x=>'<p class="warning">'+esc(x)+'</p>').join('')+'<p class="note">'+esc(d.note)+'</p>'+
  (item.result?detailsJSON(item.result):'');
  if(item.status==='VALIDATED'){
- const enabled=item.kind==='gtm_publish'?r.gtm_publish:r.ga4_write;
+ const enabled=item.kind==='gtm_publish'?r.gtm_publish:(item.kind==='ads_ga4_conversion'?r.ads_write:r.ga4_write);
  box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="checked-preview" '+(!enabled?'disabled':'')+'> He verificado éxito real/Preview, consentimiento, destinos y ausencia de datos personales en Google.</label><label>Escribe exactamente '+esc(item.confirmation)+'<input class="measure-confirm" autocomplete="off" '+(!enabled?'disabled':'')+'></label><button type="button" class="danger measure-approve" '+(!enabled?'disabled':'')+'>Aprobar cambio exacto</button>'+(!enabled?'<p class="muted">Escritura deshabilitada en .env.</p>':'')+'<p class="muted">Validación válida durante 30 minutos. Se comprobará el estado remoto de nuevo.</p>');
  const btn=box.querySelector('.measure-approve');btn.onclick=()=>run(btn,async()=>{if(mine!==seq||cid!==current)return;try{
  const result=await api('/api/measurement/approve',{client:cid,id:item.id,fingerprint:item.fingerprint,confirm:box.querySelector('.measure-confirm').value,reviewed:box.querySelector('.checked-preview').checked});
@@ -585,9 +600,9 @@ async function measurementCards(host,cid,mine,compact=false){
 async function measurementPage(){
  const cid=current,mine=seq;
  content.innerHTML=title('Medición','Inventario de solo lectura, borrador de workspace GTM y cambios controlados.')+
- '<div class="card"><h2>Inventario de medición</h2><p class="muted">Qué está instalado, qué se ha observado y qué se propone. Solo lectura y sin proveedor de IA.</p><div class="row">'+button('Cargar inventario','measure-inventory')+button('Auditar medición','measure-audit','secondary')+button('Auditar GA4','measure-ga4-audit','secondary')+button('Versiones GTM','measure-versions','secondary')+button('Workspaces GTM','measure-workspaces','secondary')+'</div><div id="measure-result"></div></div>'+
+ '<div class="card"><h2>Inventario de medición</h2><p class="muted">Qué está instalado, qué se ha observado y qué se propone. Solo lectura y sin proveedor de IA.</p><div class="row">'+button('Cargar inventario','measure-inventory')+button('Auditar medición','measure-audit','secondary')+button('Auditar GA4','measure-ga4-audit','secondary')+button('Conversiones Ads (GA4)','measure-ads-conversions','secondary')+button('Versiones GTM','measure-versions','secondary')+button('Workspaces GTM','measure-workspaces','secondary')+'</div><div id="measure-result"></div></div>'+
  '<div class="card section"><h2>Borrador de workspace GTM (B2)</h2><p class="muted">Plantilla tipada: etiqueta de evento GA4 disparada por una señal de éxito existente, reutilizando la etiqueta de Google. La señal de éxito y el nombre del evento GA4 son campos distintos. La escritura solo puede ir al sandbox declarado en la configuración del cliente (cuenta, contenedor, workspace de prueba y destino); no se puede saltar desde aquí.</p><form class="form" id="measure-ws-form"><label>Workspace de prueba (ID)<input id="measure-ws-id" required placeholder="1"></label><label>Nombre de la etiqueta<input id="measure-ws-tag" required placeholder="GA4 - generate_lead"></label><label>Señal de éxito (evento de capa de datos)<input id="measure-ws-signal" required placeholder="lead_form_success"></label><label>Nombre del evento GA4 que envía la etiqueta<input id="measure-ws-event" required placeholder="generate_lead"></label><button class="primary">Preparar borrador</button></form><div id="measure-ws-draft"></div></div>'+
- '<div class="card section"><h2>Preparar cambio de medición</h2><form class="form" id="measure-form"><label>Acción<select id="measure-kind"><option value="ga4_key_event">Marcar evento de éxito como clave</option><option value="ga4_custom_dimension">Crear dimensión personalizada (lista permitida)</option><option value="ga4_ads_link">Vincular Google Ads sin personalización publicitaria</option><option value="gtm_publish">Publicar versión GTM existente</option></select></label><label id="measure-value-label">Nombre del evento o valor<input id="measure-value" required placeholder="generate_lead"></label><div class="row"><button type="button" class="secondary" id="measure-candidate">Comprobar candidato GA4</button><button class="primary">Preparar y verificar</button></div></form><div id="measure-candidate-out"></div><p class="muted">No se realizan cambios hasta aprobar la propuesta. Crear una regla de evento, recibir el evento desde la web, marcarlo como clave e importarlo en Ads son operaciones distintas.</p></div>'+
+ '<div class="card section"><h2>Preparar cambio de medición</h2><form class="form" id="measure-form"><label>Acción<select id="measure-kind"><option value="ga4_key_event">Marcar evento de éxito como clave</option><option value="ga4_custom_dimension">Crear dimensión personalizada (lista permitida)</option><option value="ga4_ads_link">Vincular Google Ads sin personalización publicitaria</option><option value="ads_ga4_conversion">Habilitar o marcar como principal una conversión de Ads (GA4)</option><option value="gtm_publish">Publicar versión GTM existente</option></select></label><label id="measure-value-label">Nombre del evento o valor<input id="measure-value" required placeholder="generate_lead"></label><div class="row"><button type="button" class="secondary" id="measure-candidate">Comprobar candidato GA4</button><button class="primary">Preparar y verificar</button></div></form><div id="measure-candidate-out"></div><p class="muted">No se realizan cambios hasta aprobar la propuesta. Crear una regla de evento, recibir el evento desde la web, marcarlo como clave e importarlo en Ads son operaciones distintas.</p></div>'+
  '<div class="card section" id="measure-changes"></div>';
  const result=$('#measure-result'),wsDraft=$('#measure-ws-draft'),host=$('#measure-changes');
  let wsAuth={workspace_write:false,publish:false,test_workspace:''};
@@ -627,11 +642,15 @@ async function measurementPage(){
  const r=await api('/api/measurement/candidate?client='+encodeURIComponent(cid)+'&event='+encodeURIComponent($('#measure-value').value.trim()));if(mine!==seq||cid!==current)return;
  $('#measure-candidate-out').innerHTML='<p>Estado: '+esc(r.state)+(r.observed_count!=null?' · observados '+esc(r.observed_count):'')+(r.reason?' · '+esc(r.reason):'')+'</p>'+rowsReadable(r.operations||[],[['Operación',x=>x.name],['Requisito',x=>x.requirement],['Nota',x=>x.note]])+(r.note?'<p class="note">'+esc(r.note)+'</p>':'')
  }));
+ on('measure-ads-conversions',ev=>run(ev.currentTarget,async()=>{
+ const r=await api('/api/measurement/ads/conversions?client='+encodeURIComponent(cid)+'&days=30');if(mine!==seq||cid!==current)return;
+ result.innerHTML=measurementAdsConversionsView(r)
+ }));
  on('measure-ga4-audit',ev=>run(ev.currentTarget,async()=>{
  const r=await api('/api/measurement/ga4/audit?client='+encodeURIComponent(cid)+'&days=30');if(mine!==seq||cid!==current)return;
  result.innerHTML=measurementAuditView(r)
  }));
- const kindHints={ga4_key_event:['Nombre del evento o valor','generate_lead'],ga4_custom_dimension:['Dimensión de la lista permitida','EVENT:servicio_solicitado'],ga4_ads_link:['ID de la cuenta de Ads del cliente','1234567890'],gtm_publish:['ID de versión GTM','6']};
+ const kindHints={ga4_key_event:['Nombre del evento o valor','generate_lead'],ga4_custom_dimension:['Dimensión de la lista permitida','EVENT:servicio_solicitado'],ga4_ads_link:['ID de la cuenta de Ads del cliente','1234567890'],ads_ga4_conversion:['ID de conversión de Ads o evento GA4','form_submit'],gtm_publish:['ID de versión GTM','6']};
  const syncKind=()=>{const hint=kindHints[$('#measure-kind').value]||['Valor',''];const label=$('#measure-value-label');if(label&&label.firstChild)label.firstChild.textContent=hint[0];$('#measure-value').placeholder=hint[1]};
  $('#measure-kind').onchange=syncKind;syncKind();
  $('#measure-form').onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{await api('/api/measurement/prepare',{client:cid,kind:$('#measure-kind').value,value:$('#measure-value').value.trim()});if(mine===seq)await measurementCards(host,cid,mine)})};

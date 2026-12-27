@@ -79,7 +79,11 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
             # Alternate providers may echo full requests in error bodies.
             raise APIProblem(e.code,api_runtime.classify(e.code,''),f'Proveedor IA HTTP {e.code}; revisa modelo, herramientas y configuración. No se repite la petición automáticamente.') from None
         try:
-            d=json.loads(e.read()); err=d.get('error',d); msg=err.get('message',err.get('status','Error API')) if isinstance(err,dict) else str(err)
+            parsed=json.loads(e.read())
+            # searchStream answers with a LIST of chunks, errors included.
+            d=parsed[0] if isinstance(parsed,list) and parsed else parsed
+            err=d.get('error',d) if isinstance(d,dict) else d
+            msg=err.get('message',err.get('status','Error API')) if isinstance(err,dict) else str(err)
             if isinstance(d,dict) and d.get('error_description'):msg=str(msg)+' '+str(d['error_description'])
             reason=api_runtime.classify(e.code,str(d))
             if isinstance(err,dict) and 'details' in err:
@@ -114,16 +118,35 @@ def _get_token():
     _token=(d['access_token'],time.time()+max(30,int(d.get('expires_in',3600))-90))
     return _token[0]
 
-def ads(c,method,payload):
-    v=env('GOOGLE_ADS_API_VERSION') or 'v26'
-    if not re.fullmatch(r'v\d+',v):raise Problem('Versión API inválida.')
+def ads_headers():
+    """Headers for any Google Ads REST call (same rules for every service)."""
     h={'Authorization':'Bearer '+token()}
     if env('GOOGLE_ADS_LOGIN_CUSTOMER_ID'):
         m=env('GOOGLE_ADS_LOGIN_CUSTOMER_ID').replace('-','')
         if not re.fullmatch(r'\d{10}',m):raise Problem('MCC inválido.')
         h['login-customer-id']=m
+    v=env('GOOGLE_ADS_API_VERSION') or 'v26'
     if int(v[1:])<26 and env('GOOGLE_ADS_DEVELOPER_TOKEN'):h['developer-token']=env('GOOGLE_ADS_DEVELOPER_TOKEN')
-    return request(f'https://googleads.googleapis.com/{v}/customers/{customer(c)}/googleAds:{method}',payload,h)
+    return h
+
+def ads(c,method,payload):
+    return request(f'https://googleads.googleapis.com/{_ads_version()}/customers/{customer(c)}/googleAds:{method}',payload,ads_headers())
+
+def ads_service(c,service,payload,*,validate_only=None):
+    """Call a specific Ads service, e.g. ``conversionActions:mutate``.
+
+    ``validate_only`` is sent explicitly so a dry run is never mistaken for a
+    mutation: the engine's transport guard only lets Ads mutations through inside
+    an authorized operation, or when they carry ``validateOnly: true``.
+    """
+    body=dict(payload)
+    if validate_only is not None:body['validateOnly']=bool(validate_only)
+    return request(f'https://googleads.googleapis.com/{_ads_version()}/customers/{customer(c)}/{service}',body,ads_headers())
+
+def _ads_version():
+    v=env('GOOGLE_ADS_API_VERSION') or 'v26'
+    if not re.fullmatch(r'v\d+',v):raise Problem('Versión API inválida.')
+    return v
 
 def query(c,q,limit=500):
     out=ads(c,'searchStream',{'query':q})

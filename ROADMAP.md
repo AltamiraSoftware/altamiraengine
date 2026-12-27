@@ -417,3 +417,47 @@ Suite completa 448 pruebas OK; `scripts/verify.sh` exit 0.
 QA de navegador: `tests/browser_measurement_ga4_smoke.py` con el Chromium incluido
 (auditoría renderizada, selectores nuevos, dos tarjetas preparadas con aprobación
 deshabilitada). Ninguna escritura real: todo con fixtures y flags apagados.
+
+### Fase 3 — conversiones en Google Ads (completada; sin mutación real)
+
+Comprobado en la documentación oficial de la API (Conversion action categories):
+una conversión importada de GA4 tiene tipo `GOOGLE_ANALYTICS_4_CUSTOM` /
+`GOOGLE_ANALYTICS_4_PURCHASE` y **la API no puede crearla** (`CREATION_NOT_SUPPORTED`);
+sí puede cambiar `status` de `HIDDEN` a `ENABLED` —que es justamente importarla—,
+`primary_for_goal`, `category`, el nombre y `value_settings`, y cualquier otro
+cambio responde `MUTATE_NOT_ALLOWED`.
+
+`measurement_ads_conversions.py`:
+- Inventario de solo lectura de las conversiones de origen GA4 de la cuenta, con
+  evento, estado, principal y las conversiones atribuidas en el periodo.
+- Evidencia con GAQL válido: `metrics.*` no se puede seleccionar sobre el recurso
+  `conversion_action` (`PROHIBITED_METRIC_IN_SELECT_OR_WHERE_CLAUSE`); se lee con
+  `campaign` segmentado por `segments.conversion_action`. Sin filas ≠ cero.
+- Plan/diff de solo lectura con dos únicas operaciones, ambas aditivas:
+  `status: HIDDEN → ENABLED` o `primaryForGoal: true`. El `update` lleva **solo**
+  el campo enmascarado, nunca se pone `primary_for_goal=false`, nunca se
+  deshabilita ni se elimina nada: `form_submit` no se degrada.
+- Pasos manuales generados para lo que la API no permite (crear la conversión
+  desde GA4/Ads con Importar).
+- Escritura: `validateOnly=true` primero y solo después la mutación real; relectura
+  y verificación del estado; permiso `ALLOW_ADS_WRITE` (apagado por defecto);
+  cualquier error deja `REVIEW_REQUIRED` sin reintento.
+- Endpoints: `GET /api/measurement/ads/conversions?days=` y el tipo
+  `ads_ga4_conversion` en el flujo ya existente de preparación/aprobación
+  (confirmación exacta `CONVERSION ADS <id|evento>`). `/api/measurement/changes`
+  publica también `ads_write`.
+- Interfaz: botón «Conversiones Ads (GA4)» con tabla, principales actuales y pasos
+  manuales; el tipo nuevo aparece en el selector y su tarjeta se aprueba solo con
+  `ALLOW_ADS_WRITE`.
+
+Correcciones de motor encontradas durante el piloto de solo lectura:
+- `engine._request_once`: los errores de `searchStream` llegan como **array** JSON;
+  antes se degradaban a «Respuesta no JSON» y ocultaban el `queryError` real.
+- `engine.ads_headers()` / `engine.ads_service()`: cabeceras de Ads reutilizables y
+  llamada a servicios concretos con `validateOnly` explícito.
+
+Pruebas: `tests/test_measurement_ads_conversions.py` (24 casos). Suite completa 472
+pruebas OK; `scripts/verify.sh` exit 0; smoke de navegador ampliado y aprobado.
+Lectura real (solo lectura) de la cuenta de Daniela: 7 conversiones de origen GA4,
+`form_submit` habilitada y principal, `purchase` en HIDDEN, `page_view` y clics
+habilitados como conversiones no principales. Ninguna mutación enviada.

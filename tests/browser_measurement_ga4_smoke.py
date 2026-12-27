@@ -27,6 +27,7 @@ import measurement_changes as mc
 import measurement_fixtures as fx
 from test_context_integration import ContextHTTP
 from test_measurement_ga4_changes import FakeGA4
+from test_measurement_ads_conversions import FakeAds, HIDDEN as HIDDEN_CONVERSION
 from playwright.sync_api import sync_playwright, expect
 
 
@@ -37,6 +38,7 @@ def main():
     c.update(ga4_property=fx.PROPERTY, gtm_account=fx.ACCOUNT, gtm_container=fx.CONTAINER,
              gtm_test_workspace=fx.TEST_WORKSPACE, gtm_test_destination='G-ABC123')
     fake = FakeGA4()
+    ads = FakeAds()
     errors = []
 
     def request(url, data=None, headers=None, method=None, **kwargs):
@@ -46,9 +48,18 @@ def main():
             return [{'results': [{'customer': {'id': fx.CID, 'autoTaggingEnabled': True}}]}]
         return fake.request(url, data, headers, method, **kwargs)
 
-    # Two staged changes: one new custom dimension and one Ads link.
+    def query(client, gaql, limit=500):
+        # Ads reads only: conversion actions, their evidence and auto-tagging.
+        if 'conversion_action' in gaql:
+            return ads.query(client, gaql, limit)
+        if 'auto_tagging_enabled' in gaql:
+            return [{'customer': {'id': fx.CID, 'autoTaggingEnabled': True}}]
+        raise AssertionError('Unexpected query ' + gaql)
+
+    # Staged changes: a custom dimension, an Ads link and a GA4 conversion in Ads.
     patches = [patch.object(e, 'token', return_value='fixture'),
                patch.object(api, 'get', side_effect=fake.get),
+               patch.object(e, 'query', side_effect=query),
                patch.object(e, 'request', side_effect=request),
                patch.object(e, 'report', return_value=copy.deepcopy(fx.ADS_ACTIONS))]
     for p in patches:
@@ -57,7 +68,9 @@ def main():
     dimension = mc.stage(app.db, c, 'ga4_custom_dimension', 'EVENT:servicio_solicitado')
     fake.links = [dict(fx.GOOGLE_ADS_LINKS['googleAdsLinks'][0], adsPersonalizationEnabled=True)]
     link = mc.stage(app.db, c, 'ga4_ads_link', fx.CID)
+    conversion = mc.stage(app.db, c, 'ads_ga4_conversion', 'form_submit')
     assert dimension['status'] == 'VALIDATED' and link['status'] == 'VALIDATED', (dimension, link)
+    assert conversion['status'] == 'VALIDATED', conversion
 
     try:
         with sync_playwright() as pw:
@@ -74,13 +87,16 @@ def main():
             select = page.locator('#measure-kind')
             expect(select).to_be_visible()
             values = select.locator('option').evaluate_all('nodes => nodes.map(n => n.value)')
-            assert values == ['ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link', 'gtm_publish'], values
+            assert values == ['ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link',
+                              'ads_ga4_conversion', 'gtm_publish'], values
 
             # 2. Choosing a kind updates the input hint instead of leaving the event one.
             select.select_option('ga4_custom_dimension')
             expect(page.locator('#measure-value')).to_have_attribute('placeholder', 'EVENT:servicio_solicitado')
             select.select_option('ga4_ads_link')
             expect(page.locator('#measure-value')).to_have_attribute('placeholder', '1234567890')
+            select.select_option('ads_ga4_conversion')
+            expect(page.locator('#measure-value')).to_have_attribute('placeholder', 'form_submit')
 
             # 3. Auditing GA4 shows findings and the manual-review table.
             page.click('#measure-ga4-audit')
@@ -88,15 +104,26 @@ def main():
             expect(page.get_by_text('Revisión manual en Google')).to_be_visible()
             expect(page.get_by_text('Medición mejorada', exact=False).first).to_be_visible()
 
-            # 4. Each staged change renders its own confirmation, disabled by default.
+            # 4. GA4-origin Ads conversions: inventory, primaries and manual steps.
+            page.click('#measure-ads-conversions')
+            expect(page.get_by_role('heading', name='Conversiones de Ads (GA4)')).to_be_visible()
+            expect(page.get_by_text('Pasos manuales (crear la conversión)')).to_be_visible()
+            expect(page.get_by_text('form_submit').first).to_be_visible()
+            expect(page.get_by_text('CREATION_NOT_SUPPORTED', exact=False).first).to_be_visible()
+
+            # 5. Each staged change renders its own confirmation, disabled by default.
             cards = page.locator('#measure-changes .approval-card')
-            expect(cards).to_have_count(2)
+            expect(cards).to_have_count(3)
             expect(page.get_by_text('Dimensión personalizada GA4: EVENT:servicio_solicitado')).to_be_visible()
             expect(page.get_by_text('Vínculo con Google Ads: ' + fx.CID)).to_be_visible()
+            expect(page.get_by_text('Conversión de Ads (GA4): form_submit')).to_be_visible()
             expect(page.get_by_text('Escribe exactamente CREAR DIMENSION EVENT:servicio_solicitado')).to_be_visible()
+            expect(page.get_by_text('Escribe exactamente CONVERSION ADS form_submit')).to_be_visible()
             expect(page.get_by_text('Escritura deshabilitada en .env.').first).to_be_visible()
             for i in range(cards.count()):
                 assert cards.nth(i).locator('.measure-approve').is_disabled(), 'approve must be disabled'
+            # The Ads conversion card is gated by ALLOW_ADS_WRITE, which is off here.
+            expect(page.get_by_text('Habilitar (importar)').first).to_be_visible()
 
             page.screenshot(path='/tmp/measurement-ga4-smoke.png', full_page=True)
             browser.close()
@@ -106,7 +133,7 @@ def main():
         fxctx.tearDown()
 
     assert not errors, errors
-    print('OK browser_measurement_ga4_smoke: auditoría GA4 y cambios preparados en la interfaz')
+    print('OK browser_measurement_ga4_smoke: auditoría GA4, conversiones Ads y cambios preparados en la interfaz')
 
 
 if __name__ == '__main__':
