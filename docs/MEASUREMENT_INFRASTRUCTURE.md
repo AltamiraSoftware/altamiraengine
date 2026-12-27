@@ -47,3 +47,11 @@ publicación y pruebas de navegador reales quedan por comprobar.
 Referencias: https://developers.google.com/tag-platform/tag-manager/api/v2/devguide ; https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces/quick_preview ; https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces.tags .
 
 Las pruebas son sintéticas. La compatibilidad real de los tipos y parámetros de GTM, la inicialización de la etiqueta base y el consentimiento requieren piloto en sandbox.
+
+## Incremento 3: medición orgánica y recorrido de eventos
+
+- Comparación GSC y GA4 de páginas autorizadas, mismo intervalo con margen de 3 días; Google organic y flujo web propio. No se atribuyen consultas ni se transforman ausencias en cero.
+- Señal positiva de métricas nativas enlazadas; no certifica la identidad del vínculo exacto, que se revisa en GA4.
+- Relectura actual de eventos, etiquetas, clave GA4 y acción Ads por propiedad/cuenta/evento. Contrato dataLayer sin parámetros para implementar en la web. No ejecuta pruebas ni certifica una conversión comercial.
+- UI y herramientas de consulta del asistente para planes y cruce orgánico. Sin nuevos permisos de escritura.
+- Referencia: https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema .

@@ -29,7 +29,7 @@ REVIEW=frozenset({
     'list_strategic_memory','get_strategic_memory','list_learning_evidence',
     'get_learning_evidence','get_business_comparison','list_experiments',
     'get_experiment','get_official_knowledge','evidence_gate',
-    'list_review_runs','list_measurement_changes','list_saved_diagnoses','list_seo_scans','list_cro_scans',
+    'list_measurement_plans','get_measurement_plan','read_organic_measurement','list_review_runs','list_measurement_changes','list_saved_diagnoses','list_seo_scans','list_cro_scans',
 })
 
 def review_sources(trace):

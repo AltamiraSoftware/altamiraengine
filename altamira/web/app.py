@@ -929,6 +929,12 @@ class Handler(BaseHTTPRequestHandler):
                     result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
                     return self.send(result)
+            if path=='/api/measurement/organic':
+                from altamira.measurement import measurement_organic as organic
+                return self.send(organic.report(c,body.get('days',28)))
+            if path=='/api/measurement/plan/progress':
+                from altamira.measurement import measurement_progress as progress
+                return self.send(progress.read(db,c,body.get('id'),body.get('days',30)))
             if path=='/api/measurement/infrastructure/audit':return self.send(mp.discover(c,body.get('days',30)))
             if path=='/api/measurement/plan':
                 values=mp.selected_events(body.get('events'))
