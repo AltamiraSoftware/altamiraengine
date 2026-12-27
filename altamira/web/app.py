@@ -1,5 +1,5 @@
 """Loopback-only local web application. Run: python app.py"""
-import json, os, re, sqlite3, uuid, secrets, threading, traceback
+import base64, csv, json, os, re, sqlite3, uuid, secrets, threading, traceback
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +31,7 @@ from altamira.ads import experiments
 from altamira.evidence import knowledge
 from altamira.ops import scheduler
 from altamira.evidence import client_documents as docs
+from altamira.evidence import research_archive
 from altamira.evidence import document_extract
 import hashlib
 from altamira.ai import jobs
@@ -49,7 +50,9 @@ ROOT=e.ROOT
 # más: la extracción de documentos (base64) y la importación de estudios. El JSON
 # puede duplicar el tamaño del texto (comillas y barras escapadas), de ahí el margen.
 BODY_LIMITS={'/api/documents/extract':4250000,
-             '/api/research/import':e.RESEARCH_MAX_CHARS*2+1000000}
+             '/api/research/import':e.RESEARCH_MAX_CHARS*4,
+             '/api/research/archive/preview':e.RESEARCH_MAX_CHARS*2,
+             '/api/research/archive/commit':e.RESEARCH_MAX_CHARS*2}
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True,mode=0o700)
 DB=DATA/'marketing.sqlite3'
 LOCK=threading.RLock()
@@ -152,6 +155,22 @@ def update_settings(c,body):
         tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
         audit(c['id'],'settings.update','Presupuesto, dominio y geo')
     return public_client(e.client(c['id']))
+
+def save_study(c,rows,*,append):
+    """Normalized keyword table used by the Google Ads comparison."""
+    dest=ROOT/'research';dest.mkdir(exist_ok=True)
+    with LOCK:
+        target=dest/(c['id']+'.csv')
+        if append and target.exists():
+            old=e.parse_research(c,target.read_text(encoding='utf-8-sig'))
+            if len(old)+len(rows)>3000:raise e.Problem('Máximo de 3.000 filas en el estudio combinado.')
+            rows=list({json.dumps(r,sort_keys=True,ensure_ascii=False):r for r in old+rows}.values())
+        tmp=dest/(c['id']+'.tmp')
+        with tmp.open('w',encoding='utf-8',newline='') as f:
+            writer=csv.DictWriter(f,fieldnames=e.RESEARCH_COLUMNS);writer.writeheader();writer.writerows(rows)
+        os.chmod(tmp,0o600);tmp.replace(target)
+    audit(c['id'],'research.import',str(len(rows))+' filas')
+    return rows
 
 def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
@@ -654,8 +673,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query)
-            if u.path in ('/','/style.css','/app.js','/presentation.js','/tasks.js'):
-                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js'}[u.path]
+            if u.path in ('/','/style.css','/app.js','/presentation.js','/tasks.js','/research.js'):
+                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js','/research.js':'research.js'}[u.path]
                 typ='text/html' if file=='index.html' else 'text/css' if file=='style.css' else 'text/javascript'
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
             if u.path=='/api/runtime':return self.send(control.status(db))
@@ -700,6 +719,19 @@ class Handler(BaseHTTPRequestHandler):
                 try:offset=int(q.get('offset',['0'])[0])
                 except ValueError:raise e.Problem('Posición inválida.') from None
                 return self.send(docs.get(db,c,q.get('id',[''])[0],offset))
+            if u.path=='/api/research/archive':return self.send({'items':research_archive.list_artifacts(db,c)})
+            if u.path in ('/api/research/archive/section','/api/research/archive/original','/api/research/archive/conflicts','/api/research/archive/search'):
+                ident=q.get('id',[''])[0]
+                try:version=int(q['version'][0]) if 'version' in q else None;offset=int(q.get('offset',['0'])[0])
+                except ValueError:raise e.Problem('Posición inválida.') from None
+                if u.path.endswith('/conflicts'):return self.send(research_archive.conflicts(db,c,ident,limit=100))
+                if u.path.endswith('/section'):return self.send(research_archive.section(db,c,ident,version,q.get('pointer',[''])[0],offset))
+                if u.path.endswith('/original'):
+                    name,raw=research_archive.original(db,c,ident,version)
+                    return self.send({'filename':name,'data':base64.b64encode(raw).decode()})
+                if not 0<=offset<=research_archive.MAX_ENTITIES*research_archive.MAX_VERSIONS or len(q.get('q',[''])[0])>200 or q.get('kind',['keyword'])[0] not in research_archive.KINDS:raise e.Problem('Búsqueda inválida.')
+                return self.send(research_archive.search(db,c,{'query':q.get('q',[''])[0],'versions':'all' if q.get('all',[''])[0]=='1' else 'latest','offset':offset,'limit':20,
+                                                               **({'artifact_id':ident} if ident else {}),**({'kind':q['kind'][0]} if 'kind' in q else {}),**({'phase':q['phase'][0][:200]} if 'phase' in q else {})}))
             if u.path=='/api/context':return self.send(ContextService(db,c).summary())
             if u.path=='/api/context/legacy':
                 try:cursor=int(q.get('cursor',['0'])[0])
@@ -919,10 +951,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ga4':return self.send(o.ga4(c,body.get('days',30)))
             if path=='/api/gsc':return self.send(o.gsc(c,body.get('days',30)))
             if path=='/api/research/import':
-                import csv,io
                 raw=body.get('csv',body.get('json'))
                 if not isinstance(raw,str) or not raw.strip() or len(raw)>e.RESEARCH_MAX_CHARS:raise e.Problem('Estudio vacío o demasiado grande (máximo '+str(e.RESEARCH_MAX_CHARS//(1024*1024))+' MB de texto).')
-                columns=e.RESEARCH_COLUMNS
                 rows=e.parse_research(c,raw,body.get('column_map'))
                 recognized=sum(bool(r['keyword'].strip()) for r in rows)
                 if body.get('preview') is True:return self.send({'rows':len(rows),'recognized_keywords':recognized,'columns':e.research_headers(raw)})
@@ -930,19 +960,42 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(filename,str) and filename:
                     for r in rows:
                         if not r.get('source'):r['source']=Path(filename).name[:100]
-                dest=ROOT/'research';dest.mkdir(exist_ok=True)
-                with LOCK:
-                    target=dest/(c['id']+'.csv')
-                    if body.get('append') is True and target.exists():
-                        old=e.parse_research(c,target.read_text(encoding='utf-8-sig'))
-                        if len(old)+len(rows)>3000:raise e.Problem('Máximo de 3.000 filas en el estudio combinado.')
-                        rows=list({json.dumps(r,sort_keys=True,ensure_ascii=False):r for r in old+rows}.values())
-                    tmp=dest/(c['id']+'.tmp')
-                    with tmp.open('w',encoding='utf-8',newline='') as f:
-                        writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
-                    os.chmod(tmp,0o600);tmp.replace(dest/(c['id']+'.csv'))
-                audit(c['id'],'research.import',str(len(rows))+' filas')
-                return self.send({'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+                rows=save_study(c,rows,append=body.get('append') is True)
+                # The table keeps only known columns; the file itself is archived whole.
+                archived={}
+                if body.get('original') is not None:
+                    try:
+                        kept=research_archive.archive(db,c,filename,body['original'])
+                        archived={'archive':{k:kept[k] for k in ('artifact_id','version','created')}}
+                        if kept['created']:audit(c['id'],'research.archive',kept['artifact_id']+' v'+str(kept['version']))
+                    except e.Problem as ex:archived={'archive_error':str(ex)[:500]}
+                return self.send({**archived,'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+            if path=='/api/research/archive/preview':return self.send(research_archive.preview(db,c,body))
+            if path=='/api/research/archive/commit':
+                if body.get('study') not in (None,'append','replace'):raise e.Problem('Destino del estudio inválido.')
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    result=research_archive.commit(db,fresh,body);study=result.pop('study')
+                    if result['created']:audit(c['id'],'research.archive',result['artifact_id']+' v'+str(result['version']))
+                    if body.get('study') and result['created']:
+                        try:
+                            if not study:raise e.Problem('El archivo no contiene una lista propia de palabras clave.')
+                            if len(study)>3000:raise e.Problem('Más de 3.000 palabras clave: el contraste con Google Ads no se ha actualizado.')
+                            rows=e.parse_research(fresh,json.dumps(study,ensure_ascii=False))
+                            for r in rows:r['source']=r.get('source') or Path(str(body.get('filename'))).name[:100]
+                            result['study_rows']=len(save_study(fresh,rows,append=body['study']=='append'))
+                        except e.Problem as ex:result['study_error']=str(ex)[:500]
+                return self.send(result)
+            if path=='/api/research/archive/share':
+                with mutation_lock():
+                    result=research_archive.share(db,e.client(c['id']),body.get('id'),body.get('version'),body.get('shared'),body.get('reviewed'))
+                    audit(c['id'],'research.share',result['artifact_id']+' '+str(result['shared']))
+                return self.send(result)
+            if path=='/api/research/archive/resolve':
+                with mutation_lock():
+                    result=research_archive.resolve(db,e.client(c['id']),body)
+                    audit(c['id'],'research.resolve',str(body.get('artifact_id'))+' '+str(body.get('field'))[:80])
+                return self.send(result)
             if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30)))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))

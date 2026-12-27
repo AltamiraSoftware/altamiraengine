@@ -12,13 +12,13 @@ from pathlib import Path
 
 from altamira.ops import backup
 from altamira.core import engine as e
+from altamira.core.runtime_control import WRITE_FLAGS
 from altamira.ads import optimization as o
 from altamira.measurement import measurement_gate as mg
 
 MAGIC=b'ALTAMIRA-CONFIG-1\x00'
 MAX_BYTES=1024*1024
-FLAGS={'ALLOW_ADS_WRITE':'false','ALLOW_MEASUREMENT_WRITE':'false',
-       'ALLOW_GTM_PUBLISH':'false','ALLOW_BROWSER':'false','AI_ALLOW_REMOTE_COMPATIBLE':'false'}
+FLAGS={**{flag:'false' for flag in WRITE_FLAGS},'ALLOW_BROWSER':'false','AI_ALLOW_REMOTE_COMPATIBLE':'false'}
 BASE_FIELDS=('id','name','domain','sector','location','services','monthly_cap','geo_ids')
 
 

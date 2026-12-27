@@ -1,3 +1,28 @@
+# Registro de cambios
+
+Lo más reciente va primero. A partir de «Estado de desarrollo y traspaso» se
+conserva el ROADMAP anterior sin cambios: sus pendientes y nombres de rama son de
+su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
+
+## 27 de diciembre de 2026 — contrato de producto y archivo de investigaciones
+
+Requisitos: P0, P1, F03, H-04, H-06, NFR-05, NFR-06, NFR-07, NFR-09 y NFR-12.
+
+- Se adopta PRODUCT_SPEC y se separan estado, operación, datos, seguridad,
+  aceptación e historial. README y ROADMAP pasan enteros a OPERATIONS y a este
+  documento.
+- Biblioteca de investigación: originales inmutables, versiones, fases, cobertura,
+  contradicciones y permiso para la IA por versión.
+- El asistente consulta el archivo por texto, tipo, fase, proveedor y fecha, y
+  cita versión y apartado.
+- **Corregido:** una eliminación (`remove`, `REMOVED`, `DELETE` o archivar) se
+  rechaza antes de la red aunque llegue dentro de una operación autorizada.
+  Ninguna función la generaba; faltaba el tope.
+- **Corregido:** restaurar la configuración apaga los seis interruptores de
+  escritura, no tres. La comprobación previa también informa de los seis.
+- Nada se ha retirado. Rutas, herramientas y acciones quedan fijadas en
+  `tests/contract/baseline.json`.
+
 # Estado de desarrollo y traspaso
 
 Rama de trabajo: `feat/client-context-phase1`. No fusionar a `main` sin autorización.

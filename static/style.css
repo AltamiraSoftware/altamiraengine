@@ -331,3 +331,16 @@ dd ul{margin:0;padding-left:18px}
  .form input:not([type=checkbox]),.form select,.form textarea{width:100%}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+
+/* Research library */
+.library-item>summary .chip,.library-conflict>summary .chip{margin-left:6px}
+.library-item table,.library-preview table{margin:10px 0}
+.library-preview>h3{margin-top:0}
+.library-preview .form,.library-conflict .form{margin-top:14px}
+.library-detail dl{display:grid;grid-template-columns:minmax(120px,240px) minmax(0,1fr);gap:8px 18px}
+.library-detail dt{font-weight:600;overflow-wrap:anywhere}.library-detail dd{margin:0;overflow-wrap:anywhere}
+.library-detail dd button{text-align:left;margin:0}
+.library-results>p{margin-top:12px}.library-detail>h4{margin:20px 0 8px}
+.library-differs{color:var(--red)}
+.library-item td button{margin:0 4px 4px 0}
+@media(max-width:700px){.library-detail dl{grid-template-columns:minmax(0,1fr)}}

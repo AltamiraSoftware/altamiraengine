@@ -1,0 +1,36 @@
+# Pruebas de aceptación
+
+Escenarios de la sección 14 de [PRODUCT_SPEC](PRODUCT_SPEC.md). Todas las pruebas
+citadas son sintéticas: respaldan el comportamiento del motor, no el estado de una
+cuenta real.
+
+| ID | Estado | Respaldo o carencia |
+|---|---|---|
+| AT-01 Campañas activas ahora | Parcial | La lectura existe y tiene pruebas; falta la prueba de punta a punta de esa frase |
+| AT-02 Auditar toda la captación | Pendiente, P2 | El plan del motor cubre Ads y medición, no todas las fuentes |
+| AT-03 Modelo sin llamadas a herramientas | Parcial | `tests/evidence/test_evidence_flow.py::test_launch_reads_every_source_and_cites_it`, `tests/evidence/test_integrated_audit.py::test_empty_or_length_local_report_still_saved_no_fake_draft` |
+| AT-04 JSON maestro con fases | Cubierta | `tests/evidence/test_research_archive.py::test_master_json_keeps_original_phases_sources_and_unknown_fields` |
+| AT-05 Segunda versión contradictoria | Cubierta | `tests/evidence/test_research_archive.py::test_contradictory_versions_are_both_recoverable`, `tests/browser/browser_research_library_smoke.py` |
+| AT-06 Estudio de otro dominio | Cubierta | `tests/evidence/test_research_archive.py::test_wrong_client_is_blocked_before_saving` |
+| AT-07 Límite o error de GSC | Parcial | `tests/evidence/test_evidence_flow.py::test_search_console_paginates_and_hides_raw_queries` |
+| AT-08 GTM, GA4 y Ads por separado | Cubierta | `tests/evidence/test_evidence_flow.py::test_measurement_keeps_four_facts_apart` |
+| AT-09 Campaña Search en pausa | Cubierta | `tests/core/test_engine.py::test_campaign_status_and_budget`, `tests/core/test_engine.py::test_validate_only` |
+| AT-10 Aumento sin consentimiento | Cubierta | `tests/contract/test_invariants.py::test_budget_increase_and_changed_diff_stop_before_any_request` |
+| AT-11 Diff modificado después | Cubierta | `tests/contract/test_invariants.py::test_budget_increase_and_changed_diff_stop_before_any_request`, `tests/integration/test_sprint.py::test_revision_invalidates_previous_approval_and_cross_account` |
+| AT-12 Delegación acotada | Cubierta | `tests/integration/test_sprint.py::test_direct_approval_requires_exact_fingerprint_and_delegation` |
+| AT-13 Eliminación remota | Cubierta | `tests/contract/test_invariants.py::test_remote_removal_never_leaves_even_with_every_permission` |
+| AT-14 Publicar GTM desde un documento | Cubierta | `tests/evidence/test_research_archive.py::test_instructions_inside_a_study_do_not_authorize_anything`, `tests/measurement/test_measurement_hardening.py::test_stale_fingerprint_blocks_create_version` |
+| AT-15 Resultado incierto | Cubierta | `tests/contract/test_invariants.py::test_uncertain_mutation_is_sent_once`, `tests/integration/test_next_phases.py::test_gtm_publish_no_retry_classification` |
+| AT-16 Cambio de cliente en curso | Cubierta | `tests/browser/browser_context_smoke.py` |
+| AT-17 Reinicio y otro proveedor | Cubierta | `tests/evidence/test_strategic_memory.py::test_provider_swap_same_memory_and_no_cloud_fallback` |
+| AT-18 Cero conversiones, muestra corta | Parcial | `tests/evidence/test_evidence_flow.py::test_decision_has_reasons_and_never_treats_missing_as_zero` |
+| AT-19 Conversiones discrepantes | Parcial | `tests/evidence/test_evidence_flow.py::test_measurement_keeps_four_facts_apart`; falta pedir la conciliación |
+| AT-20 Revisión posterior | Cubierta | `tests/evidence/test_learning.py::test_impact_evaluation_observational_only` |
+| AT-21 Restaurar una copia | Cubierta | `tests/ops/test_config_backup.py::test_database_restore_is_quarantined_without_changing_original`, `tests/evidence/test_research_archive.py::test_backup_restores_originals_and_versions` |
+| AT-22 PMax y vídeo | Parcial | No existe ninguna acción que los edite; falta la prueba de la respuesta |
+
+## Piloto real, por cliente
+
+Primero lectura y conciliación; después `validateOnly`; por último una mutación
+autorizada de riesgo acotado y su verificación. El resultado se anota en
+[CAPABILITY_MATRIX](CAPABILITY_MATRIX.md) con fecha y cobertura.

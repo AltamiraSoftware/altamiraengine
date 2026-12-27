@@ -249,6 +249,7 @@ class Collector:
             self.campaign(row)
         if wants or 'research' in self.groups:
             self.research()
+            self.archive()
         if wants or 'memory' in self.groups:
             self.documents(documents['items'])
         self.saved(diagnoses)
@@ -383,6 +384,19 @@ class Collector:
                         'commercial_requests': {'state': 'CON_DATOS' if commercial['recorded_days'] else 'SIN_REGISTROS', 'recorded_days': commercial['recorded_days'], 'latest': commercial['latest']}},
                   note='Evento recibido, conversión principal efectiva, conversión atribuida y solicitud comercial son hechos distintos; ninguno sustituye a otro.')
         return {'effective': effective['review'], 'pending': pending}
+
+    def archive(self):
+        """What the shared studies cover, so the model asks for the exact part."""
+        found = self.ctx.query('list_research_archive', {'limit': 10})
+        if not found['total']:
+            return
+        pending = []
+        for item in found['items']:
+            if item['coverage'] != 'complete':
+                pending.append('Estudio «' + item['title'] + '» v' + str(item['version']) + ' con apartados sin interpretar: consulta el original antes de concluir ausencias.')
+            if item['conflicts_unresolved']:
+                pending.append('Estudio «' + item['title'] + '»: ' + str(item['conflicts_unresolved']) + ' datos contradictorios sin decisión del operador.')
+        self._add('research_archive', 'OK', scope={'client': self.c['id']}, rows=found['total'], pending=pending, data=found['items'], note=found['note'])
 
     def research(self):
         rows, modified = self.ctx._research()
@@ -551,6 +565,10 @@ def summary(flow):
             lines.append('Medición ' + where + ': evento en GA4 ' + label(data['event_received']['state']) + ', objetivo efectivo ' + label(data['effective_primary']['review']) + ', atribución ' + label(data['attributed_conversions']['state']) + ', solicitudes comerciales ' + label(data['commercial_requests']['state']) + '.')
         elif kind == 'research' and data:
             lines.append('Estudio importado: ' + str(s['rows']) + ' filas analizadas; canal recomendado ' + ', '.join(label(k) + ' ' + str(v) for k, v in data['by_channel'].items()) + '. Primeras: ' + ', '.join('«' + r['keyword'] + '»' for r in data['rows'][:3]) + '.')
+        elif kind == 'research_archive' and data:
+            for d in data:
+                lines.append('Investigación archivada «' + d['title'] + '» v' + str(d['version']) + (', datos del ' + d['obtained_at'] if d['obtained_at'] else ', sin fecha de datos')
+                             + ': ' + ', '.join(str(n) + ' ' + k for k, n in list(d['entities'].items())[:6]) + '.')
         elif kind == 'documents' and data:
             for ident in dict.fromkeys(d['id'] for d in data):
                 own = [d for d in data if d['id'] == ident]

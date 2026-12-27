@@ -3,10 +3,11 @@ import importlib.util,json,os,sqlite3,sys,stat,shutil
 from contextlib import closing
 from pathlib import Path
 from altamira.core import engine as e
+from altamira.core.runtime_control import WRITE_FLAGS
 
 def check():
     root=e.ROOT;db=root/'data/marketing.sqlite3';env=root/'.env'
-    out={'python':sys.version.split()[0],'sqlite':sqlite3.sqlite_version,'write_flags':{k:e.env(k).lower()=='true' for k in ('ALLOW_ADS_WRITE','ALLOW_MEASUREMENT_WRITE','ALLOW_GTM_PUBLISH')},
+    out={'python':sys.version.split()[0],'sqlite':sqlite3.sqlite_version,'write_flags':{k:e.env(k).lower()=='true' for k in WRITE_FLAGS},
          'credentials_defined':{k:bool(e.env(k)) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')},
          'optional':{'cryptography':bool(importlib.util.find_spec('cryptography')),'pdftotext':bool(shutil.which('pdftotext') and shutil.which('prlimit')),'playwright':bool(importlib.util.find_spec('playwright'))}}
     # POSIX mode bits say nothing about Windows ACLs: report unknown, not False.
