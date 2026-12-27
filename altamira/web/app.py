@@ -20,6 +20,7 @@ from altamira.measurement import measurement_onboarding as onboarding
 from altamira.measurement import measurement_ads_conversions as ads_conversions
 from altamira.measurement import measurement_inventory as mi
 from altamira.measurement import measurement_workspace as mw
+from altamira.measurement import measurement_plan as mp
 from altamira.seo import seo_intelligence as seo_intel
 from altamira.ads import sem_intelligence as sem
 from altamira.evidence import learning
@@ -776,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:raise e.Problem('Periodo inválido.') from None
                 if not 1<=days<=90:raise e.Problem('Periodo fuera de rango (1-90 días).')
                 return self.send(ads_conversions.inventory(c,days))
+            if u.path=='/api/measurement/plans':return self.send({'catalog':mp.catalog(),'items':mp.list_plans(db,c)})
+            if u.path=='/api/measurement/plan':return self.send(mp.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
             if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
             if u.path=='/api/measurement/ga4/audit':
@@ -924,6 +927,18 @@ class Handler(BaseHTTPRequestHandler):
                     result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
                     return self.send(result)
+            if path=='/api/measurement/infrastructure/audit':return self.send(mp.discover(c,body.get('days',30)))
+            if path=='/api/measurement/plan':
+                values=mp.selected_events(body.get('events'))
+                evidence=mp.discover(c,body.get('days',30))
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    result=mp.save(db,fresh,values,evidence)
+                    audit(c['id'],'measurement.plan',result['id'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/event':
+                spec=mp.event_spec(db,c,body.get('id'),body.get('event'))
+                return self.send({'spec':spec,'draft':mw.draft(c,spec)})
             if path=='/api/measurement/workspace/draft':return self.send(mw.draft(c,{k:v for k,v in body.items() if k!='client'}))
             if path=='/api/measurement/workspace/inspection':return self.send(mw.inspection(c,body.get('workspace_id')))
             if path=='/api/measurement/workspace/create':
