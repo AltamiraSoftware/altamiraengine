@@ -85,7 +85,7 @@ function renderProposals(host,items,cid,mine,reload){
    await api('/api/proposals/get?'+new URLSearchParams({client:cid,id:rec.id,kind:rec.kind}));
    if(mine!==seq||cid!==current)return;
    if(action!=='validate'&&host.id==='chatApprovals'&&$('#proposal-status')?.value==='PENDING'&&!['DRAFT','VALIDATED','VALIDATING','REVIEW_REQUIRED'].includes(done.status))$('#proposal-status').value='';
-   count();notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+done.status);await reload();
+   count();notify(action==='validate'?'Validación completada: no se modificó Ads':'Resultado: '+AltamiraView.stateName(done.status));await reload();
   }catch(e){
    if(mine!==seq||cid!==current)return;
    // Any action can leave uncertain state: refresh the record after an error, never repeat the operation.
@@ -96,7 +96,7 @@ function renderProposals(host,items,cid,mine,reload){
  }));
  host.querySelectorAll('.chat-revise').forEach(b=>b.onclick=()=>{if(mine!==seq||cid!==current)return;const rec=items[Number(b.dataset.i)];const card=b.closest('.proposal-card');if(card.querySelector('.revision-editor'))return;const editor=document.createElement('div');editor.className='section revision-editor';card.appendChild(editor);revisionEditor(editor,cid,mine,reload,rec)});
  host.querySelectorAll('.chat-policy').forEach(b=>b.onclick=()=>{if(mine!==seq||cid!==current)return;const card=b.closest('.proposal-card');let box=card.querySelector('.policy-review');if(box){box.remove();return}box=document.createElement('div');box.className='section policy-review';card.appendChild(box);policyReview(box,cid,mine,items[Number(b.dataset.i)],reload)});
- act('.chat-validate','validate');act('.chat-run','validate-apply');act('.chat-apply','apply');
+ act('.chat-validate','validate');act('.chat-verify','verify');act('.chat-run','validate-apply');act('.chat-apply','apply');
 }
 async function chatApprovals(cid,mine,offset=0){
  const host=$('#chatApprovals');if(!host||mine!==seq||cid!==current)return;

@@ -10,6 +10,7 @@ from altamira.ads import campaign_verification as cv
 from altamira.ads import research_ads
 from altamira.core import engine as e
 from altamira.ads import optimization as o
+from altamira.ai import answer_check
 from altamira.ai import assistant as ai
 from altamira.ai import ai_provider as providers
 from altamira.evidence import strategic_memory as sm
@@ -509,7 +510,8 @@ def execute_chat_drafts(c,result):
                         outcomes.append({'id':i,'status':done['status'],'message':'Diff Search validado; requiere confirmación individual. No aplicado.'})
                         continue
                     done=validate_apply(c,kind,rec)
-                    outcomes.append({'id':i,'status':done['status']})
+                    found=(done.get('result') or {}).get('verification') if kind=='plans' else None
+                    outcomes.append({'id':i,'status':done['status'],**({'message':'. '.join(cv.describe(found))} if found else {})})
                 except e.Problem as ex:
                     current=get_work(c,i) if kind=='work' else get_plan(c,i)
                     outcomes.append({'id':i,'status':current['status'],'message':str(ex)[:1000]})
@@ -646,7 +648,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             stage='presentation'
             if result['autonomous']:
                 result['answer']+='\n\n**Estado devuelto por el motor local** (no generado por la IA):\n'+'\n'.join(
-                    '- '+str(r.get('id',''))+' · '+str(r.get('status','REVIEW_REQUIRED'))+
+                    '- '+str(r.get('id',''))+' · '+answer_check.state(r.get('status','REVIEW_REQUIRED'))+
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if not write_permitted:
                 result['answer']+='\n\nParada de emergencia activa o autorización invalidada durante el turno. No se han iniciado nuevas ejecuciones automáticas.'

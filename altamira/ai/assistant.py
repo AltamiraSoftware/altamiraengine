@@ -3,6 +3,7 @@ import json,urllib.parse,re,unicodedata,hashlib
 from decimal import Decimal
 from altamira.seo import browser_audit as ba
 from altamira.core import engine as e
+from altamira.ai import answer_check
 from altamira.ai import ai_provider as providers
 from altamira.evidence import evidence_flow as flow
 from altamira.evidence import evidence_policy as ep
@@ -600,6 +601,16 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
                 values=' / '.join(ae.number(v) for v in sorted(item['values']))
                 text+='\n- '+item['name']+' ('+ident+'): '+values+' al día'+(' · estimación 30,4 días: '+' / '.join(ae.number((v*Decimal('30.4')).quantize(Decimal('.01'))) for v in sorted(item['values'])))+(' (lecturas discrepantes; verificar)' if len(item['values'])>1 else '')+'.'
             text+='\nEstos valores calculados prevalecen frente a cualquier conversión de unidades hecha en el texto del modelo.'
+        if completion!='campaign':
+            # What the engine read this turn prevails over the prose, and is said first.
+            seen_ads=[v for v in detail_cache.values() if isinstance(v,list)]+([v for k,v in planned.captures.items() if isinstance(k,tuple) and k[0]=='campaign_config'] if planned else [])
+            study_rows=planned.sources.get('research') if planned else None
+            fixes=answer_check.contradictions(text,known=answer_check.campaigns(seen_ads),ads=sum(len(x.get('groups') or []) for x in saved if isinstance(x,dict) and x.get('groups')),
+                measured=any(k.startswith('measurement:') and v['data'] for k,v in planned.sources.items()) if planned else 'objetivos y medición' in answer_check.consulted(trace)[0],
+                sample=(len(study_rows['data']['rows']),study_rows['rows']) if study_rows and study_rows['data'] else None)
+            if fixes:text='**Datos comprobados que corrigen el texto siguiente:**\n'+'\n'.join('- '+x for x in fixes)+'\n\n'+text
+            good,bad=answer_check.consulted(trace)
+            if good and not planned:text+='\n\n**Fuentes consultadas en este turno:** '+', '.join(good)+('. Sin respuesta: '+', '.join(bad) if bad else '')+'.'
         text+=engine_notes(text)
         if record_tool and (planned or proposal_sources):
             # Kept apart: what exists, what was read and what reached each draft.

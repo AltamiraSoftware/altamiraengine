@@ -57,8 +57,12 @@ class Tests(unittest.TestCase):
         if kind=='goal_config':return [{'conversionGoalCampaignConfig':{'campaign':CAM,'goalConfigLevel':'CAMPAIGN'}}]
         if kind=='goals':return [{'campaignConversionGoal':{'campaign':CAM,'category':'SUBMIT_LEAD_FORM','origin':'WEBSITE','biddable':True}}]
         return [{'campaign':{'id':'10'},'campaignCriterion':{'location':{'geoTargetConstant':'geoTargetConstants/1'}}}]
+    with patch.object(e,'report',side_effect=report),patch.object(o,'read',side_effect=read),patch.object(e,'query',return_value=[]),patch.object(o.cv,'read',return_value=({},{'ads':'sin lectura'})):
+        with self.assertRaisesRegex(e.Problem,'Activación bloqueada'):o.autonomous_preflight(c,p,grant,inv)   # unknown policy state never activates
+    gate=self.enterContext(patch.object(o.cv,'gate'))
     with patch.object(e,'report',side_effect=report),patch.object(e,'query',return_value=[{'metrics':{'costMicros':'1000000'}}]),patch.object(o,'read',side_effect=read):
         self.assertIn('projected',o.autonomous_preflight(c,p,grant,inv))
+        gate.assert_called_once_with(c,CAM,automatic=True)
         with self.assertRaises(e.Problem):o.autonomous_preflight(c,p,dict(grant,max_daily='9'),inv)
         with self.assertRaises(e.Problem):o.autonomous_preflight(c,p,dict(grant,action='increase_budget'),inv)
     with patch.object(e,'report',side_effect=report),patch.object(e,'query',return_value=[{'metrics':{'costMicros':'999000000'}}]),patch.object(o,'read',side_effect=read):

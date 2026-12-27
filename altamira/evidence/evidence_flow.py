@@ -566,11 +566,11 @@ def summary(flow):
             lines.append(text)
         elif kind == 'ads_performance':
             m = (data or {}).get('current', {}).get('metrics') if data else None
-            lines.append('Rendimiento Search ' + where + ', ' + ' a '.join(s['period']) + ': ' + (str(m['clicks']) + ' clics, coste ' + str(m['cost']) + ', ' + str(m['conversions']) + ' conversiones atribuidas.' if m else 'sin filas; no equivale a cero.'))
+            lines.append('Rendimiento Search histórico ' + where + ', ' + ' a '.join(s['period']) + ': ' + (str(m['clicks']) + ' clics, coste ' + str(m['cost']) + ', ' + str(m['conversions']) + ' conversiones atribuidas.' if m else 'sin filas; no equivale a cero.'))
         elif kind == 'measurement':
             lines.append('Medición ' + where + ': evento en GA4 ' + label(data['event_received']['state']) + ', objetivo efectivo ' + label(data['effective_primary']['review']) + ', atribución ' + label(data['attributed_conversions']['state']) + ', solicitudes comerciales ' + label(data['commercial_requests']['state']) + '.')
         elif kind == 'research' and data:
-            lines.append('Estudio importado: ' + str(s['rows']) + ' filas analizadas; canal recomendado ' + ', '.join(label(k) + ' ' + str(v) for k, v in data['by_channel'].items()) + '. Primeras: ' + ', '.join('«' + r['keyword'] + '»' for r in data['rows'][:3]) + '.')
+            lines.append('Estudio importado (datos estimados por terceros): ' + str(s['rows']) + ' filas analizadas por el motor, ' + str(len(data['rows'])) + ' de muestra; canal recomendado ' + ', '.join(label(k) + ' ' + str(v) for k, v in data['by_channel'].items()) + '. Primeras: ' + ', '.join('«' + r['keyword'] + '»' for r in data['rows'][:3]) + '.')
         elif kind == 'research_archive' and data:
             for d in data:
                 lines.append('Investigación archivada «' + d['title'] + '» v' + str(d['version']) + (', datos del ' + d['obtained_at'] if d['obtained_at'] else ', sin fecha de datos')
