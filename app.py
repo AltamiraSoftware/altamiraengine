@@ -41,6 +41,12 @@ import turn_store as turns
 import context_legacy as legacy
 from proposal_service import ProposalService
 ROOT=e.ROOT
+
+# Tope de cuerpo por ruta. Por defecto 500.000 bytes; solo estas rutas necesitan
+# más: la extracción de documentos (base64) y la importación de estudios. El JSON
+# puede duplicar el tamaño del texto (comillas y barras escapadas), de ahí el margen.
+BODY_LIMITS={'/api/documents/extract':4250000,
+             '/api/research/import':e.RESEARCH_MAX_CHARS*2+1000000}
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True,mode=0o700)
 DB=DATA/'marketing.sqlite3'
 LOCK=threading.RLock()
@@ -647,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/runtime':return self.send(control.status(db))
             if u.path=='/api/bootstrap':
                 cs=e.clients();provider=providers.public_status()
-                return self.send({'clients':[dict(public_client(c),configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true','runtime':control.status(db)})
+                return self.send({'clients':[dict(public_client(c),configured=bool(e.env(c['id'].upper()+'_ADS_CUSTOMER_ID'))) for c in cs], 'token':SESSION,'ai':provider['configured'],'model':provider['model'],'ai_provider':provider,'google':all(e.env(k) for k in ('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REFRESH_TOKEN')),'write':e.env('ALLOW_ADS_WRITE').lower()=='true','limits':{'research_chars':e.RESEARCH_MAX_CHARS},'runtime':control.status(db)})
             c=e.client(q.get('client',[''])[0])
             if u.path=='/api/proposals':
                 args={k:v[0] for k,v in q.items() if k!='client'}
@@ -742,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
             self.guard(True)
             path=urlsplit(self.path).path
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=(4250000 if path=='/api/documents/extract' else 500000):raise e.Problem('Petición demasiado grande o vacía.')
+            if not 0<n<=BODY_LIMITS.get(path,500000):raise e.Problem('Petición demasiado grande o vacía.')
             body=json.loads(self.rfile.read(n))
             if path=='/api/runtime/stop':return self.send(control.transition(db,freeze=True))
             if path=='/api/runtime/rearm':return self.send(control.transition(db,freeze=False,epoch=body.get('epoch'),confirm=body.get('confirm')))
@@ -907,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/research/import':
                 import csv,io
                 raw=body.get('csv',body.get('json'))
-                if not isinstance(raw,str) or not raw.strip() or len(raw)>400000:raise e.Problem('Estudio vacío o demasiado grande (400 KB de texto máximo).')
+                if not isinstance(raw,str) or not raw.strip() or len(raw)>e.RESEARCH_MAX_CHARS:raise e.Problem('Estudio vacío o demasiado grande (máximo '+str(e.RESEARCH_MAX_CHARS//(1024*1024))+' MB de texto).')
                 columns=e.RESEARCH_COLUMNS
                 rows=e.parse_research(c,raw,body.get('column_map'))
                 recognized=sum(bool(r['keyword'].strip()) for r in rows)

@@ -48,3 +48,5 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Smoke de la pestaña Medición
         run: python tests/browser_measurement_ga4_smoke.py
+      - name: Smoke de importación de estudio
+        run: python tests/browser_study_limit_smoke.py

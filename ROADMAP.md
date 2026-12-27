@@ -585,3 +585,25 @@ Revisión de secretos (sin mostrar valores): 0 coincidencias de claves, tokens,
 secretos de cliente o claves privadas en `git log -p af0164b..HEAD` ni en el árbol;
 el único archivo sensible rastreado es `.env.example` (solo nombres de clave). `.env`,
 `clients.local.json` y `data/` siguen ignorados.
+
+### Límite de importación de estudios (Semrush)
+
+Subir un export real fallaba en **dos** muros distintos: el tope de cuerpo HTTP de
+`do_POST` (500.000 bytes para cualquier ruta, ≈488 KB) y el límite propio de
+`/api/research/import` (400.000 caracteres). Se separan ahora:
+
+- `engine.RESEARCH_MAX_CHARS` = 8 MiB de texto, usado por el servidor y publicado en
+  `/api/bootstrap` como `limits.research_chars`; la interfaz deja de repetir la cifra
+  (`studyMaxChars()`), así que el mensaje de error y el límite no pueden divergir.
+- `app.BODY_LIMITS`: tope de cuerpo por ruta. El valor por defecto sigue en 500.000
+  bytes; solo `/api/documents/extract` (base64) y `/api/research/import`
+  (`2 × RESEARCH_MAX_CHARS + 1 MB`, porque el JSON puede duplicar el texto escapado)
+  lo amplían.
+- El tope analítico no cambia: `parse_research` sigue aceptando **3.000 filas** como
+  máximo. Un export mayor se rechaza con ese mensaje, no con el de tamaño.
+
+Regresiones: `tests/test_research_import_limit.py` (6 casos: estudio de 1,2 MB
+aceptado, preview sin escribir, texto por encima del nuevo tope con el tamaño real en
+el mensaje, tope de filas intacto, cuerpo grande rechazado en otras rutas, estudio
+vacío) y `tests/browser_study_limit_smoke.py` (Chromium: 1,2 MB subidos por el
+`<input type=file>` real, archivo escrito en disco y aviso de 8 MB al pasarse).
