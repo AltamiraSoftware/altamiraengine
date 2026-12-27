@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
 from altamira.core import file_lock
+from altamira.ads import campaign_verification as cv
 from altamira.ads import research_ads
 from altamira.core import engine as e
 from altamira.ads import optimization as o
@@ -402,14 +403,26 @@ def apply_campaign(c,rec):
         set_state(c,i,'REVIEW_REQUIRED',{'message':'No se confirmó la ejecución. Comprueba el inventario antes de volver a crear una campaña.'})
         raise
     set_state(c,i,'CREATED_PAUSED',result)
-    try:
-        inv=e.report(c,'inventory')
-        resources={r.get('campaignResult',{}).get('resourceName') for r in result.get('mutateOperationResponses',[]) if r.get('campaignResult')}
-        matches=[x for x in inv if 'customers/'+e.customer(c)+'/campaigns/'+str(x.get('campaign',{}).get('id')) in resources and x.get('campaign',{}).get('name')==rec['plan']['name']]
-        state='VERIFIED_PAUSED' if len(resources)==1 and len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
-        set_state(c,i,state,{'mutation':result,'verification':matches})
-    except e.Problem:pass
-    return get_plan(c,i)
+    return verify_campaign(c,get_plan(c,i))
+
+def verify_campaign(c,rec):
+    """Read the created campaign again and record what Google holds. Never writes to Ads."""
+    check_record_account(c,rec,require=True)
+    if rec['status'] not in cv.VERIFIABLE:raise e.Problem('Solo se comprueban campañas ya enviadas a Google Ads.')
+    result=dict(rec.get('result') or {});result={'mutation':result} if 'mutateOperationResponses' in result else result
+    try:target=cv.created(c,rec['plan'],result)
+    except e.Problem as ex:target=None;result['verification_error']=str(ex)[:300]
+    else:result.pop('verification_error',None)
+    if not target:
+        if 'verification_error' not in result:result['verification_error']='No se encuentra en Google Ads una única campaña con este nombre. No la vuelvas a crear sin revisar la cuenta.'
+        state=rec['status'] if rec['status']=='CREATED_PAUSED' and 'mutation' in result else 'REVIEW_REQUIRED'
+    else:
+        found=cv.verify(c,rec['plan'],target);result['verification']=found
+        state=found['state']
+        # Activated later through its own approval: that is a fact, not a mismatch of this draft.
+        if found['different']==['Estado'] and found['campaign_status']=='ENABLED' and rec['status']=='VERIFIED_PAUSED':state='VERIFIED_PAUSED'
+    set_state(c,rec['id'],state,result)
+    return get_plan(c,rec['id'])
 
 @control.scoped(lambda:db(),write=True)
 def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False,reviewed_fingerprint=None):
@@ -1052,6 +1065,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/plans/validate':
                 with mutation_lock():
                     c=e.client(c['id']);return self.send(validate_saved(c,'plans',get_plan(c,body.get('id'))))
+            if path=='/api/plans/verify':
+                with mutation_lock():return self.send(verify_campaign(c,get_plan(c,body.get('id'))))
             if path=='/api/plans/apply':
                 with mutation_lock():
                     c=e.client(c['id']);rec=get_plan(c,body.get('id'))

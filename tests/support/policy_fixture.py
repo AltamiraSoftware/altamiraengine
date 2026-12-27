@@ -7,6 +7,8 @@ import io
 import json
 import urllib.error
 
+from tests.support.google_account import Account
+
 DRAFT = 'f23419313bd04861a7401a297bde767f'
 POLICY = 'Health in personalized advertising'
 KEYWORDS = ['terapia ansiedad', 'terapia depresion', 'psicologo ansiedad', 'psicologo depresion', 'tratamiento ansiedad', 'tratamiento insomnio', 'terapia insomnio']
@@ -35,9 +37,12 @@ class Google:
 
     def __init__(self, refuse=()):
         self.sent, self.refuse, self.fail_apply = [], set(refuse), False
+        self.account = Account()
 
     def __call__(self, request, timeout=None):
         body = json.loads(request.data)
+        if 'query' in body:      # a reading, never counted as something sent to change the account
+            return io.BytesIO(json.dumps([{'results': self.account.query(body['query'])}]).encode())
         self.sent.append(body)
         errors = []
         for i, op in enumerate(body['mutateOperations']):
@@ -49,7 +54,7 @@ class Google:
             raise http_error(errors)
         if self.fail_apply and not body['validateOnly']:
             raise TimeoutError()
-        answer = {} if body['validateOnly'] else {'mutateOperationResponses': [{'campaignResult': {'resourceName': 'customers/1111111111/campaigns/77'}}]}
+        answer = {} if body['validateOnly'] else self.account.create(body['mutateOperations'])
         return io.BytesIO(json.dumps(answer).encode())
 
     def keys_sent(self):

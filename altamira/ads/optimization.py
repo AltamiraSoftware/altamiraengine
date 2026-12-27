@@ -10,6 +10,7 @@ from altamira.ads import search_actions as sa
 from altamira.ads import keyword_guard as kg
 from altamira.ads import ad_actions as aa
 from altamira.ads import campaign_actions as ca
+from altamira.ads import campaign_verification as cv
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
 QUERY={
@@ -438,6 +439,7 @@ def autonomous_preflight(c,p,grant,inv):
     cid=str(row['campaign']['id'])
     measurement=mg.check(c,a['target'],read)
     if t=='enable_campaign':
+        cv.gate(c,a['target'],automatic=True)
         locations=read(c,'locations')
         actual=ca.active_geo_ids([r for r in locations if str(r['campaign']['id'])==cid])
         if len(locations)>=500 or not actual or not actual<=set(map(str,c.get('geo_ids',[]))):raise e.Problem('Ubicaciones positivas no autorizadas o no verificables.')
@@ -474,6 +476,8 @@ def validate(c,p):
     inv=inventory(c,p)
     if any(x['type'] in sa.KEYWORD_TYPES for x in p.get('actions',[])):inv['shared_negatives']=kg.read_shared(c)
     a=build(c,p,inv)
+    for action in p.get('actions',[]):
+        if action['type']=='enable_campaign':cv.gate(c,action['target'],automatic=False)
     live_urls={url for d in a["diff"] for url in d.get("destinations",[])}
     for action in p.get('actions',[]):
         if action['type']=='enable_ad':
