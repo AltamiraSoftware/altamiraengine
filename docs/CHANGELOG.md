@@ -9,7 +9,8 @@ su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
 - **Intención (fase 1):** «Guárdala como borrador…» guarda el diseño ya mostrado sin
   llamar al proveedor. Las órdenes claras se resuelven en el motor; las ambiguas se
   clasifican una vez y el motor las contrasta con las palabras del operador. Una negación
-  o una condición nunca autoriza.
+  o una condición nunca autoriza. Si revisas el borrador desde el formulario, el chat
+  continúa sobre esa revisión.
 - **Un solo guardado (fase 2):** cada propuesta se compara en la misma transacción que la
   guarda y se clasifica como idéntica, equivalente, variante, revisión o nueva. Una
   equivalente se enseña antes de crear otra, también desde los formularios.

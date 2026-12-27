@@ -4,7 +4,6 @@ Design and save run the same generator and the same checks; they only differ in 
 last step. Follow-ups («guárdala», «continúa», a change) work on the stored piece,
 never on what the model remembers. Nothing here validates or writes in Google Ads.
 """
-import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -38,9 +37,25 @@ ALLOWED = {
     'NEEDS_DECISION': ('save', 'save_new', 'update', 'change', 'continue', 'discard', 'show', 'compare', 'validate', 'execute', 'keep', 'clarify')}
 
 
+def current(ctx, task):
+    """The saved task on its live draft, following revisions made from the form. None when it is closed."""
+    rows, ident = {r['id']: r for r in ctx._records('plans')[0]}, task['record']
+    row, seen = rows.get(ident), set()
+    while row and row['status'] == 'SUPERSEDED' and row['id'] not in seen:
+        seen.add(row['id'])
+        row = rows.get((row['result'] or {}).get('superseded_by'))
+    if not row or row['status'] not in ('DRAFT', 'VALIDATED'):
+        return None
+    if row['id'] == ident:
+        return task
+    work = builder.from_plan(row['payload'])
+    work.update({k: row['payload'][k] for k in ('conversion', 'evidence') if row['payload'].get(k)})
+    return {**task, 'record': row['id'], 'before': ident, 'payload': {**task['payload'], 'work': work}}
+
+
 def command(text, task, previous, classify=None):
     """What a follow-up asks of the open task, or None when it is about something else."""
-    shown = task['id'] in previous or bool(task.get('record') and task['record'] in previous) or bool(task['payload'].get('similar') and task['payload']['similar'] in previous)
+    shown = any(task.get(k) and task[k] in previous for k in ('id', 'record', 'before')) or bool(task['payload'].get('similar') and task['payload']['similar'] in previous)
     found = operator_intent.resolve(text, task, shown=shown, new_campaign=requested(text), classify=classify)
     if not found:
         return None
@@ -169,7 +184,10 @@ class Desk:
         else:  # Already saved: the change becomes a revision of that same draft.
             task = tasks.create(self.db, self.c, KIND, mode, task['request'], {**payload, 'work': work, 'revises': task['record']})
             tasks.move(self.db, task, 'COMPOSING')
-        return self.compose(task)
+        if task['payload'].get('brief'):
+            # The account may have changed its goals since the design; a revision records today's.
+            task['payload'] = {**task['payload'], 'brief': {**task['payload']['brief'], 'conversion': conversion_contract.resolve(self.c)}}
+        return self.build(task)
 
     # -- steps -------------------------------------------------------------
     def build(self, task):

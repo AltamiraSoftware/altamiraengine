@@ -255,7 +255,8 @@ def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,co
     previous=next((m['content'] for m in reversed(messages[:-1]) if isinstance(m,dict) and m.get('role')=='assistant' and isinstance(m.get('content'),str)),'')
     classify=classify_with(infos)
     for task in (tasks.latest(db,c),tasks.latest(db,c,campaign_task.KIND,('SAVED',))):
-        if not task or (task['state']=='SAVED' and not any(r['id']==task['record'] and r['status'] in ('DRAFT','VALIDATED') for r in context_service._proposals({})[0])):continue
+        if task and task['state']=='SAVED':task=campaign_task.current(context_service,task)
+        if not task:continue
         action=campaign_task.command(latest,task,previous,classify)
         if not action:continue
         if task['kind'] in ('report','proposal') and action.action=='continue':

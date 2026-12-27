@@ -19,6 +19,18 @@ def classified(action, then_save=False):
 
 
 class Pilot(Case):
+    def test_a_revision_made_in_the_form_keeps_the_conversation_going(self):
+        self.design(DESIGN)
+        first = self.f.chat(KEEP)['plans'][0]
+        plan = {k: v for k, v in app.get_plan(self.f.c, first)['plan'].items() if not k.startswith('_')}
+        second = app.revise_proposal(self.f.c, 'plans', first, {**plan, 'max_cpc': '1.1', 'negatives': ['gratis']})['id']
+        shown = self.f.chat('Cambia el CPC máximo a 1 euro', F.compose({**F.outline(), 'max_cpc': 1.0}))
+        self.assertEqual((shown['completion'], self.task()['payload']['revises']), ('campaign', second))
+        sent = json.loads(self.f.sent[0]['messages'][-1]['content'])
+        self.assertEqual(sent['estructura_anterior']['negatives'], ['gratis'])      # what the form saved, not the old design
+        third = self.f.chat('Guárdala')['plans'][0]
+        self.assertEqual([(app.get_plan(self.f.c, i)['status']) for i in (first, second, third)], ['SUPERSEDED', 'SUPERSEDED', 'DRAFT'])
+
     def test_design_then_natural_save_uses_the_stored_design(self):
         first = self.design(DESIGN)
         self.assertEqual((first['completion'], first['plans'], self.f.drafts()), ('campaign', [], []))
