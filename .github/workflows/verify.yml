@@ -27,3 +27,24 @@ jobs:
         run: python -m compileall -q .
       - name: Verificación sintética (scripts/verify.sh)
         run: bash scripts/verify.sh
+
+  # Browser QA runs separately: it needs a real Chromium and is slower, so it must
+  # not gate the synthetic suite but must still fail on its own.
+  chromium-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Instalar Playwright y Chromium
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Smoke de la pestaña Medición
+        run: python tests/browser_measurement_ga4_smoke.py

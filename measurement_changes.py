@@ -22,13 +22,17 @@ SUCCESS_EVENTS={'generate_lead','form_submit_success','contact_form_success','le
 # else — and especially a USER-scope dimension — is rejected before any remote
 # call, because that is where personal data ends up.
 ALLOWED_CUSTOM_DIMENSIONS={
-    'EVENT:servicio_solicitado':'Servicio solicitado',
     'EVENT:formulario':'Formulario',
     'EVENT:tipo_pagina':'Tipo de página',
     'EVENT:modalidad':'Modalidad',
     'EVENT:canal_contacto':'Canal de contacto',
 }
 _DIMENSION_VALUE=re.compile(r'^(EVENT):([a-z][a-z0-9_]{1,40})$')
+# 'EVENT:servicio_solicitado' queda fuera de los pilotos: un nombre permitido puede
+# transportar información de salud si la web envía el servicio o el motivo concreto.
+VALUES_WARNING=('El nombre está en la lista permitida, pero los VALORES los envía la web: si el sitio puede '
+                'incluir servicio, motivo de consulta o cualquier dato personal o de salud en ese parámetro, '
+                'no se crea la dimensión.')
 
 def now():return datetime.now(timezone.utc)
 def stamp():return now().isoformat()
@@ -59,6 +63,12 @@ def _version(c,ident=None):
     if not isinstance(raw,dict) or raw.get('deleted') or raw.get('path')!=base+'/versions/'+str(raw.get('containerVersionId','')) or not raw.get('fingerprint'):
         raise e.Problem('Versión GTM no verificable.')
     if ident is not None and str(raw['containerVersionId'])!=str(ident):raise e.Problem('Versión GTM no coincide.')
+    # Publication is restricted to the authorized sandbox container, not any container.
+    account=str(c.get('gtm_account',''));container=str(c.get('gtm_container',''))
+    if str(raw.get('accountId',account))!=account or str(raw.get('containerId',container))!=container:
+        raise e.Problem('La versión no pertenece al contenedor de prueba autorizado.')
+    if ident is not None and str(ident) not in {str(r['containerVersionId']) for r in gtm_versions(c)['rows']}:
+        raise e.Problem('La versión no figura en el contenedor autorizado; no se publica.')
     return raw
 
 ENTITIES={'tag':'tagId','trigger':'triggerId','variable':'variableId','folder':'folderId','builtInVariable':'type',
@@ -218,8 +228,10 @@ def dimension_preview(c,value):
         raise e.Problem('La dimensión ya existe en la propiedad; no se duplica.')
     return {'operation':'create','property':'properties/'+prop,'parameter_name':parameter,
             'display_name':ALLOWED_CUSTOM_DIMENSIONS[key],'scope':scope_id,
-            'disallow_ads_personalization':True,'existing_count':len(current['rows']),
-            'note':('Dimensión de alcance de evento con personalización publicitaria desactivada. El valor del '
+            'ads_personalization_field':None,'existing_count':len(current['rows']),
+            'values_warning':VALUES_WARNING,
+            'note':('Dimensión de alcance de evento. disallowAdsPersonalization solo está documentado para el '
+                    'alcance USER, así que NO se envía ni se da por aplicado en una dimensión EVENT. El valor del '
                     'parámetro lo envía la web; aquí solo se declara el contenedor.')}
 
 
@@ -280,7 +292,9 @@ def _state(db,ident,status,result=None):
 # Each staged kind has exactly one write permission, all disabled by default.
 KIND_FLAGS={'ga4_key_event':'ALLOW_MEASUREMENT_WRITE','ga4_custom_dimension':'ALLOW_MEASUREMENT_WRITE',
             'ga4_ads_link':'ALLOW_MEASUREMENT_WRITE','gtm_publish':'ALLOW_GTM_PUBLISH',
-            'ads_ga4_conversion':'ALLOW_ADS_WRITE'}
+            # Promoting or enabling a conversion changes bidding on real goals: it has
+            # its own permission, separate from the general Ads write flag.
+            'ads_ga4_conversion':'ALLOW_ADS_CONVERSION_WRITE'}
 
 
 def _execute(c,item,detail):
@@ -291,15 +305,19 @@ def _execute(c,item,detail):
         e.request(m.ADMIN+'properties/'+prop+'/keyEvents',{'eventName':item['value'],'countingMethod':'ONCE_PER_EVENT'},headers)
         return any(x.get('eventName')==item['value'] for x in m.key_events(c)['rows']),{}
     if item['kind']=='ga4_custom_dimension':
+        # disallowAdsPersonalization is documented for USER-scope dimensions only: it is
+        # not sent for an EVENT dimension and it is never reported as applied.
         body={'parameterName':detail['parameter_name'],'displayName':detail['display_name'],
-              'scope':detail['scope'],'disallowAdsPersonalization':True}
+              'scope':detail['scope']}
         e.request(m.ADMIN+'properties/'+prop+'/customDimensions',body,headers)
         after=m.custom_dimensions(c)
         found=[r for r in after['rows'] if r['parameter_name']==detail['parameter_name']
                and r['scope'].upper()==detail['scope']]
-        return (bool(found) and not after['truncated'],
-                {'read_back':[{'parameter_name':r['parameter_name'],'scope':r['scope'],
-                               'disallow_ads_personalization':r['disallow_ads_personalization']} for r in found]})
+        verified=(bool(found) and not after['truncated']
+                  and found[0]['display_name']==detail['display_name'])
+        return verified,{'read_back':[{'parameter_name':r['parameter_name'],'scope':r['scope'],
+                                       'display_name':r['display_name'],
+                                       'ads_personalization_field':'no aplicable a alcance EVENT'} for r in found]}
     if item['kind']=='ads_ga4_conversion':
         # validateOnly first: a dry run must pass before the real mutation is sent.
         mads.mutate(c,detail['diff'],validate_only=True)
@@ -312,7 +330,9 @@ def _execute(c,item,detail):
             body={'customerId':detail['customer_id'],'adsPersonalizationEnabled':False}
             e.request(m.ADMIN+'properties/'+prop+'/googleAdsLinks',body,headers)
         else:
-            e.request(m.ADMIN+detail['resource'],{'adsPersonalizationEnabled':False},headers,method='PATCH')
+            # Admin API requires updateMask on the patch: without it Google rejects the call.
+            e.request(m.ADMIN+detail['resource']+'?'+urlencode({'updateMask':'adsPersonalizationEnabled'}),
+                      {'adsPersonalizationEnabled':False},headers,method='PATCH')
         after=m.ads_links(c)
         ok=len(after['rows'])==1 and after['rows'][0]['ads_personalization_enabled'] is False and not after['truncated']
         return ok,{'read_back':[{'ads_personalization_enabled':x['ads_personalization_enabled']} for x in after['rows']]}

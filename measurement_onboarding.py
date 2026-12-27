@@ -21,6 +21,7 @@ VERIFIED = 'verificado'
 PENDING = 'pendiente'
 MANUAL = 'manual'
 UNKNOWN = 'no_comprobado'
+BLOCKED = 'conflicto'
 
 STEPS = (
     ('gtm', 'GTM configurado y etiqueta preparada'),
@@ -34,8 +35,10 @@ STEPS = (
 ACTIONS = {
     'gtm': 'Configura cuenta/contenedor GTM y prepara la etiqueta de evento GA4 en el workspace de prueba '
            'desde Medición; el borrador muestra el diff exacto antes de crear nada.',
-    'preview': 'Abre Google Tag Manager > Vista previa, envía el formulario en la web real y confirma que '
-               'el evento de éxito dispara la etiqueta. La API no puede hacer ni verificar una vista previa.',
+    'preview': 'La API de Tag Manager v2 tiene quick_preview, que solo valida una versión temporal del '
+               'contenedor: no abre una sesión ni demuestra qué se dispara en la web real. El disparo real se '
+               'comprueba con Tag Assistant (o el navegador de QA) enviando el formulario en producción; nada de '
+               'eso acredita la recepción de un lead en GA4, que es el paso siguiente.',
     'published': 'Crea la versión desde el workspace de prueba (ALLOW_GTM_CREATE_VERSION) y publícala '
                  '(ALLOW_GTM_PUBLISH) con la confirmación exacta; después revisa la versión publicada.',
     'received': 'Comprueba en GA4 > Informes > Eventos o DebugView que el evento llega tras un envío real.',
@@ -84,17 +87,15 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
                            + str(destination.get('reason', '')), gtm_evidence))
     else:
         published = _capture(mi.gtm_published, c)
-        found = None
-        if published['ok']:
-            triggers = [t for t in published['value'].get('triggers', [])
-                        if t.get('type') == 'customEvent' and mi.covers_event(t, signal_event)]
-            trigger_ids = {t['triggerId'] for t in triggers}
-            found = [t for t in published['value'].get('tags', [])
-                     if t.get('type') == 'gaawe' and t.get('event_name') == event
-                     and trigger_ids & set(t.get('firingTriggerId', [])) and not t.get('paused')]
+        expected = destination['value']['measurement_id'] if destination['ok'] else None
+        check = (mi.effective_check(published['value'], signal_event=signal_event, event_name=event,
+                                    expected_destination=expected)
+                 if published['ok'] else None)
+        found = bool(check and check['state'] == 'comprobado')
         writes = _capture(mw.list_writes, db, c) if db is not None else None
         gtm_evidence.update({'published_readable': published['ok'],
                              'published_tag_for_event': bool(found),
+                             'check': (check or {}).get('reason'),
                              'local_workspace_writes': (writes['value'] if writes and writes['ok'] else 'no consultado')})
         if not published['ok']:
             steps.append(_step('gtm', UNKNOWN, 'No se pudo leer el contenedor: ' + published['reason'], gtm_evidence))
@@ -109,9 +110,11 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
 
     # 2. Preview: never verifiable by the API.
     steps.append(_step('preview', MANUAL,
-                       'La vista previa de GTM solo se puede hacer en la consola de Google; '
-                       'la API no la ejecuta ni la observa.',
-                       {'why': 'No existe endpoint de Preview en la API de Tag Manager v2.'}))
+                       'quick_preview de la API solo compila una versión temporal: no abre una sesión ni observa '
+                       'el disparo real. Ese disparo se verifica con Tag Assistant o un navegador; la recepción '
+                       'del lead se comprueba en el paso de evento recibido.',
+                       {'api': 'tagmanager v2 quick_preview (compilación temporal)',
+                        'manual': 'Tag Assistant o Playwright sobre la web real'}))
 
     # 3. Publication: the tag+trigger exist in the live version.
     if not c.get('gtm_account') or not c.get('gtm_container'):
@@ -122,20 +125,20 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
             steps.append(_step('published', UNKNOWN, 'No se pudo leer la versión publicada: ' + published['reason'], {}))
         else:
             version = published['value'].get('version', '')
-            triggers = {t['triggerId'] for t in published['value'].get('triggers', [])
-                        if t.get('type') == 'customEvent' and mi.covers_event(t, signal_event)}
-            tags = [t for t in published['value'].get('tags', []) if t.get('type') == 'gaawe'
-                    and t.get('event_name') == event]
-            evidence = {'live_version': version, 'triggers': sorted(triggers),
-                        'tags_for_event': [t.get('name') for t in tags]}
-            if triggers and tags:
+            expected = destination['value']['measurement_id'] if destination['ok'] else None
+            check = mi.effective_check(published['value'], signal_event=signal_event, event_name=event,
+                                       expected_destination=expected)
+            evidence = {'live_version': version, 'state': check['state'], 'reason': check['reason'],
+                        'tag': (check.get('tag') or {}).get('name'),
+                        'trigger': (check.get('trigger') or {}).get('name'),
+                        'destination': check.get('destination'), 'certainty': check.get('certainty')}
+            if check['state'] == 'comprobado':
                 steps.append(_step('published', VERIFIED,
-                                   'Versión publicada ' + str(version) + ' con activador y etiqueta de '
-                                   + event + '.', evidence))
+                                   'Versión publicada ' + str(version) + ': ' + check['reason'], evidence))
             else:
-                steps.append(_step('published', PENDING,
-                                   'La versión publicada ' + str(version) + ' no contiene activador y etiqueta de '
-                                   + event + ' a la vez.', evidence))
+                steps.append(_step('published',
+                                   PENDING if check['state'] == 'pendiente' else BLOCKED,
+                                   'Versión publicada ' + str(version) + ': ' + check['reason'], evidence))
 
     # 4. Received in GA4.
     observed = _capture(mi.ga4_observed, c, days)
@@ -172,10 +175,26 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
         steps.append(_step('ads_conversion', UNKNOWN,
                            'No se pudieron leer las conversiones de Ads: ' + conversions['reason'], {}))
     else:
-        matches = [a for a in conversions['value'] if a['event_name'] == event]
+        customer = _capture(e.customer, c)
+        own = customer['value'] if customer['ok'] else ''
+        property_id = str(c.get('ga4_property', ''))
+        matches = [a for a in conversions['value'] if a['event_name'] == event
+                   and str(a.get('property_id', '')) == property_id
+                   and str(a.get('resource_name', '')).startswith('customers/' + str(own) + '/conversionActions/')
+                   and str(a.get('owner_customer', '')).replace('customers/', '') in ('', str(own))]
+        foreign = [a for a in conversions['value'] if a['event_name'] == event and a not in matches]
         evidence = {'candidates': [{'status': a['status'], 'primary': a['primary_for_goal'],
-                                    'id': a['id']} for a in matches]}
-        if not matches:
+                                    'id': a['id'], 'property_id': a.get('property_id')} for a in matches],
+                    'foreign_matches': len(foreign)}
+        if foreign and not matches:
+            steps.append(_step('ads_conversion', BLOCKED,
+                               'Existe una conversión homónima de otra propiedad u otra cuenta; no se usa.',
+                               evidence))
+        elif len(matches) > 1:
+            steps.append(_step('ads_conversion', BLOCKED,
+                               'Hay varias conversiones de esta propiedad para ' + event + '; elige una por ID.',
+                               evidence))
+        elif not matches:
             steps.append(_step('ads_conversion', PENDING,
                                'No existe en Ads una conversión importada de GA4 para ' + event +
                                '; hay que crearla con Importar en Google Ads.', evidence))
@@ -199,7 +218,7 @@ def onboarding(c, days=30, *, event='form_submit', signal_event='lead_form_succe
             'workspace_id': workspace, 'steps': steps,
             'verified': verified, 'next_step': next_step,
             'summary': {state: sum(1 for s in steps if s['state'] == state)
-                        for state in (VERIFIED, PENDING, MANUAL, UNKNOWN)},
+                        for state in (VERIFIED, PENDING, MANUAL, UNKNOWN, BLOCKED)},
             'note': ('Recorrido de solo lectura. La publicación, la vista previa y el alta de la conversión en '
                      'Ads son operaciones humanas; el asistente solo prepara borradores y verifica lo que la '
                      'API demuestra. Un paso verificado no certifica por sí solo la recepción de leads.')}

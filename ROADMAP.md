@@ -530,3 +530,58 @@ La vista de inventario expone `event_names` y `regex_patterns` además de
 Pruebas: `tests/test_measurement_trigger_regex.py` (8 casos). Suite completa 495
 pruebas OK. Verificado contra el contenedor real: 5 pasos verificados, 1 manual
 (Preview) y 0 pendientes.
+
+### Endurecimiento tras la auditoría independiente (4 puntos)
+
+**1. Objetivos de Ads protegidos.** `measurement_ads_conversions._ownership()` exige
+que la acción pertenezca a la cuenta del cliente (`resourceName` y `owner_customer`)
+y a **su** propiedad GA4 (`google_analytics_4_settings.property_id`); `plan()` acepta
+`expected_event` para no promover una acción homónima. Promover a principal exige
+además filas de atribución en el periodo (habilitar una acción oculta —importar— no
+las necesita). Antes de promover se leen objetivos de cliente y objetivos de campaña
+y se muestra `impact`: objetivo afectado y campañas activas cuya puja cambia, con el
+aviso de que mantener otra principal **no** preserva la señal porque Google suma las
+principales del mismo objetivo. Si el impacto no se puede leer, la propuesta se
+bloquea. Permiso nuevo `ALLOW_ADS_CONVERSION_WRITE`, separado de `ALLOW_ADS_WRITE`.
+
+**2. Escrituras GA4 corregidas.** El `PATCH` del vínculo lleva ahora
+`updateMask=adsPersonalizationEnabled` (obligatorio en Admin API). Las dimensiones
+`EVENT` ya no envían `disallowAdsPersonalization` —solo está documentado para alcance
+`USER`— ni se presenta como aplicado: la relectura informa «no aplicable» y la
+verificación exige además que el `displayName` coincida. `EVENT:servicio_solicitado`
+sale de la lista permitida y queda fuera de los pilotos; toda dimensión muestra el
+aviso de que el nombre está en la lista pero **los valores los envía la web**, de modo
+que un nombre permitido puede transportar información de salud. El fixture de pruebas
+rechaza cualquier `PATCH` sin máscara.
+
+**3. Aprobación de versiones GTM cerrada.** La huella de inspección se calcula ahora
+sobre el contenido **efectivo** del workspace (destino, cableado de activadores y
+parámetros incluidos, `effective_signature`), así que cambiar el destino, el
+activador o cualquier parámetro invalida la aprobación. Publicar exige que la versión
+pertenezca al contenedor de prueba autorizado (`accountId`/`containerId`, `path` y
+presencia en `version_headers`). La creación de versión solo se registra como creada
+si la respuesta trae ID, no hay `compilerError`, `syncStatus` no es falso y la versión
+aparece en el contenedor; en cualquier otro caso queda `REVIEW_REQUIRED` con
+`workspace_consumed: true` y la nota de que Google consume el workspace.
+
+**4. «Verificado» significa lo mismo en todas partes.** Un único comprobador
+(`measurement_inventory.effective_check`) lo usan la cadena de diagnóstico y el alta de
+cliente: exige etiqueta **activa**, su activador efectivo en la misma versión, el
+evento correcto, el destino igual al flujo web de la propiedad y ausencia de
+ambigüedad. Una expresión regular que el motor no interprete con certeza
+(`trigger_certainty`) deja el paso **pendiente**, nunca verificado. La conversión de
+Ads debe ser de la misma propiedad y del mismo titular, y ser única. Los tres hechos
+siguen separados: configuración publicada, evento recibido en GA4 y conversión
+atribuida en Ads. El texto de Preview explica que `quick_preview` solo compila una
+versión temporal y que el disparo real se comprueba con Tag Assistant o navegador.
+
+Regresiones: `tests/test_measurement_hardening.py` (37 casos) y
+`tests/test_transport_guard.py` (8 casos: `validateOnly` pasa y una mutación sin
+autorización se rechaza **antes** de salir a la red, también con parada de
+emergencia). Suite completa **540 pruebas OK**; `scripts/verify.sh` exit 0; smoke de
+Chromium OK. Nuevo trabajo en CI: job separado `chromium-smoke` además de `verify`.
+
+Revisión de secretos (sin mostrar valores): 0 coincidencias de claves, tokens,
+secretos de cliente o claves privadas en `git log -p af0164b..HEAD` ni en el árbol;
+el único archivo sensible rastreado es `.env.example` (solo nombres de clave). `.env`,
+`clients.local.json` y `data/` siguen ignorados.

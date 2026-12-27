@@ -24,7 +24,7 @@ GA4_TYPES = ('GOOGLE_ANALYTICS_4_CUSTOM', 'GOOGLE_ANALYTICS_4_PURCHASE')
 _IDENTIFIER = re.compile(r'^(?:(enable|primary):)?([A-Za-z0-9_]{1,40})$')
 FIELDS = ('conversion_action.id, conversion_action.resource_name, conversion_action.name, '
           'conversion_action.status, conversion_action.primary_for_goal, conversion_action.category, '
-          'conversion_action.origin, conversion_action.type, '
+          'conversion_action.origin, conversion_action.type, conversion_action.owner_customer, '
           'conversion_action.google_analytics_4_settings.property_id, '
           'conversion_action.google_analytics_4_settings.property_name, '
           'conversion_action.google_analytics_4_settings.event_name')
@@ -55,10 +55,12 @@ def conversion_actions(c):
         settings = item.get('googleAnalytics4Settings') or {}
         actions.append({'resource_name': str(item.get('resourceName', '')),
                         'id': str(item.get('id', '')),
+                        'owner_customer': str(item.get('ownerCustomer', '')),
                         'name': str(item.get('name', ''))[:120],
                         'status': str(item.get('status', '')),
                         'primary_for_goal': item.get('primaryForGoal') is True,
                         'category': str(item.get('category', '')),
+                        'origin': str(item.get('origin', '')),
                         'type': str(item.get('type', '')),
                         'property_id': str(settings.get('propertyId', '')),
                         'property_name': str(settings.get('propertyName', ''))[:120],
@@ -115,7 +117,78 @@ def _resolve(c, wanted):
     return matches[0], actions
 
 
-def plan(c, value, days=30):
+def _ownership(c, action):
+    """The action must belong to this client's account and to this GA4 property.
+
+    A homonymous conversion from another property or another customer would change
+    bidding on goals nobody asked about, so it is rejected before any call.
+    """
+    customer = e.customer(c)
+    resource = str(action.get('resource_name', ''))
+    if not resource.startswith('customers/' + customer + '/conversionActions/'):
+        raise e.Problem('La conversión pertenece a otra cuenta de Ads; no se opera sobre ella.')
+    owner = str(action.get('owner_customer', '')).replace('customers/', '')
+    if owner and owner != customer:
+        raise e.Problem('El titular de la conversión es otra cuenta (' + owner + '); queda bloqueada.')
+    property_id = str(c.get('ga4_property', ''))
+    if not property_id:
+        raise e.Problem('Configura GA4 Property ID para verificar el origen de la conversión.')
+    if str(action.get('property_id', '')) != property_id:
+        raise e.Problem('La conversión procede de otra propiedad GA4 (' + str(action.get('property_id', '?'))
+                        + '); solo se opera sobre la propiedad del cliente.')
+    return {'resource': resource, 'owner_customer': customer, 'property_id': property_id}
+
+
+def goals_impact(c, action):
+    """Read-only: which goals and campaigns the promotion would affect."""
+    category = str(action.get('category', ''))
+    origin = str(action.get('origin', ''))
+    impact = {'category': category, 'origin': origin, 'customer_goals': [], 'campaigns': [],
+              'affected_campaigns': [], 'state': 'rows', 'note': ''}
+    try:
+        rows = e.query(c, 'SELECT customer_conversion_goal.category, customer_conversion_goal.origin, '
+                          'customer_conversion_goal.biddable FROM customer_conversion_goal', 200)
+        for row in rows:
+            goal = row.get('customerConversionGoal') or {}
+            if str(goal.get('category', '')) == category and str(goal.get('origin', '')) == origin:
+                impact['customer_goals'].append({'biddable': goal.get('biddable') is True})
+    except e.APIProblem as ex:
+        impact.update(state='error', note='No se pudieron leer los objetivos de cliente: ' + str(ex.reason)[:120])
+        return impact
+    except e.Problem as ex:
+        impact.update(state='error', note='No se pudieron leer los objetivos de cliente: ' + str(ex)[:160])
+        return impact
+    try:
+        campaigns = e.query(c, 'SELECT campaign.id, campaign.name, campaign.status FROM campaign '
+                                'WHERE campaign.status != \'REMOVED\'', 200)
+        override = e.query(c, 'SELECT campaign.id, campaign.name, campaign_conversion_goal.category, '
+                               'campaign_conversion_goal.origin, campaign_conversion_goal.biddable '
+                               'FROM campaign_conversion_goal', 400)
+    except (e.APIProblem, e.Problem) as ex:
+        impact.update(state='partial', note='Campañas no verificables: ' + str(getattr(ex, 'reason', '') or ex)[:120])
+        return impact
+    enabled = [{'id': str((row.get('campaign') or {}).get('id', '')),
+                'name': str((row.get('campaign') or {}).get('name', ''))[:80]}
+               for row in campaigns if str((row.get('campaign') or {}).get('status', '')) == 'ENABLED']
+    impact['campaigns'] = enabled
+    pairs = {}
+    for row in override:
+        goal = row.get('campaignConversionGoal') or {}
+        if str(goal.get('category', '')) == category and str(goal.get('origin', '')) == origin:
+            pairs[str((row.get('campaign') or {}).get('id', ''))] = goal.get('biddable') is True
+    affected = [camp for camp in enabled if pairs.get(camp['id'], True)]
+    impact['affected_campaigns'] = affected
+    impact['note'] = ('Con la conversión como principal, la puja de ' + str(len(affected)) + ' campaña(s) activa(s) '
+                      'cuenta también esta acción. Mantener otra acción principal no basta para preservar la señal: '
+                      'Google suma todas las principales del mismo objetivo.')
+    if impact['state'] == 'rows' and not impact['customer_goals']:
+        impact['state'] = 'no_rows'
+        impact['note'] = ('No hay objetivo de cliente biddable para ' + category + '/' + origin + '; '
+                          'marcar como principal no cambia la puja hasta que exista ese objetivo. ' + impact['note'])
+    return impact
+
+
+def plan(c, value, days=30, *, expected_event=None):
     """Diff de solo lectura para habilitar o marcar como principal. Nunca escribe."""
     if not isinstance(value, str) or not value.strip():
         raise e.Problem('Indica el ID de la conversión de Ads o el nombre del evento GA4.')
@@ -126,6 +199,10 @@ def plan(c, value, days=30):
     action, all_actions = _resolve(c, wanted)
     if action['status'] == 'REMOVED':
         raise e.Problem('La conversión está eliminada; no se opera sobre ella.')
+    ownership = _ownership(c, action)
+    if expected_event and str(action.get('event_name', '')) != expected_event:
+        raise e.Problem('La conversión corresponde al evento ' + str(action.get('event_name', '?'))
+                        + ' y se esperaba ' + expected_event + '; queda bloqueada.')
     try:
         evidence = conversion_evidence(c, action['id'], days)
     except e.Problem:
@@ -140,16 +217,28 @@ def plan(c, value, days=30):
     if wanted_operation and wanted_operation != operation:
         raise e.Problem('La operación solicitada (' + wanted_operation + ') no corresponde al estado actual ('
                         + action['status'] + ').')
+    if operation == 'primary' and (evidence is None or evidence.get('status') != 'rows'):
+        raise e.Problem('No hay filas de conversión atribuidas a esta acción en el periodo: no se promueve a '
+                        'principal hasta que registre datos. Habilítala y espera atribución.')
     # The update carries ONLY the masked field: nothing else can change by accident.
     fields = {'status': 'ENABLED'} if operation == 'enable' else {'primaryForGoal': True}
     diff = {'update': {'resourceName': action['resource_name'], **fields},
             'updateMask': 'status' if operation == 'enable' else 'primary_for_goal'}
+    impact = goals_impact(c, action) if operation == 'primary' else None
     others = [a for a in all_actions if a['resource_name'] != action['resource_name']]
     warnings = ['No se modifica ninguna otra conversión: no se desactiva ni se degrada '
                 + (', '.join(a['name'] for a in others if a['primary_for_goal'] and a['status'] == 'ENABLED')
                    or 'ninguna acción actual') + '.']
     if operation == 'primary' and not others:
         warnings.append('Esta cuenta no tiene otra conversión principal; marcar esta la convierte en la única.')
+    if operation == 'primary':
+        warnings.append('Marcar esta conversión como principal cambia la puja de todas las campañas que usan el '
+                        'objetivo ' + str(action.get('category', '')) + '/' + str(action.get('origin', ''))
+                        + ': mantener otra acción como principal no preserva la señal, porque Google suma las '
+                        'principales del mismo objetivo.')
+        named = [a['name'] for a in others if a['primary_for_goal'] and a['status'] == 'ENABLED']
+        if named:
+            warnings.append('Otras acciones principales de la cuenta: ' + ', '.join(named) + '.')
     if evidence is not None and evidence['status'] == 'no_rows':
         warnings.append('No hay filas de conversión atribuidas a esta acción en los últimos '
                         + str(evidence['days']) + ' días (no equivale a cero); no se degrada ninguna '
@@ -157,8 +246,10 @@ def plan(c, value, days=30):
     elif evidence is not None and evidence['conversions'] <= 0:
         warnings.append('La conversión registra 0 conversiones en los últimos '
                         + str(evidence['days']) + ' días; no se degrada ninguna acción existente.')
-    return {'operation': operation, 'value': value.strip(), 'action': action,
-            'diff': diff, 'evidence': evidence, 'warnings': warnings,
+    if impact is not None and impact.get('state') == 'error':
+        raise e.Problem('No se puede mostrar el efecto sobre objetivos y campañas: ' + impact['note'])
+    return {'operation': operation, 'value': value.strip(), 'action': action, 'ownership': ownership,
+            'impact': impact, 'diff': diff, 'evidence': evidence, 'warnings': warnings,
             'manual_steps': list(MANUAL_STEPS),
             'api_limits': API_LIMITS,
             'note': ('Propuesta local de solo lectura. La mutación va con validateOnly previo y solo tras '

@@ -99,8 +99,15 @@ GOOGLE_ADS_LINKS = {'googleAdsLinks': [
 ]}
 
 
+VERSION_HEADERS = {'containerVersionHeader': [
+    {'containerVersionId': '5', 'name': 'Versión publicada', 'numTags': '2', 'numTriggers': '2', 'numVariables': '2'},
+    {'containerVersionId': '6', 'name': 'v6', 'numTags': '2', 'numTriggers': '2', 'numVariables': '2'},
+]}
+
+
 def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, streams=None,
-            enhanced=None, retention=None, signals=None, dimensions=None, ads_links=None):
+            enhanced=None, retention=None, signals=None, dimensions=None, ads_links=None,
+            version_headers=None):
     """Dispatch a GET on the GTM/GA4-Admin base URLs to a synthetic response."""
     if 'analyticsadmin.googleapis.com' in url and 'keyEvents' in url:
         return copy.deepcopy(GA4_KEY_EVENTS)
@@ -118,6 +125,8 @@ def gtm_get(url, *, published_version=None, workspaces=None, workspace=None, str
         return copy.deepcopy(ads_links if ads_links is not None else GOOGLE_ADS_LINKS)
     if url.endswith('/versions:live'):
         return copy.deepcopy(published_version if published_version is not None else PUBLISHED)
+    if '/version_headers' in url:
+        return copy.deepcopy(version_headers if version_headers is not None else VERSION_HEADERS)
     if url.endswith('/workspaces'):
         return copy.deepcopy(workspaces if workspaces is not None else WORKSPACES)
     if '/workspaces/' in url:

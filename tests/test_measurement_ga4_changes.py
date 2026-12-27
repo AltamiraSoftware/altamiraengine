@@ -57,8 +57,11 @@ class FakeGA4:
                                'adsPersonalizationEnabled': data.get('adsPersonalizationEnabled', True)})
             return {'name': 'properties/%s/googleAdsLinks/%d' % (fx.PROPERTY, self.next_id)}
         if '/googleAdsLinks/' in url:
+            if 'updateMask=' not in url or 'updateMask=adsPersonalizationEnabled' not in url:
+                raise e.APIProblem(400, 'invalidArgument', 'updateMask requerido')
+            resource = url.rsplit(api.ADMIN, 1)[-1].split('?', 1)[0]
             for link in self.links:
-                if link['name'] == url.rsplit(api.ADMIN, 1)[-1]:
+                if link['name'] == resource:
                     link['adsPersonalizationEnabled'] = data['adsPersonalizationEnabled']
             return {}
         if url.endswith('/keyEvents'):
@@ -102,12 +105,14 @@ class Base(unittest.TestCase):
 
 class CustomDimensionPreview(Base):
     def test_allowlisted_dimension_previews_as_create(self):
-        detail = mc.dimension_preview(fx.CLIENT, 'EVENT:servicio_solicitado')
+        detail = mc.dimension_preview(fx.CLIENT, 'EVENT:formulario')
         self.assertEqual(detail['operation'], 'create')
-        self.assertEqual(detail['parameter_name'], 'servicio_solicitado')
-        self.assertEqual(detail['display_name'], 'Servicio solicitado')
+        self.assertEqual(detail['parameter_name'], 'formulario')
+        self.assertEqual(detail['display_name'], 'Formulario')
         self.assertEqual(detail['scope'], 'EVENT')
-        self.assertTrue(detail['disallow_ads_personalization'])
+        # disallowAdsPersonalization is documented for USER scope only: not claimed here.
+        self.assertIsNone(detail['ads_personalization_field'])
+        self.assertIn('VALORES', detail['values_warning'])
         self.assertEqual(self.ga4.writes, [])
 
     def test_dimension_outside_allowlist_is_rejected(self):
@@ -123,10 +128,10 @@ class CustomDimensionPreview(Base):
 
     def test_existing_dimension_is_not_duplicated(self):
         self.ga4.dimensions.append({'name': 'properties/%s/customDimensions/2' % fx.PROPERTY,
-                                    'parameterName': 'servicio_solicitado', 'scope': 'EVENT',
-                                    'displayName': 'Servicio solicitado'})
+                                    'parameterName': 'formulario', 'scope': 'EVENT',
+                                    'displayName': 'Formulario'})
         with self.assertRaisesRegex(e.Problem, 'ya existe'):
-            mc.dimension_preview(fx.CLIENT, 'EVENT:servicio_solicitado')
+            mc.dimension_preview(fx.CLIENT, 'EVENT:formulario')
 
     def test_truncated_inventory_blocks(self):
         with patch.object(api, 'custom_dimensions', return_value={'rows': [], 'truncated': True}):
@@ -134,16 +139,16 @@ class CustomDimensionPreview(Base):
                 mc.dimension_preview(fx.CLIENT, 'EVENT:formulario')
 
     def test_stage_uses_the_existing_flow(self):
-        item = mc.stage(self.db, fx.CLIENT, 'ga4_custom_dimension', 'EVENT:servicio_solicitado')
+        item = mc.stage(self.db, fx.CLIENT, 'ga4_custom_dimension', 'EVENT:formulario')
         self.assertEqual(item['status'], 'VALIDATED')
-        self.assertEqual(item['confirmation'], 'CREAR DIMENSION EVENT:servicio_solicitado')
+        self.assertEqual(item['confirmation'], 'CREAR DIMENSION EVENT:formulario')
         self.assertEqual(item['diff']['operation'], 'create')
         self.assertEqual(len(mc.list_changes(self.db, fx.CLIENT)), 1)
 
 
 class CustomDimensionApprove(Base):
     def stage(self):
-        return mc.stage(self.db, fx.CLIENT, 'ga4_custom_dimension', 'EVENT:servicio_solicitado')
+        return mc.stage(self.db, fx.CLIENT, 'ga4_custom_dimension', 'EVENT:formulario')
 
     def test_disabled_by_default(self):
         item = self.stage()
@@ -169,9 +174,10 @@ class CustomDimensionApprove(Base):
         self.assertEqual(out['status'], 'VERIFIED')
         self.assertFalse(out['result']['measurement_certified'])
         body = self.ga4.writes[0]['body']
-        self.assertEqual(body, {'parameterName': 'servicio_solicitado', 'displayName': 'Servicio solicitado',
-                                'scope': 'EVENT', 'disallowAdsPersonalization': True})
-        self.assertTrue(out['result']['read_back'][0]['disallow_ads_personalization'])
+        # The unsupported field is not sent for an EVENT-scope dimension.
+        self.assertEqual(body, {'parameterName': 'formulario', 'displayName': 'Formulario', 'scope': 'EVENT'})
+        self.assertEqual(out['result']['read_back'][0]['ads_personalization_field'],
+                         'no aplicable a alcance EVENT')
         self.assertEqual(self.invalidated, [fx.CLIENT['id']])
 
     def test_unverified_read_back_is_review_required(self):
@@ -232,7 +238,8 @@ class AdsLink(Base):
             out = mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'], item['confirmation'], True, self.invalidate)
         self.assertEqual(out['status'], 'VERIFIED')
         self.assertEqual(self.ga4.writes[0]['verb'], 'PATCH')
-        self.assertTrue(self.ga4.writes[0]['url'].endswith('/googleAdsLinks/1'))
+        self.assertIn('/googleAdsLinks/1', self.ga4.writes[0]['url'])
+        self.assertIn('updateMask=adsPersonalizationEnabled', self.ga4.writes[0]['url'])
         self.assertEqual(self.ga4.writes[0]['body'], {'adsPersonalizationEnabled': False})
 
     def test_already_disabled_is_not_a_change(self):

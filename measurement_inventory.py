@@ -126,6 +126,125 @@ def _trigger_events(entity):
     return sorted(dict.fromkeys(exact)), sorted(dict.fromkeys(patterns))
 
 
+_CERTAIN_REGEX = re.compile(r'^[a-z0-9_.|()^$*]+$')
+
+
+def trigger_certainty(trigger):
+    """'exact' | 'regex' | 'uncertain'.
+
+    A pattern the engine cannot interpret with certainty (backreferences, classes,
+    quantifiers beyond a trailing ``.*``, lookarounds…) is reported as uncertain so
+    the caller marks the step pending instead of assuming a match.
+    """
+    names, patterns = _trigger_events(trigger)
+    # The allowlisted inventory view exposes precomputed event_names/regex_patterns.
+    if trigger.get('regex_patterns'):
+        patterns = list(dict.fromkeys(list(patterns) + [str(p) for p in trigger['regex_patterns']]))
+    if trigger.get('event_names') and not patterns:
+        return 'exact'
+    if not patterns:
+        return 'uncertain' if trigger.get('customEventFilter') else 'exact'
+    for pattern in patterns:
+        if not _CERTAIN_REGEX.fullmatch(pattern):
+            return 'uncertain'
+        body = pattern
+        if body.startswith('^'):
+            body = body[1:]
+        if body.endswith('$'):
+            body = body[:-1]
+        body = body.strip('()')
+        for part in body.split('|'):
+            frag = part.strip()
+            if frag.endswith('.*'):
+                frag = frag[:-2]
+            if any(ch in frag for ch in '*+?[]{}()\\'):
+                return 'uncertain'
+        try:
+            re.compile(pattern)
+        except re.error:
+            return 'uncertain'
+    return 'regex'
+
+
+def covers_event_certain(trigger, event):
+    """True / False / None (None = the pattern is not interpretable with certainty)."""
+    if trigger_certainty(trigger) == 'uncertain':
+        return None
+    return covers_event(trigger, event)
+
+
+def _tag_destination(tag, snapshot):
+    """Effective GA4 destination of a tag inside its own snapshot (override, else base tag)."""
+    value = tag.get('measurement_id')
+    if isinstance(value, str) and value.startswith('G-'):
+        return value, 'etiqueta ' + str(tag.get('name', ''))
+    for param_key in ('tagId', 'measurementIdOverride'):
+        value = _param_value(tag, param_key)
+        if isinstance(value, str) and value.startswith('G-'):
+            return value, 'parámetro ' + param_key + ' de ' + str(tag.get('name', ''))
+    for other in snapshot.get('tags', []):
+        if other.get('type') in ('googtag', 'gaawc'):
+            for key in ('tagId', 'measurementIdOverride'):
+                base = _param_value(other, key)
+                if isinstance(base, str) and base.startswith('G-'):
+                    return base, 'etiqueta base ' + str(other.get('name', ''))
+    return None, None
+
+
+def effective_check(snapshot, *, signal_event, event_name, expected_destination=None):
+    """Single checker shared by the inventory and the onboarding walkthrough.
+
+    Requires an ACTIVE tag whose effective trigger lives in the SAME snapshot and
+    certainly covers the signal, and — when a destination is expected — the tag's
+    effective destination equal to it. Ambiguity, an uninterpretable regex or a
+    missing link yields 'pendiente' with the reason; never 'comprobado'.
+    """
+    def pending(reason, **extra):
+        return {'state': 'pendiente', 'reason': reason, 'tag': None, 'trigger': None,
+                'destination': None, 'certainty': None, **extra}
+
+    if not snapshot or not snapshot.get('triggers'):
+        return pending('No hay versiones ni workspaces legibles para comprobar la cadena.')
+    triggers = [t for t in snapshot.get('triggers', []) if t.get('type') == 'customEvent']
+    certain = [t for t in triggers if covers_event_certain(t, signal_event) is True]
+    uncertain = [t for t in triggers if covers_event_certain(t, signal_event) is None]
+    if not certain:
+        if uncertain:
+            return pending('Hay un activador con expresión regular que el motor no puede interpretar con '
+                           'certeza (' + str(uncertain[0].get('name', ''))[:60] + '); queda pendiente de revisión.')
+        return pending('No se encontró un activador de evento personalizado que cubra ' + signal_event + ' con certeza.')
+    if len(certain) > 1:
+        return pending('Hay más de un activador que cubre ' + signal_event + '; la correspondencia es ambigua.')
+    trigger = certain[0]
+    tags = [t for t in snapshot.get('tags', []) if t.get('type') == 'gaawe'
+            and str(trigger.get('triggerId')) in [str(x) for x in t.get('firingTriggerId', []) or []]]
+    if not tags:
+        return {'state': 'pendiente', 'reason': 'El activador no dispara ninguna etiqueta de evento GA4 en la misma versión.',
+                'tag': None, 'trigger': trigger, 'destination': None, 'certainty': 'exact'}
+    active = [t for t in tags if t.get('paused') is not True]
+    if not active:
+        return {'state': 'pendiente', 'reason': 'La etiqueta de evento GA4 que dispara ese activador está pausada.',
+                'tag': tags[0], 'trigger': trigger, 'destination': None, 'certainty': 'exact'}
+    if len(active) > 1:
+        return {'state': 'pendiente', 'reason': 'Varias etiquetas activas disparan por el mismo activador; la correspondencia es ambigua.',
+                'tag': active[0], 'trigger': trigger, 'destination': None, 'certainty': 'exact'}
+    tag = active[0]
+    named = [t for t in [tag] if str(t.get('event_name', '')) == event_name]
+    if not named:
+        return {'state': 'pendiente', 'reason': 'La etiqueta activa no envía el evento ' + event_name + '.',
+                'tag': tag, 'trigger': trigger, 'destination': None, 'certainty': 'exact'}
+    destination, source = _tag_destination(tag, snapshot)
+    if expected_destination and destination is not None and destination != expected_destination:
+        return {'state': 'conflicto', 'reason': 'La etiqueta envía a ' + destination + ' y el flujo web del cliente es '
+                + expected_destination + '.', 'tag': tag, 'trigger': trigger, 'destination': destination,
+                'certainty': 'exact'}
+    return {'state': 'comprobado',
+            'reason': 'Etiqueta activa ' + str(tag.get('name', '')) + ' disparada por ' + str(trigger.get('name', ''))
+                      + ' con destino ' + str(destination or 'no resuelto') + (' (' + source + ')' if source else ''),
+            'tag': tag, 'trigger': trigger, 'destination': destination,
+            'destination_source': source, 'certainty': 'exact'}
+
+
 def covers_event(trigger, event):
     """True only when this trigger provably fires for ``event``."""
     if not isinstance(trigger, dict) or not isinstance(event, str) or not event:
@@ -223,6 +342,16 @@ def gtm_workspace_contents(c, workspace_id):
             'note': 'Workspace sin publicar. Inventario sin código ni parámetros; no acredita disparo ni recepción.'}
 
 
+def _web_stream(c):
+    """Web stream of the property, classified; never raises for the inventory."""
+    try:
+        return m.web_measurement_id(c)
+    except e.APIProblem as ex:
+        return {'status': 'error', 'measurement_id': '', 'detail': ex.reason or 'error de API'}
+    except e.Problem as ex:
+        return {'status': 'error', 'measurement_id': '', 'detail': str(ex)[:160]}
+
+
 def gtm_workspaces(c):
     listing = mc.gtm_workspaces(c)
     rows = []
@@ -316,19 +445,18 @@ def _step(key, name, state, detail):
     return {'key': key, 'name': name, 'state': state, 'detail': detail}
 
 
-def _match_in_snapshot(snapshot, event_name):
+def _match_in_snapshot(snapshot, event_name, *, event_tag='generate_lead', expected_destination=None):
     """Trigger and its firing GA4 tag, both inside the SAME version or workspace.
 
-    A trigger in the published version and a tag in some workspace are never crossed;
-    a paused tag never fires.
+    Delegates to ``effective_check`` so the inventory and the onboarding walkthrough
+    apply exactly the same rule: active tag, effective trigger, certain regex and
+    (when known) the expected destination.
     """
-    trigger = next((t for t in snapshot.get('triggers', [])
-                    if t.get('type') == 'customEvent' and covers_event(t, event_name)), None)
-    if not trigger:
+    check = effective_check(snapshot, signal_event=event_name, event_name=event_tag,
+                            expected_destination=expected_destination)
+    if check['state'] != 'comprobado':
         return None
-    tags = [t for t in snapshot.get('tags', []) if t.get('type') == 'gaawe'
-            and trigger.get('triggerId') in t.get('firingTriggerId', []) and not t.get('paused')]
-    return {'trigger': trigger, 'tags': tags}
+    return {'trigger': check['trigger'], 'tags': [check['tag']], 'check': check}
 
 
 def _snapshot_destination(snapshot):
@@ -352,10 +480,21 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     published = gtm.get('published') or {}
     workspaces = (gtm.get('workspaces') or {}).get('rows', []) or []
     have_published = bool(published) and published.get('state') == 'published'
-    pub_match = _match_in_snapshot(published, event_name) if have_published else None
-    ws_matches = [(ws.get('name') or ws.get('workspace_id') or '?', _match_in_snapshot(ws, event_name))
+    expected_destination = (ga4.get('stream') or {}).get('measurement_id') or None
+    pub_match = (_match_in_snapshot(published, event_name, event_tag=destination_event,
+                                    expected_destination=expected_destination)
+                 if have_published else None)
+    ws_matches = [(ws.get('name') or ws.get('workspace_id') or '?',
+                   _match_in_snapshot(ws, event_name, event_tag=destination_event,
+                                      expected_destination=expected_destination))
                   for ws in workspaces if ws.get('state') == 'workspace']
+    pub_check = (effective_check(published, signal_event=event_name, event_name=destination_event,
+                                 expected_destination=expected_destination) if have_published else None)
     ws_match = next(((name, m) for name, m in ws_matches if m), None)
+    ws_trigger_hit = next((ws.get('name') or ws.get('workspace_id') or '?'
+                           for ws in workspaces if ws.get('state') == 'workspace'
+                           and any(t.get('type') == 'customEvent' and covers_event_certain(t, event_name) is True
+                                   for t in ws.get('triggers', []))), None)
     observed = ga4.get('observed') or {}
     observed_rows = {r['event']: r for r in observed.get('rows', [])}
     key_names = {r['eventName'] for r in (ga4.get('key_events') or {}).get('rows', [])}
@@ -371,8 +510,15 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
         chain.append(_step('trigger', 'Activador GTM', 'pendiente',
                            'El activador "' + event_name + '" solo aparece en el workspace "' + ws_match[0] +
                            '" sin publicar; no acredita publicación.'))
+    elif ws_trigger_hit:
+        chain.append(_step('trigger', 'Activador GTM', 'pendiente',
+                           'El activador "' + event_name + '" solo aparece en el workspace "' + ws_trigger_hit +
+                           '" sin publicar; no acredita publicación.'))
+    elif pub_check and pub_check['state'] == 'pendiente' and 'expresión regular' in pub_check['reason']:
+        chain.append(_step('trigger', 'Activador GTM', 'pendiente', pub_check['reason']))
     else:
         chain.append(_step('trigger', 'Activador GTM', 'pendiente',
+                           (pub_check or {}).get('reason') or
                            'No se encontró un activador de evento personalizado con coincidencia exacta ' + event_name + '.'))
     if pub_match and pub_match['tags']:
         chain.append(_step('tag', 'Etiqueta GTM', 'comprobado',
@@ -383,14 +529,21 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
                            '" sin publicar (no cuenta una etiqueta pausada ni un borrador de otro workspace).'))
     else:
         chain.append(_step('tag', 'Etiqueta GTM', 'pendiente',
-                           'Ninguna etiqueta de evento GA4 activa dispara por ese activador dentro de la misma versión o workspace.'))
+                           (pub_check or {}).get('reason') if pub_check and pub_check['state'] != 'comprobado'
+                           else 'Ninguna etiqueta de evento GA4 activa dispara por ese activador dentro de la misma versión o workspace.'))
     dest_id = dest_src = None
-    if pub_match and pub_match['tags']:
+    if have_published:
+        # The destination is a container-level fact: report it even when the tag
+        # wiring for this event is not accredited, so steps stay independent.
         dest_id, dest_src = _snapshot_destination(published)
     elif ws_match and ws_match[1] and ws_match[1]['tags']:
         snap = next((ws for ws in workspaces if (ws.get('name') or ws.get('workspace_id')) == ws_match[0]), {})
         dest_id, dest_src = _snapshot_destination(snap)
-    if dest_id:
+    if dest_id and expected_destination and dest_id != expected_destination:
+        chain.append(_step('destination', 'Destino GA4', 'conflicto',
+                           'La etiqueta envía a ' + dest_id + ' (' + str(dest_src) + ') y el flujo web del cliente es '
+                           + expected_destination + '.'))
+    elif dest_id:
         chain.append(_step('destination', 'Destino GA4', 'comprobado',
                            'Measurement ID ' + dest_id + ' reutilizado desde ' + str(dest_src) + '.'))
     else:
@@ -410,7 +563,11 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     chain.append(_step('key_event', 'Evento clave GA4', 'comprobado' if destination_event in key_names else 'pendiente',
                        (destination_event + ' registrado como evento clave.') if destination_event in key_names
                        else destination_event + ' no figura entre los eventos clave registrados.'))
-    primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
+    property_id = str(ga4.get('property') or '')
+    def same_property(action):
+        return not property_id or str(action.get('ga4_property_id') or '') in ('', property_id)
+    primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True
+                 and same_property(a)]
     corresponding = [a for a in primaries if a.get('name') in observed_rows]
     if corresponding:
         chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado',
@@ -454,6 +611,8 @@ def inventory(c, days=30, *, drafts=None):
         gtm['errors']['config'] = 'Configura GTM Account ID y Container ID numérico.'
     ga4 = {'property': str(c.get('ga4_property', '')), 'observed': ga4_observed(c, days) if c.get('ga4_property') else {'status': 'error', 'rows': [], 'detail': 'Configura GA4 Property ID.', 'read_at': _now()},
            'key_events': ga4_key_events(c) if c.get('ga4_property') else {'status': 'error', 'rows': [], 'detail': 'Configura GA4 Property ID.', 'read_at': _now()}}
+    # The property's own web stream is what the container destination must match.
+    ga4['stream'] = _web_stream(c) if c.get('ga4_property') else {'status': 'error', 'measurement_id': '', 'detail': 'Configura GA4 Property ID.'}
     ads = ads_conversion_actions(c)
     chain = diagnostic_chain(gtm, ga4, ads)
     drafts_rows = _local_drafts(drafts)

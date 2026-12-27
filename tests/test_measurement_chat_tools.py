@@ -152,7 +152,7 @@ class ToolExecutions(unittest.TestCase):
     def test_prepare_measurement_accepts_the_new_kinds(self):
         out = self._chat('Prepara la dimensión de medición',
                          tool('prepare_measurement', {'kind': 'ga4_custom_dimension',
-                                                      'value': 'EVENT:servicio_solicitado'}))
+                                                      'value': 'EVENT:formulario'}))
         trace = {t['tool']: t['status'] for t in out['trace']}
         self.assertEqual(trace.get('prepare_measurement'), 'ok')
 

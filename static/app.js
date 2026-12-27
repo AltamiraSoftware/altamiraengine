@@ -573,10 +573,15 @@ function measurementTitle(item){
 function measurementDetail(item,d){
  if(item.kind==='ga4_key_event')return '<p>Eventos observados: '+esc(d.observed_count)+' · '+esc(d.period)+'</p>'
  if(item.kind==='gtm_publish')return '<p>Versión publicada '+esc(d.live_version)+' → '+esc(d.target_version)+'</p>'+rowsReadable(d.changes,[['Tipo',x=>x.entity],['Nombre',x=>x.name],['Cambio',x=>x.operation]])
- if(item.kind==='ga4_custom_dimension')return '<p>'+esc(d.operation==='create'?'Crear':'Actualizar')+' '+esc(d.parameter_name)+' · alcance '+esc(d.scope)+' · nombre visible '+esc(d.display_name)+'</p><p>Personalización publicitaria: '+(d.disallow_ads_personalization?'desactivada':'no desactivada')+'</p>'
+ if(item.kind==='ga4_custom_dimension')return '<p>'+esc(d.operation==='create'?'Crear':'Actualizar')+' '+esc(d.parameter_name)+' · alcance '+esc(d.scope)+' · nombre visible '+esc(d.display_name)+'</p>'+
+  '<p>Personalización publicitaria: campo no aplicable (disallowAdsPersonalization solo está documentado para alcance USER; no se envía)</p>'+
+  (d.values_warning?'<p class="warning">'+esc(d.values_warning)+'</p>':'')
  if(item.kind==='ads_ga4_conversion')return '<p>'+esc(d.operation==='enable'?'Habilitar (importar)':'Marcar como principal')+' · '+esc(d.action?.name)+' · estado actual '+esc(d.action?.status)+' · evento '+esc(d.action?.event_name||'—')+'</p>'+
   '<p>Se enviará: <code>'+esc(d.diff?.updateMask)+'</code> sobre <code>'+esc(d.diff?.update?.resourceName)+'</code>, primero con validateOnly y sin tocar ninguna otra conversión.</p>'+
   '<p>Conversiones registradas en el periodo: '+esc(d.evidence?.conversions??'no comprobado')+'</p>'+
+  (d.impact?'<h4>Efecto en objetivos y campañas</h4><p>Objetivo '+esc(d.impact.category)+'/'+esc(d.impact.origin)+' · campañas afectadas: '+esc((d.impact.affected_campaigns||[]).length)+'</p>'+
+    rowsReadable(d.impact.affected_campaigns||[],[['Campaña',x=>x.name],['ID',x=>x.id]])+
+    '<p class="note">'+esc(d.impact.note)+'</p>':'')+
   (d.warnings||[]).map(x=>'<p class="note">'+esc(x)+'</p>').join('')+
   '<h4>Pasos manuales en Google (la API no puede crearla)</h4>'+ (d.manual_steps||[]).map(x=>'<p class="muted">'+esc(x)+'</p>').join('')
  if(item.kind==='ga4_ads_link')return '<p>'+esc(d.operation==='create'?'Crear vínculo':'Desactivar personalización del vínculo')+' · cuenta '+esc(d.customer_id)+'</p><p>Personalización publicitaria: '+(d.ads_personalization_enabled?'activada':'desactivada')+'</p>'
@@ -594,7 +599,7 @@ async function measurementCards(host,cid,mine,compact=false){
  (d.blockers||[]).map(x=>'<p class="warning">'+esc(x)+'</p>').join('')+'<p class="note">'+esc(d.note)+'</p>'+
  (item.result?detailsJSON(item.result):'');
  if(item.status==='VALIDATED'){
- const enabled=item.kind==='gtm_publish'?r.gtm_publish:(item.kind==='ads_ga4_conversion'?r.ads_write:r.ga4_write);
+ const enabled=item.kind==='gtm_publish'?r.gtm_publish:(item.kind==='ads_ga4_conversion'?r.ads_conversion_write:r.ga4_write);
  box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="checked-preview" '+(!enabled?'disabled':'')+'> He verificado éxito real/Preview, consentimiento, destinos y ausencia de datos personales en Google.</label><label>Escribe exactamente '+esc(item.confirmation)+'<input class="measure-confirm" autocomplete="off" '+(!enabled?'disabled':'')+'></label><button type="button" class="danger measure-approve" '+(!enabled?'disabled':'')+'>Aprobar cambio exacto</button>'+(!enabled?'<p class="muted">Escritura deshabilitada en .env.</p>':'')+'<p class="muted">Validación válida durante 30 minutos. Se comprobará el estado remoto de nuevo.</p>');
  const btn=box.querySelector('.measure-approve');btn.onclick=()=>run(btn,async()=>{if(mine!==seq||cid!==current)return;try{
  const result=await api('/api/measurement/approve',{client:cid,id:item.id,fingerprint:item.fingerprint,confirm:box.querySelector('.measure-confirm').value,reviewed:box.querySelector('.checked-preview').checked});
@@ -662,7 +667,7 @@ async function measurementPage(){
  const r=await api('/api/measurement/ga4/audit?client='+encodeURIComponent(cid)+'&days=30');if(mine!==seq||cid!==current)return;
  result.innerHTML=measurementAuditView(r)
  }));
- const kindHints={ga4_key_event:['Nombre del evento o valor','generate_lead'],ga4_custom_dimension:['Dimensión de la lista permitida','EVENT:servicio_solicitado'],ga4_ads_link:['ID de la cuenta de Ads del cliente','1234567890'],ads_ga4_conversion:['ID de conversión de Ads o evento GA4','form_submit'],gtm_publish:['ID de versión GTM','6']};
+ const kindHints={ga4_key_event:['Nombre del evento o valor','generate_lead'],ga4_custom_dimension:['Dimensión de la lista permitida','EVENT:formulario'],ga4_ads_link:['ID de la cuenta de Ads del cliente','1234567890'],ads_ga4_conversion:['ID de conversión de Ads o evento GA4','form_submit'],gtm_publish:['ID de versión GTM','6']};
  const syncKind=()=>{const hint=kindHints[$('#measure-kind').value]||['Valor',''];const label=$('#measure-value-label');if(label&&label.firstChild)label.firstChild.textContent=hint[0];$('#measure-value').placeholder=hint[1]};
  $('#measure-kind').onchange=syncKind;syncKind();
  $('#measure-form').onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{await api('/api/measurement/prepare',{client:cid,kind:$('#measure-kind').value,value:$('#measure-value').value.trim()});if(mine===seq)await measurementCards(host,cid,mine)})};

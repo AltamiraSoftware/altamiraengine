@@ -698,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
-            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db),'ads_write':e.env('ALLOW_ADS_WRITE').lower()=='true' and control.permitted(db)})
+            if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db),'ads_write':e.env('ALLOW_ADS_WRITE').lower()=='true' and control.permitted(db),'ads_conversion_write':e.env('ALLOW_ADS_CONVERSION_WRITE').lower()=='true' and control.permitted(db)})
             if u.path=='/api/measurement/onboarding':
                 try:onb_days=int(q.get('days',['30'])[0] or '30')
                 except ValueError:raise e.Problem('Periodo inválido.') from None

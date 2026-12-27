@@ -59,6 +59,14 @@ class FakeAds:
                      'metrics': {'conversions': self.conversions}}]
         if 'auto_tagging_enabled' in q:
             return [{'customer': {'id': fx.CID, 'autoTaggingEnabled': True}}]
+        if 'customer_conversion_goal' in q:
+            return [{'customerConversionGoal': {'category': 'SUBMIT_LEAD_FORM', 'origin': 'GOOGLE_ANALYTICS_4',
+                                                'biddable': True}}]
+        if 'campaign_conversion_goal' in q:
+            return [{'campaign': {'id': '10', 'name': 'Fixture campaña'}, 'campaignConversionGoal':
+                     {'category': 'SUBMIT_LEAD_FORM', 'origin': 'GOOGLE_ANALYTICS_4', 'biddable': True}}]
+        if 'FROM campaign' in q:
+            return [{'campaign': {'id': '10', 'name': 'Fixture campaña', 'status': 'ENABLED'}}]
         # The inventory selects GA4 types only.
         assert "GOOGLE_ANALYTICS_4_CUSTOM" in q, q
         return [r for r in self.rows()
@@ -81,7 +89,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, {'DANIELA_ADS_CUSTOMER_ID': fx.CID}, clear=False)
         env.start(); self.addCleanup(env.stop)
-        for flag in ('ALLOW_ADS_WRITE', 'ALLOW_MEASUREMENT_WRITE', 'ALLOW_GTM_PUBLISH'):
+        for flag in ('ALLOW_ADS_WRITE', 'ALLOW_ADS_CONVERSION_WRITE', 'ALLOW_MEASUREMENT_WRITE', 'ALLOW_GTM_PUBLISH'):
             os.environ.pop(flag, None)
         token = patch.object(e, 'token', return_value='fixture')
         token.start(); self.addCleanup(token.stop)
@@ -223,13 +231,13 @@ class Approve(Base):
         item = self.stage()
         self.assertEqual(item['status'], 'VALIDATED')
         self.assertEqual(item['confirmation'], 'CONVERSION ADS form_submit')
-        with self.assertRaisesRegex(e.Problem, 'ALLOW_ADS_WRITE'):
+        with self.assertRaisesRegex(e.Problem, 'ALLOW_ADS_CONVERSION_WRITE'):
             mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'], item['confirmation'], True, self.invalidate)
         self.assertEqual([c for c in self.ads.calls if c['kind'] == 'mutate'], [])
 
     def test_uses_validate_only_before_the_real_mutation(self):
         item = self.stage()
-        with patch.dict(os.environ, {'ALLOW_ADS_WRITE': 'true'}):
+        with patch.dict(os.environ, {'ALLOW_ADS_CONVERSION_WRITE': 'true'}):
             out = mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'],
                              item['confirmation'], True, self.invalidate)
         self.assertEqual(out['status'], 'VERIFIED')
@@ -248,7 +256,7 @@ class Approve(Base):
             if data.get('validateOnly') is True:
                 raise e.APIProblem(400, 'invalidArgument', 'validateOnly rechazado')
             self.fail('the real mutation must not be sent')
-        with patch.dict(os.environ, {'ALLOW_ADS_WRITE': 'true'}), \
+        with patch.dict(os.environ, {'ALLOW_ADS_CONVERSION_WRITE': 'true'}), \
              patch.object(e, 'request', side_effect=request):
             with self.assertRaisesRegex(e.Problem, 'Resultado incierto'):
                 mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'],
@@ -265,7 +273,7 @@ class Approve(Base):
             if data.get('validateOnly') is not True:
                 self.ads.ga4_row['conversionAction']['status'] = 'HIDDEN'  # Ads did not apply it
             return out
-        with patch.dict(os.environ, {'ALLOW_ADS_WRITE': 'true'}), \
+        with patch.dict(os.environ, {'ALLOW_ADS_CONVERSION_WRITE': 'true'}), \
              patch.object(e, 'request', side_effect=request):
             out = mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'],
                              item['confirmation'], True, self.invalidate)
@@ -275,7 +283,7 @@ class Approve(Base):
     def test_primary_flow_marks_the_new_conversion_without_demoting_others(self):
         self.ads.ga4_row = enabled(primary=False)
         item = self.stage('777')
-        with patch.dict(os.environ, {'ALLOW_ADS_WRITE': 'true'}):
+        with patch.dict(os.environ, {'ALLOW_ADS_CONVERSION_WRITE': 'true'}):
             out = mc.approve(self.db, fx.CLIENT, item['id'], item['fingerprint'],
                              item['confirmation'], True, self.invalidate)
         self.assertEqual(out['status'], 'VERIFIED')
@@ -322,12 +330,14 @@ class HTTP(Base):
     def test_prepare_and_gate_expose_ads_write(self):
         import test_context_integration as integration
         http = integration.ContextHTTP(); http.setUp(); self.addCleanup(http.tearDown)
+        http.clients[0]['ga4_property'] = fx.PROPERTY
         with patch.object(e, 'query', side_effect=self.ads.query):
             status, data = http.req('/api/measurement/prepare', {'kind': 'ads_ga4_conversion', 'value': 'form_submit'})
             self.assertEqual(status, 200, data)
             self.assertEqual(data['confirmation'], 'CONVERSION ADS form_submit')
             _, changes = http.req('/api/measurement/changes?client=daniela')
         self.assertFalse(changes['ads_write'])
+        self.assertFalse(changes['ads_conversion_write'])
 
 
 if __name__ == '__main__':

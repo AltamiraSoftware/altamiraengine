@@ -316,14 +316,66 @@ def draft(c, spec):
             'confirmation': 'CREAR EN WORKSPACE ' + workspace_id, **detail}
 
 
+def _raw_workspace(c, ident):
+    """Raw workspace entities (parameters included) for the effective fingerprint.
+
+    ``mi.gtm_workspace_contents`` is an allowlisted view without parameters, so a
+    change of destination, trigger or parameter would not move its fingerprint. This
+    reader keeps the real content; the digest below never exposes the values.
+    """
+    base = mc.parent(c) + '/workspaces/' + ident
+    raw = m.get(m.GTM + base)
+    if not isinstance(raw, dict) or str(raw.get('workspaceId', '')) != ident:
+        raise e.Problem('Workspace GTM no verificable.')
+    raw = dict(raw)
+    raw['tag'] = mi._list(c, base + '/tags')
+    raw['trigger'] = mi._list(c, base + '/triggers')
+    raw['variable'] = mi._list(c, base + '/variables')
+    return raw
+
+
+def _params(entity):
+    out = []
+    for item in entity.get('parameter', []) or []:
+        if not isinstance(item, dict):
+            continue
+        out.append((str(item.get('key', '')), str(item.get('type', '')), str(item.get('value', ''))[:400]))
+    for condition in entity.get('customEventFilter', []) or []:
+        if not isinstance(condition, dict):
+            continue
+        inner = []
+        for item in condition.get('parameter', []) or []:
+            if isinstance(item, dict):
+                inner.append((str(item.get('key', '')), str(item.get('value', ''))[:400]))
+        out.append(('customEventFilter:' + str(condition.get('type', '')), tuple(sorted(inner))))
+    return tuple(sorted(out))
+
+
+def effective_signature(raw, ident):
+    """Digest of the EFFECTIVE workspace content: ids, wiring and parameters."""
+    tags = sorted((str(t.get('tagId', '')), str(t.get('name', '')), str(t.get('type', '')),
+                   t.get('paused') is True,
+                   tuple(sorted(str(x) for x in t.get('firingTriggerId', []) or [])),
+                   tuple(sorted(str(x) for x in t.get('blockingTriggerId', []) or [])),
+                   _params(t)) for t in raw.get('tag', []) if isinstance(t, dict))
+    triggers = sorted((str(t.get('triggerId', '')), str(t.get('name', '')), str(t.get('type', '')),
+                       _params(t)) for t in raw.get('trigger', []) if isinstance(t, dict))
+    variables = sorted((str(v.get('variableId', '')), str(v.get('name', '')), str(v.get('type', '')),
+                        _params(v)) for v in raw.get('variable', []) if isinstance(v, dict))
+    return digest({'workspace_id': ident, 'tags': tags, 'triggers': triggers, 'variables': variables}), \
+        {'tags': len(tags), 'triggers': len(triggers), 'variables': len(variables)}
+
+
 def inspection(c, workspace_id):
     """Static API-level check of a workspace. Never writes; never a real Preview.
 
-    This is not a GTM Preview and not a validated compilation: it only re-reads the
-    workspace and reports dangling references or unreadable GA4 event tags.
+    The fingerprint is computed from the effective content (destination, trigger wiring
+    and parameters included), so approving a version cannot survive a change made
+    after the inspection.
     """
     ident = m.numeric(workspace_id, 'ID de workspace GTM')
     contents = mi.gtm_workspace_contents(c, ident)
+    raw = _raw_workspace(c, ident)
     triggers = {t['triggerId'] for t in contents.get('triggers', [])}
     conflicts = []
     for tag in contents.get('tags', []):
@@ -333,13 +385,13 @@ def inspection(c, workspace_id):
     for tag in contents.get('tags', []):
         if tag.get('type') == 'gaawe' and not tag.get('event_name'):
             conflicts.append('Etiqueta GA4 sin nombre de evento legible: ' + str(tag.get('name', '')) + '.')
-    fingerprint = digest({'workspace_id': ident, 'counts': contents.get('counts'),
-                          'tags': sorted((t.get('tagId'), t.get('name'), t.get('type')) for t in contents.get('tags', [])),
-                          'triggers': sorted((t.get('triggerId'), t.get('name'), t.get('type')) for t in contents.get('triggers', []))})
+    fingerprint, counts = effective_signature(raw, ident)
     return {'workspace_id': ident, 'name': contents.get('name'), 'counts': contents.get('counts'),
-            'conflicts': conflicts, 'fingerprint': fingerprint, 'read_at': _now(),
-            'note': ('Comprobación estática a nivel de API. No es una vista previa real ni una compilación validada; '
-                     'la vista previa se realiza en la consola de Google Tag Manager y no confirma la recepción de un lead.')}
+            'effective_counts': counts, 'conflicts': conflicts, 'fingerprint': fingerprint, 'read_at': _now(),
+            'note': ('Comprobación estática a nivel de API sobre el contenido efectivo del workspace (destino, '
+                     'activadores y parámetros incluidos). No es una vista previa real ni una compilación validada; '
+                     'quick_preview de GTM valida una versión temporal y el disparo en sesión real se comprueba con '
+                     'Tag Assistant o el navegador. Ninguna de las dos confirma la recepción de un lead.')}
 
 
 def _gtm_post(url, body):
@@ -543,10 +595,32 @@ def create_version(c, workspace_id, *, name, fingerprint, confirm, reviewed, db=
         _log_finish(db, record, 'REVIEW_REQUIRED',
                     {'workspace_id': ident, 'message': 'Resultado incierto; inspecciona el workspace antes de reintentar.'})
         raise
-    version = out.get('containerVersion', {})
-    payload = {'version_id': str(version.get('containerVersionId', '')),
-               'name': str(version.get('name', ''))[:120], 'workspace_id': ident}
+    version = out.get('containerVersion') or {}
+    version_id = str(version.get('containerVersionId', ''))
+    compiler_error = out.get('compilerError')
+    sync_status = out.get('syncStatus')
+    problems = []
+    if compiler_error:
+        problems.append('Google devolvió un error de compilación; la versión no se considera creada.')
+    if not version_id.isdigit():
+        problems.append('La respuesta no trae un ID de versión válido.')
+    if sync_status is False:
+        problems.append('La sincronización del workspace quedó pendiente según la respuesta de Google.')
+    if not problems:
+        listed = {str(v.get('containerVersionId', '')) for v in mc.gtm_versions(c)['rows']}
+        if version_id not in listed:
+            problems.append('La versión no aparece todavía en el contenedor; no se registra como creada.')
+    payload = {'version_id': version_id, 'name': str(version.get('name', ''))[:120], 'workspace_id': ident,
+               'compiler_error': bool(compiler_error), 'sync_status': sync_status,
+               'workspace_consumed': True}
+    if problems:
+        _log_finish(db, record, 'REVIEW_REQUIRED', {**payload, 'message': '; '.join(problems)})
+        return {'status': 'REVIEW_REQUIRED', 'version_id': version_id, 'workspace_id': ident,
+                'message': '; '.join(problems), 'workspace_consumed': True,
+                'note': 'Google puede haber consumido el workspace. Inspecciona versiones y workspace antes de repetir.'}
     _log_finish(db, record, 'VERSION_CREATED', payload, result=payload)
-    return {'status': 'VERSION_CREATED', 'version_id': payload['version_id'], 'name': payload['name'],
-            'published': False,
-            'note': 'Versión creada; NO publicada. Publicar es una operación distinta con su propio permiso y diff vigente.'}
+    return {'status': 'VERSION_CREATED', 'version_id': version_id, 'name': payload['name'],
+            'published': False, 'workspace_consumed': True,
+            'note': ('Versión creada y comprobada en el contenedor. Google CONSUME el workspace al crear la versión, '
+                     'así que el workspace ya no es el mismo que inspeccionaste. Publicar es una operación distinta '
+                     'con su propio permiso y su propio diff vigente.')}

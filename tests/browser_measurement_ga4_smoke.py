@@ -65,7 +65,7 @@ def main():
     for p in patches:
         p.start()
 
-    dimension = mc.stage(app.db, c, 'ga4_custom_dimension', 'EVENT:servicio_solicitado')
+    dimension = mc.stage(app.db, c, 'ga4_custom_dimension', 'EVENT:formulario')
     fake.links = [dict(fx.GOOGLE_ADS_LINKS['googleAdsLinks'][0], adsPersonalizationEnabled=True)]
     link = mc.stage(app.db, c, 'ga4_ads_link', fx.CID)
     conversion = mc.stage(app.db, c, 'ads_ga4_conversion', 'form_submit')
@@ -74,7 +74,7 @@ def main():
 
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=os.environ['CHROMIUM_PATH'],
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),
                                          args=['--no-sandbox', '--disable-dev-shm-usage'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
             page.on('pageerror', lambda exc: errors.append(str(exc)))
@@ -92,7 +92,7 @@ def main():
 
             # 2. Choosing a kind updates the input hint instead of leaving the event one.
             select.select_option('ga4_custom_dimension')
-            expect(page.locator('#measure-value')).to_have_attribute('placeholder', 'EVENT:servicio_solicitado')
+            expect(page.locator('#measure-value')).to_have_attribute('placeholder', 'EVENT:formulario')
             select.select_option('ga4_ads_link')
             expect(page.locator('#measure-value')).to_have_attribute('placeholder', '1234567890')
             select.select_option('ads_ga4_conversion')
@@ -120,10 +120,10 @@ def main():
             # 6. Each staged change renders its own confirmation, disabled by default.
             cards = page.locator('#measure-changes .approval-card')
             expect(cards).to_have_count(3)
-            expect(page.get_by_text('Dimensión personalizada GA4: EVENT:servicio_solicitado')).to_be_visible()
+            expect(page.get_by_text('Dimensión personalizada GA4: EVENT:formulario')).to_be_visible()
             expect(page.get_by_text('Vínculo con Google Ads: ' + fx.CID)).to_be_visible()
             expect(page.get_by_text('Conversión de Ads (GA4): form_submit')).to_be_visible()
-            expect(page.get_by_text('Escribe exactamente CREAR DIMENSION EVENT:servicio_solicitado')).to_be_visible()
+            expect(page.get_by_text('Escribe exactamente CREAR DIMENSION EVENT:formulario')).to_be_visible()
             expect(page.get_by_text('Escribe exactamente CONVERSION ADS form_submit')).to_be_visible()
             expect(page.get_by_text('Escritura deshabilitada en .env.').first).to_be_visible()
             for i in range(cards.count()):
