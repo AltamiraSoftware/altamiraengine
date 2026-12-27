@@ -12,6 +12,7 @@ STRUCTURED=frozenset({
     'read_ga4_admin','check_connections','sem_quality','sem_monitor',
     'list_delegations','list_official_knowledge','list_business_days','list_business_comparisons',
     'prepare_campaign','propose_changes','validate_draft','prepare_measurement',
+    'measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace',
     'prepare_strategic_memory','prepare_experiment','save_integrated_diagnosis',
     'execution_result','turn_result','provider_synthesis','provider_protocol',
     'turn_error','expand_tools','provider_usage',
