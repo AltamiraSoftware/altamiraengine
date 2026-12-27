@@ -2,6 +2,7 @@
 
 Optional QA dependency: Playwright, never used by the app. No external Ads calls.
 """
+from contextlib import closing
 import json
 import sys
 import os
@@ -76,7 +77,7 @@ def main():
             form.locator('[name="reason"]').fill('Evidencia sintética revisada')
             form.get_by_role('button', name='Guardar propuesta', exact=True).click()
             proposal = page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')
-            expect(proposal).to_contain_text('DRAFT')
+            expect(proposal).to_contain_text('(DRAFT)')
             expect(proposal.locator('.chat-run')).to_be_disabled()
             expect(page.locator('#count')).to_have_text('1')
             status, records = fixture.req('/api/proposals?client=daniela')
@@ -103,7 +104,7 @@ def main():
             # Error is readable next to the proposal/resource and state resets to DRAFT with validation_error.
             with patch.object(o, 'validate', side_effect=e.Problem('Fixture campo target: campaña no accesible')):
                 proposal.locator('.chat-validate').click()
-                expect(proposal).to_contain_text('DRAFT')
+                expect(proposal).to_contain_text('(DRAFT)')
                 alert = proposal.get_by_role('alert')
                 expect(alert).to_have_count(1)
                 expect(alert).to_contain_text('campaña no accesible')
@@ -116,7 +117,7 @@ def main():
             # The same component/state is used on the unified Tasks page.
             page.locator('[data-page="tasks"]').click()
             task = page.locator('#task-list .proposal-card').filter(has_text='Fixture propuesta guiada')
-            expect(task).to_contain_text('DRAFT')
+            expect(task).to_contain_text('(DRAFT)')
             expect(task).to_contain_text('campaña no accesible')
             expect(task.locator('.chat-apply')).to_have_count(0)
             expect(task.locator('table')).to_have_count(0)
@@ -143,7 +144,7 @@ def main():
             assert status == 200 and saved['status'] == 'DRAFT', saved
 
             # Legacy is explicitly requested, read-only, and never reassigned.
-            with app.db() as db:
+            with closing(app.db()) as db,db:
                 payload = {'title': 'Fixture histórica sin cuenta', 'actions': []}
                 db.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,NULL)',
                            ('legacy-fixture', 'daniela', 'optimization', json.dumps(payload), 'DRAFT', '2026-01-01'))
@@ -161,7 +162,7 @@ def main():
             expect(page.locator('#task-legacy')).not_to_be_checked()
             expect(page.locator('#task-legacy')).to_be_disabled()
             expect(legacy).to_have_count(0)
-            with app.db() as db:
+            with closing(app.db()) as db,db:
                 payload = json.loads(db.execute("SELECT payload FROM work_items WHERE id='legacy-fixture'").fetchone()[0])
                 assert '_context_customer' not in payload
 
@@ -181,7 +182,7 @@ def main():
             expect(increase_card.locator('.chat-apply')).to_be_disabled()
             # Reload retains both proposal kinds and exact validation status.
             expect(page.locator('#chatApprovals')).to_contain_text('Fixture campaña guiada')
-            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('DRAFT')
+            expect(page.locator('#chatApprovals .proposal-card').filter(has_text='Fixture propuesta guiada')).to_contain_text('(DRAFT)')
             # Screenshot only when an explicit output directory is provided.
             if os.environ.get('QA_SCREENSHOT_DIR'):
                 page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/'phase2-chat.png'), full_page=True)

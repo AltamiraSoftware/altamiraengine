@@ -1,4 +1,5 @@
 """Cross-channel evidence tests, synthetic Google responses only."""
+from contextlib import closing
 import copy
 import json
 import sqlite3
@@ -162,7 +163,7 @@ class CROTests(unittest.TestCase):
         self.assertTrue(all(not p['groups'] for p in data['result']['pages']))
     def test_read_only_unconfigured(self):
         self.assertFalse(cro.summary(self.db,self.c)['configured'])
-        with self.db() as d:self.assertEqual(d.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0],0)
+        with closing(self.db()) as d,d:self.assertEqual(d.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0],0)
         with self.assertRaises(e.Problem):self.scan()
         self.query.assert_not_called();self.request.assert_not_called()
     def test_changed_configuration_during_capture(self):
@@ -174,6 +175,6 @@ class CROTests(unittest.TestCase):
             return res
         self.request.side_effect=changed
         with self.assertRaises(e.Problem):self.scan()
-        with self.db() as d:self.assertEqual(d.execute('SELECT COUNT(*) FROM cro_scans').fetchone()[0],0)
+        with closing(self.db()) as d,d:self.assertEqual(d.execute('SELECT COUNT(*) FROM cro_scans').fetchone()[0],0)
 
 if __name__=='__main__':unittest.main()

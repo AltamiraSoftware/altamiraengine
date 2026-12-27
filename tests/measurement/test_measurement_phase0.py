@@ -6,6 +6,7 @@ with a domain check, create_version separated from publish, every workspace
 write recorded in the database, the GTM sandbox configurable from the profile,
 an absent ``bidModifier`` read as 1, and CI running ``scripts/verify.sh``.
 """
+from contextlib import closing
 import copy
 import json
 import os
@@ -196,7 +197,7 @@ class WorkspaceWriteLog(Base):
         return d
 
     def rows(self):
-        with self.db() as d:
+        with closing(self.db()) as d,d:
             return [dict(r) for r in d.execute('SELECT * FROM measurement_workspace_writes ORDER BY created')]
 
     def test_partial_create_is_recorded(self):
@@ -236,7 +237,7 @@ class WorkspaceWriteLog(Base):
         with self.assertRaises(e.Problem):
             mw.create(fx.CLIENT, self._spec(), fingerprint=d['fingerprint'],
                       confirm=d['confirmation'], reviewed=True, db=self.db)
-        with self.db() as conn:
+        with closing(self.db()) as conn,conn:
             tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         if 'measurement_workspace_writes' in tables:
             self.assertEqual(self.rows(), [])

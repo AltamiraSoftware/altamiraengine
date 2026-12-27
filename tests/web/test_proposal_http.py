@@ -1,4 +1,5 @@
 """Phase 2 local HTTP contracts. No live data or remote mutations."""
+from contextlib import closing
 import http.client
 import json
 import unittest
@@ -21,7 +22,7 @@ class ProposalHTTP(unittest.TestCase):
                        'landing': 'https://example.com/', 'geo_ids': ['1'], 'groups': []}
         if account:
             payload['_context_customer'] = account
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             table = 'plans' if kind == 'plans' else 'work_items'
             if kind == 'plans':
                 d.execute('INSERT INTO plans VALUES(?,?,?,?,?,?)',
@@ -64,14 +65,14 @@ class ProposalHTTP(unittest.TestCase):
 
     def test_unscoped_chat_history_is_preserved_but_never_automatically_retrieved(self):
         import os
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             d.execute("INSERT INTO chat_messages(client,role,content,created) VALUES('daniela','assistant','LEGACY-HISTORY-FIXTURE','2026-01-01')")
         for account in ('1111111111', ''):
             with patch.dict(os.environ, {'DANIELA_ADS_CUSTOMER_ID':account}):
                 status, result = self.req('/api/chat/history?client=daniela')
                 self.assertEqual(status, 200)
                 self.assertEqual(result, [])
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             self.assertEqual(d.execute("SELECT COUNT(*) FROM chat_messages WHERE content='LEGACY-HISTORY-FIXTURE'").fetchone()[0], 1)
 
     def test_existing_mutation_routes_still_require_local_token_and_exact_confirmation(self):

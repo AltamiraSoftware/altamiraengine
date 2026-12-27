@@ -114,7 +114,7 @@ def make(c,a,row,cam,inv,snap,op,*,budget_check,measurement_ready,keyword_check)
         if campaign.get('biddingStrategyType') in ('MANUAL_CPC',None,'UNKNOWN','UNSPECIFIED'):
             raise e.Problem('Estrategia actual no verificable o ya Manual CPC.')
         snap.extend(groups+kws)
-        op('campaign','update',{'resourceName':target,'manualCpc':{}},'manual_cpc')
+        op('campaign','update',{'resourceName':target,'manualCpc':{'enhancedCpcEnabled':False}},'manual_cpc.enhanced_cpc_enabled')
         return campaign['biddingStrategyType'],{'strategy':'MANUAL_CPC','note':'Campaña sigue pausada; revisa CPC de cada grupo y keyword antes de habilitar.'}
     if not group or group.get('type')!='SEARCH_STANDARD' or group.get('status') not in ('ENABLED','PAUSED'):
         raise e.Problem('Grupo Search estándar no verificable.')

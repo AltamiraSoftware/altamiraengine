@@ -20,7 +20,7 @@ class APIProblem(Problem):
 def load_env():
     p=ROOT/'.env'
     if p.exists():
-        for line in p.read_text().splitlines():
+        for line in p.read_text(encoding='utf-8-sig').splitlines():
             line=line.strip()
             if line and not line.startswith('#') and '=' in line:
                 key,value=line.split('=',1)
@@ -33,7 +33,7 @@ def need(k):
     return env(k)
 def clients():
     p=ROOT/'clients.local.json'
-    return json.loads((p if p.exists() else ROOT/'config/clients.json').read_text())
+    return json.loads((p if p.exists() else ROOT/'config/clients.json').read_text(encoding='utf-8-sig'))
 def client(cid):
     for c in clients():
         if c['id']==cid:return c
@@ -60,6 +60,14 @@ def request(url, data=None, headers=None, form=False, timeout=40, *, method=None
             if not retry or delay>10:raise
             time.sleep(max(2,delay))
 
+PROVIDER_HINTS={
+    401:'clave de API inválida o caducada: revisa .env y reinicia.',
+    402:'sin saldo en el proveedor: recarga crédito o cambia de modelo.',
+    403:'el proveedor rechaza esta clave o este modelo: revisa sus permisos.',
+    404:'modelo inexistente, sin herramientas o sin endpoints compatibles con la política de privacidad exigida (ZDR, sin recopilación): elige otro modelo.',
+    429:'límite de uso alcanzado: espera unos minutos o cambia de modelo.',
+}
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
@@ -78,7 +86,8 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
     except urllib.error.HTTPError as e:
         if strict_destination:
             # Alternate providers may echo full requests in error bodies.
-            raise APIProblem(e.code,api_runtime.classify(e.code,''),f'Proveedor IA HTTP {e.code}; revisa modelo, herramientas y configuración. No se repite la petición automáticamente.') from None
+            hint=PROVIDER_HINTS.get(e.code,'revisa modelo, herramientas y configuración.')
+            raise APIProblem(e.code,api_runtime.classify(e.code,''),f'Proveedor IA HTTP {e.code}; {hint} No se repite la petición automáticamente.') from None
         try:
             parsed=json.loads(e.read())
             # searchStream answers with a LIST of chunks, errors included.
@@ -271,9 +280,9 @@ def header_key(value):
 RESEARCH_ALIASES={
  'keyword':['keyword','keywords','palabra clave','palabras clave','consulta','query','search term','termino','termino de busqueda','keyword text','palabra clave de busqueda','texto de palabra clave','Keyword Phrase','Keyword / Query','Search query','Término de búsqueda (keyword)'],
  'volume':['volume','monthly_volume','volumen','volumen de busqueda','search volume','avg monthly searches','promedio de busquedas mensuales','busquedas mensuales','Avg. monthly searches','Avg Monthly Searches','Searches','Monthly Searches'],
- 'cpc':['cpc','cpc_eur','CPC (EUR)','CPC (USD)','coste por clic','costo por clic','Avg CPC','CPC promedio','Cost per click'],
+ 'cpc':['cpc','cpc_eur','CPC (EUR)','CPC (USD)','CPC (GBP)','coste por clic','costo por clic','Avg CPC','CPC promedio','Cost per click'],
  'kd':['kd','KD %','Keyword Difficulty','keyword_difficulty','dificultad de palabra clave','dificultad','KD%','Keyword Difficulty %'],
- 'intent':['intent','intent_validated','intent_semrush','intencion','intencion validada','intencion semrush'],
+ 'intent':['intent','intents','keyword intent','keyword intents','intent_validated','intent_semrush','intencion','intencion validada','intencion semrush'],
  'landing':['landing','original_landing_proposal','url','landing page','url objetivo','URL objetivo recomendada','pagina de destino'],
  'cluster':['cluster','grupo','tema'],'decision':['decision','accion','accion recomendada'],'priority':['priority','original_priority','prioridad'],'source':['source','fuente'],'date':['date','fecha'],'extra':['extra'],
  'channel':['channel','canal','canal recomendado','recommended channel','canal sugerido','canal seo/ads','canal (seo/ads)']
@@ -293,17 +302,20 @@ def research_channel(extra):
     return next((str(v)[:60] for k,v in items if header_key(k) in allowed and isinstance(v,str) and v.strip()),'')
 def normalize_research_row(r):
     keyed={header_key(k):v for k,v in r.items() if k is not None}
-    used=set();row={}
+    used=set();row={};currency=None
     for col in RESEARCH_COLUMNS:
         for alias in RESEARCH_ALIASES[col]:
             k=header_key(alias)
             if k in keyed and keyed[k] not in (None,''):
-                row[col]=str(keyed[k])[:500];used.add(k);break
+                row[col]=str(keyed[k])[:500];used.add(k)
+                if col=='cpc' and k[-3:] in ('eur','usd','gbp'):currency=k[-3:].upper()
+                break
         else:row[col]=''
     if not row['channel']:row['channel']=research_channel(row['extra'])
     if row['cpc'].strip() in ('0','0.0','0.00','n/d','N/D'):row['cpc']=''
     # Preserve a bounded sample of unknown columns; exclude obvious personal/sensitive/credential fields.
-    extra={}
+    # Semrush states the CPC currency only in the heading, lost on normalizing.
+    extra={'cpc_currency':currency} if currency and row['cpc'] else {}
     for k,v in r.items():
         key=header_key(k)
         if key in used or not key or any(x in key for x in ('password','secret','token','email','telefono','phone','patient','paciente','dni','credential','apikey','customerid')) or isinstance(v,(dict,list)) or v in (None,''):continue

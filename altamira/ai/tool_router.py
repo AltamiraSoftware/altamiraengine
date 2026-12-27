@@ -13,7 +13,7 @@ GROUPS={
     'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes','measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace'}),
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
     'landing':frozenset({'browse_landing','check_landing','audit_landing','capture_cro_scan','list_cro_scans','get_cro_scan'}),
-    'research':frozenset({'read_research','search_research','keyword_planner'}),
+    'research':frozenset({'read_research','search_research','compare_research_ads','keyword_planner'}),
     'memory':frozenset({'list_client_documents','get_client_document','list_strategic_memory','get_strategic_memory','prepare_strategic_memory'}),
     'learning':frozenset({'list_learning_evidence','get_learning_evidence','list_experiments','get_experiment','prepare_experiment','list_official_knowledge','get_official_knowledge','list_review_runs'}),
     'business':frozenset({'list_business_days','list_business_comparisons','get_business_comparison'}),
@@ -30,7 +30,7 @@ PATTERNS={
     'business':r'\b(?:cohorte\w*|resultados comerciales|solicitudes confirmadas|leads? cualificados?|citas reales|clientes nuevos|embudo\w*)\b',
 }
 # The large action schema is only useful for explicit Ads requests or ambiguity.
-ADS_ACTION=r'\b(?:propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|optimiza(?:r|me)?|configura(?:r|me)?|mejora(?:r|me)?|plan)\b'
+ADS_ACTION=r'\b(?:propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|optimiza(?:r|me)?|configura(?:r|me)?|mejora(?:r|me)?|plan|sub(?:e|ir|eme)|baja(?:r|me)?|aumenta(?:r|me)?|incrementa(?:r)?|reduc(?:e|ir)|recorta(?:r)?|anad(?:e|ir|eme)|agrega(?:r|me)?|exclu(?:ye|ir)|bloquea(?:r)?|quita(?:r)?|habilita(?:r)?|reactiva(?:r)?|desactiva(?:r)?|deten(?:er)?|lanza(?:r)?|pon(?:er|me)?|sustitu(?:ye|ir)|reemplaza(?:r)?|corrige|corregir|aplica(?:r)?|gestiona(?:r)?)\b'
 LAUNCH=r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?|disena(?:r|me)?\s+(?:una?\s+|la\s+|mi\s+)?(?:nueva\s+)?campana)\b'
 BROAD=r'\b(?:auditoria integral|revision integral|analisis integral|todo el sistema|todas las fuentes|todas las herramientas|auditoria completa|diagnostico completo)\b'
 

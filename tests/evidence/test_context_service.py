@@ -1,4 +1,5 @@
 """Synthetic SQLite/CSV tests: no app import, network, or real credentials."""
+from contextlib import closing
 import csv
 import json
 from pathlib import Path
@@ -39,7 +40,7 @@ class ContextTests(unittest.TestCase):
         # Any accidental remote reads/mutations fail immediately.
         for method in ('request', 'customer', 'research', 'ads', 'token'):
             patch.object(e, method, side_effect=AssertionError('remote/credential access forbidden')).start()
-        with self.db() as conn:
+        with closing(self.db()) as conn,conn:
             conn.executescript(SCHEMA)
         for cid, account in [('alpha', '1111111111'), ('beta', '2222222222'), ('gamma', '3333333333')]:
             self.insert('work_items', cid + '-dx', cid, self.diagnosis(cid),
@@ -48,7 +49,7 @@ class ContextTests(unittest.TestCase):
             self.insert('work_items', cid + '-work', cid,
                         {'title': cid, 'actions': [{'type': 'pause_campaign', 'campaign_id': '5'}]},
                         account, result={'message': 'validated, not applied', 'fingerprint': 'private'})
-            with self.db() as conn:
+            with closing(self.db()) as conn,conn:
                 conn.execute('INSERT INTO auto_grants VALUES(?,?,?,?,?,?,?,?,NULL)',
                              (cid + '-grant', cid, account, 'campaigns/5', 'enable_campaign',
                               '2.00', '2027-01-01T00:00:00+00:00', 'ACTIVE'))
@@ -89,7 +90,7 @@ class ContextTests(unittest.TestCase):
         if table == 'work_items':
             fields.append(kind)
         fields += [json.dumps(payload), status, created, json.dumps(result) if result else None]
-        with self.db() as conn:
+        with closing(self.db()) as conn,conn:
             conn.execute('INSERT INTO ' + table + ' VALUES(' + ','.join('?' for _ in fields) + ')', fields)
 
     def test_summary_contract_small_saved_and_restart(self):
@@ -439,7 +440,7 @@ class ContextTests(unittest.TestCase):
 
     def test_read_only_no_persistence_changes(self):
         def snapshot():
-            with self.db() as conn:
+            with closing(self.db()) as conn,conn:
                 return '\n'.join(conn.iterdump())
         before = snapshot()
         self.service.summary()
