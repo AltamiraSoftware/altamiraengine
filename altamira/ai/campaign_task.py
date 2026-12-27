@@ -8,16 +8,15 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from altamira.ads import ads_evidence as ae
 from altamira.ads import campaign_builder as builder
-from altamira.ads import draft_match, draft_store
+from altamira.ads import draft_match, draft_store, sem_candidates
 from altamira.ai import operator_intent, tasks
 from altamira.core import engine as e
+from altamira.evidence import campaign_brief
 from altamira.evidence.context_service import sanitize
 from altamira.evidence.evidence_flow import normalize
+from altamira.measurement import conversion_contract
 
-EVIDENCE_CHARS = 32000
-FACT_CHARS = 12000
 FRESH = timedelta(hours=24)
 KIND = 'campaign'
 
@@ -54,28 +53,13 @@ def command(text, task, previous, classify=None):
     return found if found.action in ALLOWED.get(task['state'], ALLOWED['NEEDS_DECISION']) else None
 
 
-def _brief(request, planned):
-    """The part of the evidence a campaign needs, complete sources only, most useful first."""
-    order = ('research', 'research_sections', 'documents', 'ads_config', 'ads_negatives', 'measurement', 'seo')
-    chosen, omitted = {}, []
-    packet = planned.packet()
-    for kind in order:
-        for key, value in packet.items():
-            if key.split(':')[1] != kind or value['data'] is None:
-                continue
-            slim = {k: value[k] for k in ('status', 'period', 'pending_conclusions', 'data') if value[k]}
-            chosen[key] = ae.model_view(sanitize(slim))
-            if len(json.dumps(chosen, ensure_ascii=False)) > EVIDENCE_CHARS:
-                del chosen[key]
-                omitted.append(key)
-    if omitted:
-        chosen['fuentes_omitidas_por_tamano'] = omitted
-    documents = [{'title': d['title'], 'text': d['text']} for d in (chosen.get('plan:documents') or {}).get('data') or []]
-    while documents and len(json.dumps(documents, ensure_ascii=False)) > FACT_CHARS:
-        documents.pop()
-    known = {r['landing'] for r in ((packet.get('plan:research') or {}).get('data') or {}).get('rows', []) if r.get('landing')}
-    known |= {u for a in ((packet.get('plan:ads_config') or {}).get('data') or {}).get('ads', []) if isinstance(a, dict) for u in re.findall(r'https://[^\s"\\\']+', json.dumps(a))}
-    return {'request': sanitize(request), 'evidence': chosen, 'facts': documents, 'known_urls': sorted(known)[:60], 'live': [x['name'] for x in planned.discovered.get('campaigns', []) if len(str(x.get('name') or '')) >= 4], 'read_at': datetime.now(timezone.utc).isoformat()}
+def _brief(c, db, request, planned):
+    """Mandatory evidence for the generator, read once and kept with the task."""
+    try:
+        sem = sem_candidates.build(c, db)
+    except e.Problem:
+        sem = None       # No study: every keyword will be a hypothesis, and the brief says so.
+    return campaign_brief.build(c, request, planned, sem, conversion_contract.resolve(c))
 
 
 def pending_drafts(ctx, kind=KIND):
@@ -194,7 +178,7 @@ class Desk:
             if not brief or datetime.now(timezone.utc) - datetime.fromisoformat(brief['read_at']) > FRESH:
                 if task['state'] not in ('READING', 'COMPOSING'):
                     tasks.move(self.db, task, 'READING' if task['state'] == 'INTERRUPTED' else 'COMPOSING')
-                task['payload'] = {**task['payload'], 'brief': _brief(task['request'], self.collect(task['request']))}
+                task['payload'] = {**task['payload'], 'brief': _brief(self.c, self.db, task['request'], self.collect(task['request']))}
             if task['state'] == 'COMPOSING':
                 tasks.keep(self.db, task, task['payload'])
             else:

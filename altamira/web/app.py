@@ -13,6 +13,7 @@ from altamira.ai import assistant as ai
 from altamira.ai import ai_provider as providers
 from altamira.evidence import strategic_memory as sm
 from altamira.measurement import measurement as measurement_api
+from altamira.measurement import conversion_contract
 from altamira.measurement import measurement_changes as mc
 from altamira.measurement import measurement_gate as mg
 from altamira.measurement import measurement_ga4_audit as ga4_audit
@@ -273,8 +274,11 @@ def revise_proposal(c,kind,ident,plan):
         old=get_work(c,ident) if kind=='work' else get_plan(c,ident)
         check_record_account(c,old,require=True)
         if old['status'] not in ('DRAFT','VALIDATED') or (kind=='work' and old['kind']!='optimization'):raise e.Problem('Solo se revisan borradores pendientes.')
-        normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
         previous=old.get('payload',old.get('plan'))
+        if kind=='plans' and isinstance(plan,dict):
+            # An edited form does not carry them; the meaning of the draft is kept, not lost.
+            plan={**{k:previous[k] for k in ('conversion','evidence') if previous.get(k)},**plan}
+        normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
         new_id=uuid.uuid4().hex
         normalized.update(_context_customer=turns.customer(c),revision_of=ident,revision=int(previous.get('revision',1))+1)
         with closing(db()) as d,d:
@@ -349,9 +353,10 @@ def validate_saved(c,kind,rec):
             if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
             for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
                 if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
+            goals=conversion_contract.gate(c,rec['plan'].get('conversion'))
             exempt,fields=policy.authorized(db,c,rec,('AUTHORIZED','VALIDATED'))
             with control.exemption(exempt):e.validate_remote(c,rec['plan'],**({'exemption':fields} if exempt else {}))
-            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
+            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing,'goals':goals}
             if exempt:
                 policy.advance(db,exempt,'VALIDATED')
                 validation['exemption']={'id':exempt['id'],'fingerprint':exempt['fingerprint'],'expires':exempt['expires']}
@@ -381,6 +386,7 @@ def apply_campaign(c,rec):
     if landing['status']!=200:raise e.Problem('Landing final no disponible.')
     for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
         if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
+    conversion_contract.gate(c,rec['plan'].get('conversion'),validation.get('goals'))
     exempt=fields=None
     if validation.get('exemption'):
         exempt,fields=policy.authorized(db,c,rec,('VALIDATED',))

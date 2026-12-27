@@ -44,7 +44,7 @@ class Sections(unittest.TestCase):
     def test_campaign_generator_receives_the_sections_with_citation(self):
         self.study()
         r = self.f.chat(F.REQUEST, F.compose(F.outline()), F.compose(F.ads()))
-        evidence = json.loads(self.f.sent[0]['messages'][-1]['content'])['evidencia']['plan:research_sections']['data']
+        evidence = json.loads(self.f.sent[0]['messages'][-1]['content'])['evidencia']['apartados_estudio'][0]['data']
         self.assertEqual(evidence['decision'][0]['label'], 'Separar infantil y adolescentes')
         self.assertEqual(evidence['competitor'][0]['label'], 'centroinfantil.example')      # closest to the services first
         self.assertTrue(evidence['decision'][0]['reference']['evidence_id'].startswith('research:'))

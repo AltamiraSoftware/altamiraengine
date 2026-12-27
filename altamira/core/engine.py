@@ -309,7 +309,15 @@ def check_plan(c,p):
     if any(blocks({'text':negative,'matchType':'PHRASE'},{'text':kw['text'],'matchType':kw['match']}) for negative in negatives for group in normalized for kw in group['keywords']):
         step('negatives',lambda:fail('Conflicto léxico entre negativa y keyword positiva del borrador.'))
     name=step('name',lambda:txt(p.get('name'),100,'Campaña'))
-    return {'name':name,'monthly_budget':str(monthly) if monthly else None,'daily_budget':str(daily) if monthly else None,'max_cpc':str(bid) if bid else None,'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':negatives,'groups':normalized},problems
+    extra={}
+    # Meaning and evidence travel with the plan. Older drafts do not have them.
+    if p.get('conversion') is not None:
+        from altamira.measurement import conversion_contract
+        extra['conversion']=step('conversion',lambda:conversion_contract.clean(p['conversion']))
+    if p.get('evidence') is not None:
+        from altamira.ads import sem_candidates
+        extra['evidence']=step('evidence',lambda:sem_candidates.clean(p['evidence'],normalized))
+    return {**extra,'name':name,'monthly_budget':str(monthly) if monthly else None,'daily_budget':str(daily) if monthly else None,'max_cpc':str(bid) if bid else None,'landing':url,'geo_ids':list(dict.fromkeys(str(x) for x in geo)),'negatives':negatives,'groups':normalized},problems
 
 def operations(c,p):
     p=validate_plan(c,p); base='customers/'+customer(c); budget=base+'/campaignBudgets/-1'; campaign=base+'/campaigns/-2'
@@ -324,6 +332,10 @@ def operations(c,p):
         ops.append(op('adGroup',{'resourceName':group,'campaign':campaign,'name':g['name'],'status':'ENABLED','type':'SEARCH_STANDARD','cpcBidMicros':micros(p['max_cpc'])}))
         for k in g['keywords']:ops.append(op('adGroupCriterion',{'adGroup':group,'status':'ENABLED','keyword':{'text':k['text'],'matchType':k['match']}}))
         ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[g.get('landing',p['landing'])],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
+    if p.get('conversion'):
+        from altamira.measurement import conversion_contract
+        # Last, so the position of every other operation stays the same.
+        ops+=conversion_contract.operations(customer(c),'-2',p['conversion'])
     return ops
 
 def _with_exemption(c,p,exemption):

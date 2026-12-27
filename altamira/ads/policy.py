@@ -155,6 +155,19 @@ def record(db, c, kind, rec, errors, ops):
     return run
 
 
+def known(db, c):
+    """Texts Google already rejected in this account: {accentless text: [policy names]}."""
+    from altamira.ads.keyword_guard import accentless
+    out = {}
+    with closing(_open(db)) as d:
+        for r in d.execute("SELECT f.public FROM policy_findings f JOIN policy_runs r ON r.id=f.run WHERE r.client=? AND r.customer=? AND f.op_type LIKE '%CriterionOperation' ORDER BY r.created DESC LIMIT 500", (c['id'], (e.env(c['id'].upper() + '_ADS_CUSTOMER_ID') or '').replace('-', ''))):
+            row = json.loads(r['public'])
+            names = out.setdefault(accentless(str(row.get('label', '')).rsplit(' (', 1)[0]), [])
+            if row.get('policy') and row['policy'] not in names:
+                names.append(row['policy'])
+    return out
+
+
 def summary(errors, run):
     found = violations(errors)
     return {'run': run, 'violations': len(found), 'exemptible': sum(bool(x['exemptible']) for x in found), 'policies': sorted({x['policy'] for x in found})}

@@ -47,7 +47,7 @@ def _landings(plan):
 def _goal(plan):
     """Meaning of the goal in Google Ads. Older drafts did not record it."""
     goal = plan.get('conversion')
-    return (goal.get('level'), tuple(sorted(map(tuple, goal.get('pairs') or [])))) if isinstance(goal, dict) else None
+    return (goal.get('level'), tuple(sorted(map(tuple, goal.get('pairs') or [])))) if isinstance(goal, dict) and goal.get('status') != 'UNRESOLVED' else None
 
 
 def _exact(plan):
