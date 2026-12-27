@@ -114,7 +114,7 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(page['total'], 2)
             self.assertEqual({i['id'] for i in page['items']}, {cid + '-plan', cid + '-work'})
             for item in page['items']:
-                self.assertEqual(set(item), {'id', 'kind', 'title', 'status', 'created', 'payload',
+                self.assertEqual(set(item), {'id', 'kind', 'title', 'status', 'created', 'payload', 'verifiable', 'facts',
                                              'result', 'requires_budget_consent', 'requires_diff_review', 'confirmation',
                                              'legacy', 'execution_note'})
                 self.assertFalse(item['legacy'])

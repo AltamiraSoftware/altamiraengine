@@ -29,7 +29,7 @@ def _metadata(r):
 def list_docs(db,c,*,ai=False):
     with closing(db()) as d:
         if not _exists(d):return []
-        rows=d.execute("SELECT id,title,category,created,length(content) AS chars,shared FROM client_documents WHERE client=? AND customer=?"+(" AND shared=1" if ai else "")+" ORDER BY created DESC,id DESC",scope(c))
+        rows=d.execute("SELECT id,title,category,created,length(content) AS chars,shared FROM client_documents WHERE client=? AND customer=?"+(" AND shared=1" if ai else "")+" ORDER BY created DESC,rowid DESC",scope(c))
         return [_metadata(r) for r in rows]
 
 def add(db,c,body):

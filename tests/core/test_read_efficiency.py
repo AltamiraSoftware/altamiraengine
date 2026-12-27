@@ -94,8 +94,9 @@ class ReadEfficiency(unittest.TestCase):
                 p=act(typ,target,**kwargs)
                 if typ in o.sa.KEYWORD_TYPES:inv['shared_negatives']={'entries':[]}
                 full=o.build(c,p,inv)
-                with patch.object(o,'read',side_effect=lambda c,k:inv[k]) as read,patch.object(kg,'read_shared',return_value={'entries':[]}),patch.object(o,'check_landing',return_value={'status':200}),patch.object(e,'ads',return_value={}):
+                with patch.object(o,'read',side_effect=lambda c,k:inv[k]) as read,patch.object(kg,'read_shared',return_value={'entries':[]}),patch.object(o,'check_landing',return_value={'status':200}),patch.object(e,'ads',return_value={}),patch.object(o.cv,'gate') as gate:
                     selective=o.validate(c,p)
+                self.assertEqual(gate.called,typ=='enable_campaign')
                 self.assertEqual(selective,full)
                 self.assertEqual({x.args[1] for x in read.call_args_list},{'campaign_config',*o.INVENTORY_DEPENDENCIES[typ]})
 

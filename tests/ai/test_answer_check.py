@@ -1,0 +1,49 @@
+"""The four contradictions of the pilot, settled by data of the turn."""
+import unittest
+
+from altamira.ai import answer_check as ac
+from tests.support import launch_fixture as F
+from tests.support.campaign_case import Case
+
+KNOWN = {'101': ('Infantojuvenil_Prueba', 'PAUSED'), '202': ('Video_Marca', 'ENABLED')}
+
+
+class Check(unittest.TestCase):
+    def fixes(self, text, **facts):
+        return ac.contradictions(text, **{'known': KNOWN, **facts})
+
+    def test_paused_campaign_described_as_active(self):
+        self.assertEqual(self.fixes('La campaña Infantojuvenil_Prueba está activa y gasta poco.'), ['«Infantojuvenil_Prueba» está en pausa en Google Ads, no activa.'])
+        self.assertEqual(self.fixes('Video_Marca está en pausa.'), ['«Video_Marca» está activa en Google Ads, no en pausa.'])
+        self.assertEqual(self.fixes('La campaña está activa.', known={'101': KNOWN['101']}), ['«Infantojuvenil_Prueba» está en pausa en Google Ads, no activa.'])
+
+    def test_true_or_undecidable_sentences_are_left_alone(self):
+        for text in ('Infantojuvenil_Prueba está en pausa.', 'Infantojuvenil_Prueba no está activa.', 'Cuando Infantojuvenil_Prueba esté activa, revisa los términos.', 'La campaña está activa.', '¿Quieres que Infantojuvenil_Prueba quede activa?',
+                     'Conviene dejar activa Infantojuvenil_Prueba.', 'Infantojuvenil_Prueba y Video_Marca están activas.', 'Infantojuvenil_Prueba tiene 2 grupos activos y está en pausa.'):
+            self.assertEqual(self.fixes(text), [], text)
+
+    def test_ads_measurement_and_sample(self):
+        self.assertEqual(self.fixes('No hay anuncios en la propuesta.', ads=4), ['El diseño sí incluye anuncios: 4 RSA.'])
+        self.assertEqual(self.fixes('No hay anuncios en la cuenta.'), [])
+        self.assertEqual(len(self.fixes('No he podido consultar la medición.', measured=True)), 1)
+        self.assertEqual(self.fixes('No he podido consultar la medición.'), [])
+        self.assertEqual(self.fixes('No he podido consultar GA4.', measured=True), [])      # Ads goals read, GA4 not: the text is right
+        self.assertEqual(self.fixes('He analizado todo el estudio.', sample=(25, 500)), ['El modelo ha visto 25 de 500 términos del estudio; los recuentos totales los calcula el motor.'])
+        self.assertEqual(self.fixes('He analizado todo el estudio.', sample=(20, 20)), [])
+
+
+class Chat(Case):
+    def test_correction_comes_first_and_sources_are_listed(self):
+        r = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply('La campaña Infantojuvenil_Prueba está activa. No he podido consultar la medición.'))
+        self.assertTrue(r['answer'].startswith('**Datos comprobados que corrigen el texto siguiente:**'), r['answer'][:300])
+        self.assertIn('«Infantojuvenil_Prueba» está en pausa en Google Ads, no activa.', r['answer'])
+        self.assertIn('sí se han consultado', r['answer'])
+        self.assertIn('Medición «Infantojuvenil_Prueba»', r['answer'])
+
+    def test_correct_text_gets_no_correction(self):
+        r = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply('La campaña Infantojuvenil_Prueba está en pausa.'))
+        self.assertNotIn('Datos comprobados que corrigen', r['answer'])
+
+
+if __name__ == '__main__':
+    unittest.main()

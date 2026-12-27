@@ -6,13 +6,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
 from altamira.core import file_lock
+from altamira.ads import campaign_verification as cv
 from altamira.ads import research_ads
 from altamira.core import engine as e
 from altamira.ads import optimization as o
+from altamira.ai import answer_check
 from altamira.ai import assistant as ai
 from altamira.ai import ai_provider as providers
 from altamira.evidence import strategic_memory as sm
 from altamira.measurement import measurement as measurement_api
+from altamira.measurement import conversion_contract
 from altamira.measurement import measurement_changes as mc
 from altamira.measurement import measurement_gate as mg
 from altamira.measurement import measurement_ga4_audit as ga4_audit
@@ -41,6 +44,7 @@ from altamira.core import runtime_control as control
 from altamira.ai import ai_usage
 from altamira.ads import search_actions as sa
 from altamira.ads import policy
+from altamira.ads import draft_store
 from altamira.evidence import evidence_flow
 from altamira.evidence import evidence_policy
 from altamira.evidence.context_service import ContextService, sanitize
@@ -113,12 +117,10 @@ def audit(cid,action,detail):
     with closing(db()) as d,d:d.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',(cid,action,str(detail)[:2000],now()))
 def row(r):
     return {'id':r['id'],'client':r['client'],'plan':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
-def save_plan(c,p):
-    p=e.validate_plan(c,p); i=uuid.uuid4().hex
-    p={**p,'_context_customer':turns.customer(c)}
-    with closing(db()) as d,d:d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(i,c['id'],json.dumps(p,ensure_ascii=False),'DRAFT',now()))
-    audit(c['id'],'draft.create',i)
-    return get_plan(c,i)
+def save_plan(c,p,**choice):
+    i,outcome=draft_store.add(db,c,'plans',e.validate_plan(c,p),**choice)
+    if outcome!='SAME':audit(c['id'],'draft.create',i)
+    return {**get_plan(c,i),'outcome':outcome}
 def get_plan(c,i):
     with closing(db()) as d,d:r=d.execute('SELECT * FROM plans WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Borrador no encontrado en este cliente.')
@@ -135,7 +137,7 @@ def set_state(c,i,state,result=None):
     with closing(db()) as d,d:d.execute('UPDATE plans SET status=?,result=? WHERE client=? AND id=?',(state,json.dumps(result,ensure_ascii=False) if result is not None else None,c['id'],i))
     audit(c['id'],'draft.'+state.lower(),i)
 def list_plans(c):
-    with closing(db()) as d,d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
+    with closing(db()) as d,d:return [row(r) for r in d.execute('SELECT * FROM plans WHERE client=? ORDER BY created DESC,rowid DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:100]
 def public_client(c):
     return {**{k:v for k,v in c.items() if k!='measurement_binding'},'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c)}
 
@@ -161,7 +163,12 @@ def update_settings(c,body):
 
 def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
+def save_changes(c,payload,**choice):
+    i,outcome=draft_store.add(db,c,'work',payload,**choice)
+    if outcome!='SAME':audit(c['id'],'optimization.draft',i)
+    return {**get_work(c,i),'outcome':outcome}
 def save_work(c,kind,payload,status='DRAFT'):
+    if kind=='optimization' and status=='DRAFT':return save_changes(c,payload)
     i=uuid.uuid4().hex
     payload={**payload,'_context_customer':turns.customer(c)}
     if kind=='diagnosis' and isinstance(payload.get('data'),dict) and 'term_performance' in payload['data']:
@@ -269,8 +276,11 @@ def revise_proposal(c,kind,ident,plan):
         old=get_work(c,ident) if kind=='work' else get_plan(c,ident)
         check_record_account(c,old,require=True)
         if old['status'] not in ('DRAFT','VALIDATED') or (kind=='work' and old['kind']!='optimization'):raise e.Problem('Solo se revisan borradores pendientes.')
-        normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
         previous=old.get('payload',old.get('plan'))
+        if kind=='plans' and isinstance(plan,dict):
+            # An edited form does not carry them; the meaning of the draft is kept, not lost.
+            plan={**{k:previous[k] for k in ('conversion','evidence') if previous.get(k)},**plan}
+        normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
         new_id=uuid.uuid4().hex
         normalized.update(_context_customer=turns.customer(c),revision_of=ident,revision=int(previous.get('revision',1))+1)
         with closing(db()) as d,d:
@@ -285,7 +295,7 @@ def revise_proposal(c,kind,ident,plan):
 
 
 def grants(c):
-    with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC LIMIT 100',(c['id'],turns.customer(c)))]
+    with closing(db()) as d,d:return [dict(r) for r in d.execute('SELECT * FROM auto_grants WHERE client=? AND customer=? ORDER BY expires DESC,rowid DESC LIMIT 100',(c['id'],turns.customer(c)))]
 
 @control.scoped(lambda:db(),write=True)
 def issue_grant(c,body):
@@ -345,9 +355,10 @@ def validate_saved(c,kind,rec):
             if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
             for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
                 if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
+            goals=conversion_contract.gate(c,rec['plan'].get('conversion'))
             exempt,fields=policy.authorized(db,c,rec,('AUTHORIZED','VALIDATED'))
             with control.exemption(exempt):e.validate_remote(c,rec['plan'],**({'exemption':fields} if exempt else {}))
-            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
+            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing,'goals':goals}
             if exempt:
                 policy.advance(db,exempt,'VALIDATED')
                 validation['exemption']={'id':exempt['id'],'fingerprint':exempt['fingerprint'],'expires':exempt['expires']}
@@ -377,6 +388,7 @@ def apply_campaign(c,rec):
     if landing['status']!=200:raise e.Problem('Landing final no disponible.')
     for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
         if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
+    conversion_contract.gate(c,rec['plan'].get('conversion'),validation.get('goals'))
     exempt=fields=None
     if validation.get('exemption'):
         exempt,fields=policy.authorized(db,c,rec,('VALIDATED',))
@@ -392,14 +404,26 @@ def apply_campaign(c,rec):
         set_state(c,i,'REVIEW_REQUIRED',{'message':'No se confirmó la ejecución. Comprueba el inventario antes de volver a crear una campaña.'})
         raise
     set_state(c,i,'CREATED_PAUSED',result)
-    try:
-        inv=e.report(c,'inventory')
-        resources={r.get('campaignResult',{}).get('resourceName') for r in result.get('mutateOperationResponses',[]) if r.get('campaignResult')}
-        matches=[x for x in inv if 'customers/'+e.customer(c)+'/campaigns/'+str(x.get('campaign',{}).get('id')) in resources and x.get('campaign',{}).get('name')==rec['plan']['name']]
-        state='VERIFIED_PAUSED' if len(resources)==1 and len(matches)==1 and matches[0]['campaign'].get('status')=='PAUSED' else 'REVIEW_REQUIRED'
-        set_state(c,i,state,{'mutation':result,'verification':matches})
-    except e.Problem:pass
-    return get_plan(c,i)
+    return verify_campaign(c,get_plan(c,i))
+
+def verify_campaign(c,rec):
+    """Read the created campaign again and record what Google holds. Never writes to Ads."""
+    check_record_account(c,rec,require=True)
+    if rec['status'] not in cv.VERIFIABLE:raise e.Problem('Solo se comprueban campañas ya enviadas a Google Ads.')
+    result=dict(rec.get('result') or {});result={'mutation':result} if 'mutateOperationResponses' in result else result
+    try:target=cv.created(c,rec['plan'],result)
+    except e.Problem as ex:target=None;result['verification_error']=str(ex)[:300]
+    else:result.pop('verification_error',None)
+    if not target:
+        if 'verification_error' not in result:result['verification_error']='No se encuentra en Google Ads una única campaña con este nombre. No la vuelvas a crear sin revisar la cuenta.'
+        state=rec['status'] if rec['status']=='CREATED_PAUSED' and 'mutation' in result else 'REVIEW_REQUIRED'
+    else:
+        found=cv.verify(c,rec['plan'],target);result['verification']=found
+        state=found['state']
+        # Activated later through its own approval: that is a fact, not a mismatch of this draft.
+        if found['different']==['Estado'] and found['campaign_status']=='ENABLED' and rec['status']=='VERIFIED_PAUSED':state='VERIFIED_PAUSED'
+    set_state(c,rec['id'],state,result)
+    return get_plan(c,rec['id'])
 
 @control.scoped(lambda:db(),write=True)
 def execute_validated_record(c,kind,rec,*,budget_fingerprint=None,delegated=False,reviewed_fingerprint=None):
@@ -486,7 +510,8 @@ def execute_chat_drafts(c,result):
                         outcomes.append({'id':i,'status':done['status'],'message':'Diff Search validado; requiere confirmación individual. No aplicado.'})
                         continue
                     done=validate_apply(c,kind,rec)
-                    outcomes.append({'id':i,'status':done['status']})
+                    found=(done.get('result') or {}).get('verification') if kind=='plans' else None
+                    outcomes.append({'id':i,'status':done['status'],**({'message':'. '.join(cv.describe(found))} if found else {})})
                 except e.Problem as ex:
                     current=get_work(c,i) if kind=='work' else get_plan(c,i)
                     outcomes.append({'id':i,'status':current['status'],'message':str(ex)[:1000]})
@@ -502,7 +527,7 @@ def apply_delegated(c,rec,*,expected_fingerprint=None):
     if a['type'] not in ('enable_campaign','change_bidding'):raise e.Problem('Acción no delegable.')
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     with closing(db()) as d,d:
-        grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
+        grant=d.execute("SELECT * FROM auto_grants WHERE client=? AND customer=? AND target=? AND action=? AND status='ACTIVE' AND expires>? ORDER BY expires DESC,rowid DESC LIMIT 1",(c['id'],e.customer(c),a['target'],a['type'],now())).fetchone()
         recent=d.execute("SELECT 1 FROM audit WHERE client=? AND detail=? AND action='bidding.attempt' AND created>? LIMIT 1",(c['id'],a['target'],(datetime.now(timezone.utc)-timedelta(days=14)).isoformat())).fetchone()
     if not grant:raise e.Problem('Falta delegación específica para esta campaña y acción.')
     if a['type']=='change_bidding' and recent:raise e.Problem('Enfriamiento local de 14 días desde la última puja.')
@@ -598,7 +623,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         try:
             history=get_chat(c)
             if scheduled and apply_authorized:history=evidence_policy.isolate_history(db,c,history)
-            result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,revise=None if scheduled else revise_proposal,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,history,save_plan,save_changes,lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,revise=None if scheduled else revise_proposal,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Classify live and recovered text sources at the backend, not
@@ -623,7 +648,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             stage='presentation'
             if result['autonomous']:
                 result['answer']+='\n\n**Estado devuelto por el motor local** (no generado por la IA):\n'+'\n'.join(
-                    '- '+str(r.get('id',''))+' · '+str(r.get('status','REVIEW_REQUIRED'))+
+                    '- '+str(r.get('id',''))+' · '+answer_check.state(r.get('status','REVIEW_REQUIRED'))+
                     (' — '+sanitize(str(r['message'])) if r.get('message') else '') for r in result['autonomous'])
             if not write_permitted:
                 result['answer']+='\n\nParada de emergencia activa o autorización invalidada durante el turno. No se han iniciado nuevas ejecuciones automáticas.'
@@ -756,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/chat/turn':return self.send(turns.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/plans':return self.send(list_plans(c))
             if u.path=='/api/work':
-                with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
+                with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC,rowid DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
             if u.path=='/api/chat/task':return self.send(tasks.public(tasks.latest(db,c)))
@@ -1022,7 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(result)
             if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30),db))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
-            if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
+            if path=='/api/work/create':return self.send(save_changes(c,o.action_plan(c,body.get('plan')),separate=body.get('separate') is True))
             if path=='/api/work/validate':
                 with mutation_lock():
                     c=e.client(c['id']);return self.send(validate_saved(c,'work',get_work(c,body.get('id'))))
@@ -1038,10 +1063,12 @@ class Handler(BaseHTTPRequestHandler):
                     if step=='cancel' and rec['status']=='VALIDATED' and (rec.get('result') or {}).get('exemption'):set_state(c,rec['id'],'DRAFT',{'message':'Exención cancelada; vuelve a validar el borrador.'})
                     audit(c['id'],'policy.exemption.'+step,rec['id']+' '+str((out['exemption'] or {}).get('id')))
                 return self.send(out)
-            if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan')))
+            if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan'),separate=body.get('separate') is True))
             if path=='/api/plans/validate':
                 with mutation_lock():
                     c=e.client(c['id']);return self.send(validate_saved(c,'plans',get_plan(c,body.get('id'))))
+            if path=='/api/plans/verify':
+                with mutation_lock():return self.send(verify_campaign(c,get_plan(c,body.get('id'))))
             if path=='/api/plans/apply':
                 with mutation_lock():
                     c=e.client(c['id']);rec=get_plan(c,body.get('id'))

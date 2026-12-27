@@ -274,7 +274,7 @@ def present(r):
 def list_changes(db,c):
     ensure(db)
     with closing(db()) as d,d:
-        return [present(r) for r in d.execute('SELECT * FROM measurement_changes WHERE client=? AND scope=? ORDER BY created DESC LIMIT 50',(c['id'],json.dumps(scope(c),sort_keys=True)))]
+        return [present(r) for r in d.execute('SELECT * FROM measurement_changes WHERE client=? AND scope=? ORDER BY created DESC,rowid DESC LIMIT 50',(c['id'],json.dumps(scope(c),sort_keys=True)))]
 
 def stage(db,c,kind,value):
     if not isinstance(value,str):raise e.Problem('Identificador inválido.')

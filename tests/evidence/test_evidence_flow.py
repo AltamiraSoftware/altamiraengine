@@ -2,10 +2,12 @@
 import json
 import os
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from altamira.web import app
 from altamira.ai import assistant as ai
+from altamira.ai import turn_store
 from altamira.evidence import client_documents as docs
 from altamira.core import engine as e
 from altamira.evidence import evidence_flow as flow
@@ -327,6 +329,19 @@ class FollowUp(Case):
         with patch('altamira.measurement.measurement_gate.ready', return_value=True), patch.dict(self.f.c, approved_lead_actions=[F.BASE + '/conversionActions/900']):
             self.f.ads.daily[F.SEARCH] = (900, 60, 50_000_000, 12)
             self.assertEqual(self.decision(self.f)['decision'], 'MANTENER')
+
+    def test_records_with_the_same_time_keep_their_order(self):
+        # Windows clocks advance in steps: two records can share their timestamp.
+        scheduler.ensure(app.db)
+        with closing(app.db()) as d, d:
+            for n in range(12):
+                ident = '%032x' % ((n * 7) % 12)
+                d.execute("INSERT INTO plans VALUES(?,?,?,'DRAFT','2026-12-27T10:00:00+00:00',NULL)", (ident, self.f.c['id'], json.dumps({'name': str(n), '_context_customer': turn_store.customer(self.f.c)})))
+                d.execute("INSERT INTO review_runs VALUES(?,?,?,?,'2026-12-27T10:00:00+00:00',NULL,'COMPLETE',NULL)", (ident, self.f.c['id'], turn_store.customer(self.f.c), str(n)))
+        newest = [str(n) for n in reversed(range(12))]
+        self.assertEqual([r['slot'] for r in scheduler.config(app.db, self.f.c)['runs']], newest)
+        rows, _ = ContextService(app.db, self.f.c)._records('plans')
+        self.assertEqual([r['payload']['name'] for r in rows], newest)
 
     def test_scheduled_review_stores_the_decision_and_only_structured_sources(self):
         body = {'enabled': True, 'interval_days': 1, 'lookback': 30, 'mode': 'monitor', 'apply_authorized': False}

@@ -44,7 +44,7 @@ def config(db,c):
     ensure(db)
     with closing(db()) as d:
         r=d.execute('SELECT * FROM review_schedules WHERE client=? AND customer=?',(c['id'],turn_store.customer(c))).fetchone()
-        runs=[dict(row) for row in d.execute('SELECT id,slot,started,finished,status,result FROM review_runs WHERE client=? AND customer=? ORDER BY started DESC LIMIT 20',(c['id'],turn_store.customer(c)))]
+        runs=[dict(row) for row in d.execute('SELECT id,slot,started,finished,status,result FROM review_runs WHERE client=? AND customer=? ORDER BY started DESC,rowid DESC LIMIT 20',(c['id'],turn_store.customer(c)))]
     for run in runs:run['result']=json.loads(run['result']) if run['result'] else None
     setting=dict(r) if r else {'enabled':False,'interval_days':1,'lookback':7,'mode':'monitor','apply_authorized':False,'next_due':None}
     setting.pop('customer',None)

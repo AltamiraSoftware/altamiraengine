@@ -7,7 +7,10 @@ import json
 from contextlib import closing
 
 from altamira.core import engine as e
+from altamira.ads import campaign_verification as cv
+from altamira.ads import sem_candidates
 from altamira.ads import search_actions as sa
+from altamira.measurement import conversion_contract
 
 
 EXECUTION_NOTE = (
@@ -21,6 +24,23 @@ def _json(value, default):
         return json.loads(value) if value else default
     except (ValueError, TypeError):
         return default
+
+
+def _facts(kind, payload, result):
+    """Readable facts of a campaign draft. Broken or older records simply have fewer."""
+    if kind != 'plans':
+        return {}
+    out = {}
+    try:
+        out['goal_lines'] = conversion_contract.describe(payload.get('conversion'))
+        if payload.get('evidence'):
+            out['keyword_lines'], out['excluded_lines'] = sem_candidates.describe(payload['evidence'])
+        found = (result or {}).get('verification')
+        if isinstance(found, dict):
+            out['verification_lines'] = cv.describe(found)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        pass
+    return out
 
 
 def _present(value):
@@ -76,11 +96,14 @@ class ProposalService:
         # Malformed historical data cannot supply a valid exact confirmation.
         if not isinstance(title, str):
             title = ''
+        saved = _json(row['result'], None)
         return {
+            'facts': _facts(kind, payload, saved if isinstance(saved, dict) else None),
+            'verifiable': kind == 'plans' and row['status'] in cv.VERIFIABLE and not legacy,
             'id': row['id'], 'kind': kind, 'title': title,
             'status': row['status'], 'created': row['created'],
             'payload': _present(payload),
-            'result': _present(_json(row['result'], None)),
+            'result': _present(saved),
             'requires_budget_consent': bool(increase),
             'requires_diff_review': isinstance(actions,list) and any(isinstance(a,dict) and a.get('type') in sa.DIFF_REQUIRED for a in actions),
             'confirmation': ('AUTORIZO AUMENTO ' if increase else '') + title,

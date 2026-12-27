@@ -50,7 +50,7 @@ class Duplicates(Case):
             return {'monthly_budget': '10', 'max_cpc': '1', 'landing': 'https://example.com/', 'groups': [{'keywords': [{'text': w, 'match': 'PHRASE'} for w in words], 'headlines': ['a'], 'descriptions': ['b']}], **extra}
         self.assertEqual(draft_match.compare(plan('psicólogo infantil Madrid'), plan('psicologos infantiles en madrid')), None)
         self.assertEqual(draft_match.compare(plan('psicólogo infantil Madrid'), plan('madrid psicologos infantil')), 'SAME')
-        self.assertEqual(draft_match.compare(plan('a1 uno', 'b2 dos'), plan('a1 uno', 'c3 tres', 'b2 dos')), 'SIMILAR')
+        self.assertEqual(draft_match.compare(plan('a1 uno', 'b2 dos'), plan('a1 uno', 'c3 tres', 'b2 dos')), 'EQUIVALENT')
         self.assertIsNone(draft_match.compare(plan('a1 uno'), plan('b2 dos')))
 
 

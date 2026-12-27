@@ -249,7 +249,7 @@ def _fresh(d,c,r):
 def comparisons(db,c,limit=10):
     with closing(db()) as d:
         if not _has(d,'business_comparisons'):return []
-        return [_fresh(d,c,_comparison(r)) for r in d.execute('SELECT * FROM business_comparisons WHERE client=? AND customer=? ORDER BY created DESC LIMIT ?',(*scope(c),limit))]
+        return [_fresh(d,c,_comparison(r)) for r in d.execute('SELECT * FROM business_comparisons WHERE client=? AND customer=? ORDER BY created DESC,rowid DESC LIMIT ?',(*scope(c),limit))]
 
 def get(db,c,ident):
     if not isinstance(ident,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}',ident):raise e.Problem('Identificador de conciliación inválido.')

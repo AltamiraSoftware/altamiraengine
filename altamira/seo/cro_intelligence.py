@@ -342,7 +342,7 @@ def history(db,c,limit=20):
     key=scope(c)
     with closing(db()) as d:
         if not _has(d,'cro_scans'):return []
-        return [compact(_record(r)) for r in d.execute('SELECT * FROM cro_scans WHERE client=? AND binding=? AND mapping=? ORDER BY created DESC LIMIT ?',(*key,_hash(_config(d,key)),limit))]
+        return [compact(_record(r)) for r in d.execute('SELECT * FROM cro_scans WHERE client=? AND binding=? AND mapping=? ORDER BY created DESC,rowid DESC LIMIT ?',(*key,_hash(_config(d,key)),limit))]
 
 
 def summary(db,c):

@@ -33,7 +33,7 @@ def get(db,c,ident=None):
             r=d.execute('SELECT * FROM chat_jobs WHERE id=? AND client=? AND customer=?',(ident,c['id'],turn_store.customer(c))).fetchone()
             if not r:raise e.Problem('Trabajo no encontrado para esta cuenta.')
         else:
-            r=d.execute("SELECT * FROM chat_jobs WHERE client=? AND customer=? AND status IN ('QUEUED','RUNNING') ORDER BY created DESC LIMIT 1",(c['id'],turn_store.customer(c))).fetchone()
+            r=d.execute("SELECT * FROM chat_jobs WHERE client=? AND customer=? AND status IN ('QUEUED','RUNNING') ORDER BY created DESC,rowid DESC LIMIT 1",(c['id'],turn_store.customer(c))).fetchone()
         if not r:return None
     item=dict(r)
     item.pop('customer',None)

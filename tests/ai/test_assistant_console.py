@@ -29,7 +29,7 @@ class ConsoleTests(unittest.TestCase):
     def test_duplicate_tool_only_one_read(self):
         call=lambda ident:{'id':ident,'type':'function','function':{'name':'read_ads','arguments':json.dumps({'kind':'campaigns','days':30})}}
         with patch.dict(os.environ,{'OPENROUTER_API_KEY':'fake','OPENROUTER_MODEL':'fake','OPENROUTER_FALLBACK_MODEL':''}),patch.object(e,'request',side_effect=[choice(calls=[call('a'),call('b')]),choice('Resultado')]),patch.object(e,'report',return_value=[]) as report:
-            r,_=invoke('Consulta rendimiento');report.assert_called_once();self.assertEqual(r['answer'],'Resultado')
+            r,_=invoke('Consulta rendimiento');report.assert_called_once();self.assertEqual(r['answer'],'Resultado\n\n**Fuentes consultadas en este turno:** Google Ads.')
     def test_ad_preflight_survives_empty_reply(self):
         rows=[{'campaign':{'name':'Search','status':'PAUSED'},'adGroupAd':{'resourceName':'ads/1','status':'PAUSED','adStrength':'POOR','ad':{'responsiveSearchAd':{'headlines':[{'text':'Ejemplo'}]}}}}]
         with patch.dict(os.environ,{'OPENROUTER_API_KEY':'fake','OPENROUTER_MODEL':'fake','OPENROUTER_FALLBACK_MODEL':''}),patch.object(e,'request',side_effect=[choice(),choice()]),patch.object(o,'read',return_value=rows) as read:

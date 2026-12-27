@@ -3,6 +3,7 @@ import json,urllib.parse,re,unicodedata,hashlib
 from decimal import Decimal
 from altamira.seo import browser_audit as ba
 from altamira.core import engine as e
+from altamira.ai import answer_check
 from altamira.ai import ai_provider as providers
 from altamira.evidence import evidence_flow as flow
 from altamira.evidence import evidence_policy as ep
@@ -17,8 +18,8 @@ from altamira.ads import inventory_audit as ia
 from altamira.evidence import integrated_audit as integrated
 from altamira.measurement import measurement_reporting as measurement_report
 from altamira.ai import proposal_arguments as proposal_args
-from altamira.ai import campaign_task,tasks
-from altamira.ads import campaign_builder as builder,draft_match
+from altamira.ai import campaign_task,operator_intent,tasks
+from altamira.ads import campaign_builder as builder,draft_store
 from altamira.ads import optimization as o
 from altamira.ads import policy
 from altamira.measurement import measurement as measurement_api
@@ -168,12 +169,13 @@ def draft_key(plan):
     return json.dumps([{k:v for k,v in a.items() if k!='reason'} for a in plan['actions']] if 'actions' in plan else plan,sort_keys=True,ensure_ascii=False)
 
 
-def validate_request(c,latest,context_service,validate_draft,record_tool):
+def validate_request(c,latest,context_service,validate_draft,record_tool,ident=None):
     """validateOnly for one saved draft; never applies, approves or edits it."""
     result={'trace':[],'plans':[],'changes':[],'audits':[],'completion':'local','model_info':[],'read_only':True,'references':[]}
     rows=[r for r in context_service._proposals({})[0] if r['status'] in ('DRAFT','VALIDATED')]
     title=lambda r:str(r['payload'].get('title') or r['payload'].get('name') or 'Propuesta')
     named=[r for r in rows if r['id'] in latest.lower()] or [r for r in rows if len(title(r))>=6 and title(r).casefold() in latest.casefold()]
+    if ident:named=[r for r in rows if r['id']==ident]
     chosen=named or ([] if re.search(r'\b[0-9a-f]{32}\b',latest.lower()) else rows)
     if len(chosen)!=1:
         listed='; '.join('«'+title(r)+'» ('+r['id']+')' for r in (chosen or rows)[:10])
@@ -217,24 +219,61 @@ def compose_ask(ask,models):
     return run
 
 
+def classify_with(infos):
+    """Bounded interpretation of a follow-up the words do not settle: no history, no data, no loop."""
+    known={}
+    def classify(text,task):
+        if text in known:return known[text]
+        known[text]=None
+        try:
+            provider=providers.configured()
+            if not provider.tools:return None
+            def ask(payload,*,selected=None,context=None):
+                metrics={}
+                result=provider.ask(context,payload,selected=selected,synthesis=True,metrics=metrics)
+                infos.append({'model':result.get('model',selected),'provider':provider.name,'finish_reason':(result.get('choices') or [{}])[0].get('finish_reason'),**metrics})
+                return result
+            asked=[{'role':'system','content':'Interpretas una instrucción sobre un trabajo de Google Ads que ya está abierto. Responde solo llamando a la herramienta. Lo que el operador niega no se pide. Si trata de otra cosa, usa other.'},
+                   {'role':'user','content':json.dumps(sanitize({'mensaje':text[:2000],'trabajo_abierto':{'tipo':task['kind'],'estado':tasks.LABELS.get(task['state'],task['state'])}}),ensure_ascii=False)}]
+            state,args,_=compose_ask(ask,[provider.model])(asked,operator_intent.CLASSIFY)
+            known[text]=args if state=='OK' else None
+        except e.Problem:pass
+        return known[text]
+    return classify
+
+
 def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,context_service=None,record_tool=None,prepare_measurement=None,prepare_memory=None,prepare_experiment=None,revise=None):
     """One turn. With `revise`, what was asked is kept as a task until it is delivered."""
     def turn(messages,task=None,action=None):
-        return _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,context_service,record_tool,prepare_measurement,prepare_memory,prepare_experiment,revise,task,action)
+        result=_chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,context_service,record_tool,prepare_measurement,prepare_memory,prepare_experiment,revise,task,action)
+        result.setdefault('model_info',[])[:0]=infos
+        return result
+    infos=[]
     latest=messages[-1].get('content') if isinstance(messages,list) and messages and isinstance(messages[-1],dict) else None
     if not (context_service and revise and isinstance(latest,str) and latest.strip()):return turn(messages)
     db=context_service.db
     previous=next((m['content'] for m in reversed(messages[:-1]) if isinstance(m,dict) and m.get('role')=='assistant' and isinstance(m.get('content'),str)),'')
-    if not campaign_task.requested(latest):
-        for task in (tasks.latest(db,c),tasks.latest(db,c,campaign_task.KIND,('SAVED',))):
-            action=task and campaign_task.command(latest,task,previous)
-            if not action:continue
-            if task['state']=='SAVED' and not any(r['id']==task['record'] and r['status'] in ('DRAFT','VALIDATED') for r in context_service._proposals({})[0]):continue
-            if task['kind'] in ('report','proposal') and action=='continue':
-                # The original request runs again: reads are repeated, nothing was saved.
-                messages=messages[:-1]+[{**messages[-1],'content':task['request']}];latest=task['request']
-                break
-            return turn(messages,task,action)
+    classify=classify_with(infos)
+    for task in (tasks.latest(db,c),tasks.latest(db,c,campaign_task.KIND,('SAVED',))):
+        if task and task['state']=='SAVED':task=campaign_task.current(context_service,task)
+        if not task:continue
+        action=campaign_task.command(latest,task,previous,classify)
+        if not action:continue
+        if task['kind'] in ('report','proposal') and action.action=='continue':
+            # The original request runs again: reads are repeated, nothing was saved.
+            messages=messages[:-1]+[{**messages[-1],'content':task['request']}];latest=task['request']
+            break
+        if action.action=='validate' and validate_draft:
+            rows=[r for r in context_service._proposals({})[0] if r['status'] in ('DRAFT','VALIDATED')]
+            named=re.findall(r'\b[0-9a-f]{32}\b',latest.lower())
+            if named or (task['state']!='SAVED' and rows):return validate_request(c,latest if named else 'borrador',context_service,validate_draft,record_tool)
+            if task['state']=='SAVED':return validate_request(c,latest,context_service,validate_draft,record_tool,task['record'])
+        result=turn(messages,task,action)
+        saved=(result['plans']+result['changes']+[r['id'] for r in result['references'] if r.get('relation')=='existing'])[:1]
+        if action.then_validate and saved and validate_draft:
+            checked=validate_request(c,latest,context_service,validate_draft,record_tool,saved[0])
+            result['answer']+='\n\n'+checked['answer'];result['trace']+=checked['trace']
+        return result
     wanted=flow.intent(latest)
     if campaign_task.requested(latest) or wanted['mode'] not in ('plan','save'):return turn(messages)
     task=tasks.create(db,c,'proposal' if wanted['mode']=='save' else 'report',wanted['mode'],latest)
@@ -332,7 +371,10 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
     if measurement_report.requested(latest):
         return measurement_report.run(c,latest,save_diagnosis,record_tool)
     wanted=flow.intent(latest)
+    asked=set(operator_intent.read(latest)[0])
     campaign=bool(context_service and revise and (action or campaign_task.requested(latest)))
+    # A design that is still open is saved or changed through its task, never written again.
+    open_design=not campaign and bool(context_service and revise and tasks.latest(context_service.db,c,campaign_task.KIND,('PREVIEW','NEEDS_DATA','NEEDS_DECISION')))
     if campaign:wanted={'mode':wanted['mode'] if wanted['mode']=='save' and not action else 'plan','goal':'launch'}
     design_only=wanted['goal']=='launch' and wanted['mode']=='plan'
     design_deliverable=('Entrega ahora un diseño Search concreto, en texto Markdown, no una lista de tareas: '
@@ -378,8 +420,9 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
     elif context_service and wanted['mode']=='save':
         system+='\nIntención del operador: guardar un borrador. Propón operaciones estructuradas con las herramientas; el motor asigna el ID. No anuncies un borrador sin recibir su ID. add_keyword y add_rsa necesitan un grupo real del inventario: si falta, guarda primero create_ad_group, que se crea en pausa, y deja la keyword o el anuncio para el borrador siguiente, cuando exista el recurso confirmado.'
     if design_only:system+='\n'+design_deliverable
+    if open_design:system+='\nHay un diseño de campaña abierto y sin guardar, gestionado por el motor. No lo rehagas ni lo vuelvas a proponer: si el operador quiere guardarlo o cambiarlo, dile que escriba «guárdala» o el cambio exacto.'
     conv[0]['content']=system
-    planned=None;resumes=0;study=None;delivered={};decisions=[];proposal_sources={};draft_ids={};existing=[];views={}
+    planned=None;resumes=0;study=None;delivered={};decisions=[];proposal_sources={};draft_ids={};existing=[];blocked=[];views={}
     def ask(payload,*,selected=None,context=None):
         metrics={}
         try:
@@ -491,30 +534,32 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
         if known is None:return
         lost=sorted({a['target'] for a in plan['actions'] if a['type'] in ('add_keyword','add_rsa') and a['target'] not in known})
         if lost:raise e.Problem('El grupo '+', '.join(lost)+' no existe en el inventario leído de la campaña. Guarda primero un borrador con create_ad_group (se crea en PAUSED) y prepara la keyword o el anuncio en el siguiente, con el recurso confirmado. Grupos reales: '+(', '.join(sorted(known)[:20]) or 'ninguno')+'.')
-    def same_draft(plan):
-        if not context_service:return None,None
-        rows=[r for r in context_service._proposals({})[0] if r['id'] not in draft_ids.values()]
-        verdict,row=draft_match.find(plan,rows)
-        # A scheduled run has nobody to ask, so only a real duplicate stops it.
-        return (verdict,row) if verdict=='SAME' or (verdict and revise and not campaign_task.FRESH_DRAFT.search(norm)) else (None,None)
     def store(plan,kind):
         """One local draft per set of operations, including after a recovery."""
         key=draft_key(plan)
         if key in draft_ids:return {'id':draft_ids[key],'status':'DRAFT','note':'Este borrador ya se guardó en el turno; no se duplica.'}
-        verdict,found=same_draft(plan)
-        if verdict=='SIMILAR':
+        # The choice belongs to the operator: it is read from the request, never from the arguments.
+        choice={'separate':True} if revise and campaign_task.FRESH_DRAFT.search(norm) else {}
+        try:r=(save_plan if kind=='plans' else save_changes)(c,plan,**choice)
+        except draft_store.Equivalent as ex:
+            draft_ids[key]=ex.row['id']
+            if not revise:
+                # A scheduled run has nobody to ask: it reports the pending one and adds nothing.
+                blocked.append(str(ex))
+                return {'id':ex.row['id'],'status':'NOT_SAVED','note':str(ex)}
             campaign_plan=kind=='plans'
-            pending=tasks.create(context_service.db,c,campaign_task.KIND if campaign_plan else 'changes','save',latest,{**({'work':builder.from_plan(plan)} if campaign_plan else {'plan':plan}),'similar':found['id']})
+            pending=tasks.create(context_service.db,c,campaign_task.KIND if campaign_plan else 'changes','save',latest,{**({'work':builder.from_plan(plan)} if campaign_plan else {'plan':plan}),'similar':ex.row['id'],'differences':ex.differences})
             tasks.move(context_service.db,pending,'NEEDS_DECISION')
-            decisions.append(pending);draft_ids[key]=found['id']
-            return {'id':found['id'],'status':'NOT_SAVED','note':'Hay un borrador pendiente muy parecido. No se ha creado otro: el operador elegirá entre revisarlo o guardar ambos. No lo intentes de nuevo.'}
-        if found:
-            ref={**context_service._reference(found),'relation':'existing'}
-            if ref not in references:references.append(ref)
-            existing.append(found['id'])
-            return {'id':found['id'],'status':found['status'],'note':'Ya existía un borrador idéntico pendiente; no se duplica.'}
-        r=(save_plan if kind=='plans' else save_changes)(c,plan)
-        (plans if kind=='plans' else changes).append(r['id']);saved.append(plan);draft_ids[key]=r['id']
+            decisions.append(pending)
+            return {'id':ex.row['id'],'status':'NOT_SAVED','note':'Hay un borrador pendiente muy parecido. No se ha creado otro: el operador elegirá entre revisarlo o guardar ambos. No lo intentes de nuevo.'}
+        draft_ids[key]=r['id']
+        if r.get('outcome')=='SAME':
+            if context_service:
+                ref={**context_service._reference({**r,'kind':'plans' if kind=='plans' else r['kind'],'payload':r.get('plan') or r.get('payload')}),'relation':'existing'}
+                if ref not in references:references.append(ref)
+            existing.append(r['id'])
+            return {'id':r['id'],'status':r['status'],'note':'Ya existía un borrador idéntico pendiente; no se duplica.'}
+        (plans if kind=='plans' else changes).append(r['id']);saved.append(plan)
         proposal_sources[r['id']]=list(delivered)
         return {'id':r['id'],'status':'DRAFT',**({'name':plan['name']} if kind=='plans' else {'plan':plan})}
     def engine_notes(text):
@@ -538,10 +583,12 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
         gaps=(planned.pending() if planned else study['pending'] if study else [])+['Se han mostrado '+str(len(views[k]))+' de '+str(len(detail_cache[k]))+' filas de '+k[0]+': las conclusiones sobre conflictos o ausencias quedan pendientes.' for k in views if k in detail_cache and len(views[k])<len(detail_cache[k])]
         if gaps:out+='\n\n**Pendiente de comprobar:**\n'+'\n'.join('- '+x for x in dict.fromkeys(gaps))
         for pending in decisions:out+='\n\n'+campaign_task.decision(context_service,pending)
-        ids=changes+plans+existing
+        for note in blocked:out+='\n\n'+note
+        ids=changes+plans
+        if existing:out+='\n\n**Borrador que ya existía:** '+', '.join(dict.fromkeys(existing))+'. No se ha duplicado ni aplicado nada.'
         claimed=re.search(r'\b(?:he|hemos)\s+(?:guardado|creado|preparado|generado)\b[^.\n]{0,80}\b(?:borrador|propuesta)|\b(?:borrador|propuesta)\s+(?:ya\s+)?(?:guardad|cread)[oa]\b',text,re.I)
         if ids and context_service:out+='\n\n**Borrador guardado:** '+', '.join(dict.fromkeys(ids))+'. Revísalo en su tarjeta; no se ha aplicado nada.'
-        elif context_service and not (memory_changes or measurement_changes or saved or decisions) and (claimed or (wanted['mode']=='save' and planned)):
+        elif context_service and not (memory_changes or measurement_changes or saved or decisions or existing or blocked) and (claimed or (wanted['mode']=='save' and planned)):
             out+='\n\n**No hay ningún borrador guardado en este turno.** Lo anterior es solo texto: no existe ID ni tarjeta que aprobar.'
         return out
     def answer(text,completion):
@@ -555,6 +602,16 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
                 values=' / '.join(ae.number(v) for v in sorted(item['values']))
                 text+='\n- '+item['name']+' ('+ident+'): '+values+' al día'+(' · estimación 30,4 días: '+' / '.join(ae.number((v*Decimal('30.4')).quantize(Decimal('.01'))) for v in sorted(item['values'])))+(' (lecturas discrepantes; verificar)' if len(item['values'])>1 else '')+'.'
             text+='\nEstos valores calculados prevalecen frente a cualquier conversión de unidades hecha en el texto del modelo.'
+        if completion!='campaign':
+            # What the engine read this turn prevails over the prose, and is said first.
+            seen_ads=[v for v in detail_cache.values() if isinstance(v,list)]+([v for k,v in planned.captures.items() if isinstance(k,tuple) and k[0]=='campaign_config'] if planned else [])
+            study_rows=planned.sources.get('research') if planned else None
+            fixes=answer_check.contradictions(text,known=answer_check.campaigns(seen_ads),ads=sum(len(x.get('groups') or []) for x in saved if isinstance(x,dict) and x.get('groups')),
+                measured=any(k.startswith('measurement:') and v['data'] for k,v in planned.sources.items()) if planned else 'objetivos y medición' in answer_check.consulted(trace)[0],
+                sample=(len(study_rows['data']['rows']),study_rows['rows']) if study_rows and study_rows['data'] else None)
+            if fixes:text='**Datos comprobados que corrigen el texto siguiente:**\n'+'\n'.join('- '+x for x in fixes)+'\n\n'+text
+            good,bad=answer_check.consulted(trace)
+            if good and not planned:text+='\n\n**Fuentes consultadas en este turno:** '+', '.join(good)+('. Sin respuesta: '+', '.join(bad) if bad else '')+'.'
         text+=engine_notes(text)
         if record_tool and (planned or proposal_sources):
             # Kept apart: what exists, what was read and what reached each draft.
@@ -721,6 +778,8 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
             eligible={t['function']['name'] for t in available if not proposal_only or t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft','prepare_measurement','prepare_gtm_workspace','prepare_strategic_memory','prepare_experiment') or t['function']['name'] in context_names or (t['function']['name']=='read_detail' and detail_cache)}
             # A plan request leaves no draft; a recovered turn never saves twice.
             if context_service and (wanted['mode']=='plan' or decisions or (resumes and (draft_ids or existing))):eligible-=DRAFT_TOOLS
+            if open_design:eligible-={'prepare_campaign'}
+            if context_service and 'validate' not in asked:eligible-={'validate_draft'}
             # What the engine has just read is not offered again; other groups can still be added.
             if planned and planned.goal in ('launch','edit'):eligible-=routing.collected(route_start,wanted['mode'])
             allowed_tools,hidden=router.offer(eligible,can_expand=round_no<MAX_ROUNDS-1 and count<MAX_TOOL_CALLS-1)
@@ -943,7 +1002,7 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
                 else:raise e.Problem('Herramienta no autorizada.')
                 trace.append({'tool':name,'status':'ok'})
             except (e.Problem,ValueError,TypeError,KeyError,OSError,AttributeError) as ex:
-                out={'error':str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
+                out={'error':'La fuente devolvió datos con un formato inesperado ('+type(ex).__name__+'); sin conclusión.' if isinstance(ex,(TypeError,KeyError,AttributeError)) else str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
                 if name in ('read_research','compare_research_ads','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','capture_cro_scan','capture_seo_scan','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces','measurement_ga4_audit','read_ads_conversions'):failed_sources.add(name)
             out=sanitize(out) if name=='read_detail' and 'next_offset' in out else compact(sanitize(out))
             seen[ident]=out

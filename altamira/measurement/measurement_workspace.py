@@ -435,7 +435,7 @@ def list_writes(db, c, limit=50):
     """Workspace writes recorded for this client only, newest first."""
     ensure_writes(db)
     with closing(db()) as d, d:
-        rows = d.execute('SELECT * FROM ' + WRITES + ' WHERE client=? AND scope=? ORDER BY created DESC LIMIT ?',
+        rows = d.execute('SELECT * FROM ' + WRITES + ' WHERE client=? AND scope=? ORDER BY created DESC,rowid DESC LIMIT ?',
                          (c['id'], json.dumps(_scope(c), sort_keys=True), int(limit))).fetchall()
     out = []
     for r in rows:

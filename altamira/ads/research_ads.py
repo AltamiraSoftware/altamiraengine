@@ -73,7 +73,8 @@ def _tidy(m):
     return {'impressions':int(m['impressions']),'clicks':int(m['clicks']),'cost':round(m['cost'],2),'conversions':round(m['conversions'],2),
             'cpc':round(m['cost']/m['clicks'],2) if m['clicks'] else None,'cpa':round(m['cost']/m['conversions'],2) if m['conversions'] else None}
 
-def compare(c,days=30,db=None):
+def compare(c,days=30,db=None,*,universe=None):
+    """`universe`, when given, receives every study row with its live state."""
     if type(days)!=int or not 7<=days<=90:raise e.Problem('Días entre 7 y 90.')
     rows=study(c);errors={};partial=[]
     def read(kind,cap,required=False):
@@ -124,6 +125,9 @@ def compare(c,days=30,db=None):
                             'placements':[{k:p[k] for k in ('campaign','campaign_id','ad_group','ad_group_id','match','active')} for p in exact[:5]]})
         # A negative matters only where the keyword is bought or covered.
         where=[p for p in exact+wide if any(cid in ('*',p['campaign_id']) and gid in (None,p['ad_group_id']) for cid,gid,n in stops)]
+        if universe is not None:
+            universe.append({**s,'in_ads':'ACTIVE' if any(p['active'] for p in exact) else 'PAUSED' if exact else 'COVERED' if wide else 'NOT_BOUGHT',
+                             'blocked':sorted({n['text'] for cid,gid,n in stops}),'account_negatives':sorted({n['text'] for cid,gid,n in stops if cid=='*'})})
         if where and not s['excluded']:
             blocked.append({**s,'negatives':sorted({n['text'] for cid,gid,n in stops})[:5],'campaigns':sorted({p['campaign'] or p['campaign_id'] for p in where})[:5]})
         if not exact and not s['excluded'] and s['recommended_channel'] not in ('SEO','EXCLUDED') and s['intent_level'] not in (0,1):

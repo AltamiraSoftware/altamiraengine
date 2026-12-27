@@ -215,7 +215,7 @@ def history(db,c,limit=20):
     with closing(db()) as d:
         if not _exists(d,'seo_scans'):return []
         terms=_terms(d,key)
-        return [compact(_visible(_record(r),terms)) for r in d.execute('SELECT * FROM seo_scans WHERE client=? AND property=? ORDER BY created DESC LIMIT ?',(*key,limit))]
+        return [compact(_visible(_record(r),terms)) for r in d.execute('SELECT * FROM seo_scans WHERE client=? AND property=? ORDER BY created DESC,rowid DESC LIMIT ?',(*key,limit))]
 
 
 def summary(db,c):
