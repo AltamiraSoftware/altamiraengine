@@ -22,6 +22,7 @@ class ToolRouterTests(unittest.TestCase):
         cases=[
             ('Consulta la configuración de los anuncios',{'ads'}),
             ('Prepara una propuesta para pausar campaña',{'ads','campaigns'}),
+            ('Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.',{'ads','campaigns','landing','memory','research'}),
             ('Configura la medición GA4',{'measurement'}),
             ('Consulta Search Console y SEO',{'seo'}),
             ('Optimiza la landing y revisa el CTA',{'landing'}),
@@ -35,6 +36,13 @@ class ToolRouterTests(unittest.TestCase):
             with self.subTest(message=message):self.assertEqual(router.route(message),(wanted,'focused'))
         for message in ('Haz una auditoría integral','Continúa','¿Qué opinas?'):
             self.assertEqual(router.route(message)[0],set(router.GROUPS))
+
+    def test_campaign_rsa_schema_matches_validator(self):
+        schema=next(t['function']['parameters'] for t in e.TOOLS if t['function']['name']=='prepare_campaign')
+        group=schema['properties']['plan']['properties']['groups']['items']['properties']
+        for field,low,high,length in (('headlines',3,15,30),('descriptions',2,4,90)):
+            with self.subTest(field=field):
+                self.assertEqual((group[field]['minItems'],group[field]['maxItems'],group[field]['items']['maxLength']),(low,high,length))
 
     def test_expansion_only_next_round_and_no_cache_poisoning(self):
         args={'kind':'keywords','campaign_id':CAM}

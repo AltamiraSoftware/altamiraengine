@@ -31,7 +31,7 @@ PATTERNS={
 }
 # The large action schema is only useful for explicit Ads requests or ambiguity.
 ADS_ACTION=r'\b(?:propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|optimiza(?:r|me)?|configura(?:r|me)?|mejora(?:r|me)?|plan)\b'
-LAUNCH=r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?)\b'
+LAUNCH=r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?|disena(?:r|me)?\s+(?:una?\s+|la\s+|mi\s+)?(?:nueva\s+)?campana)\b'
 BROAD=r'\b(?:auditoria integral|revision integral|analisis integral|todo el sistema|todas las fuentes|todas las herramientas|auditoria completa|diagnostico completo)\b'
 
 def normalize(text):

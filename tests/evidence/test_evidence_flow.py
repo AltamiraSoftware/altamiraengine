@@ -268,7 +268,7 @@ class Sources(Case):
 
 class Drafts(Case):
     def test_intents(self):
-        for text, mode, goal in ((F.PROMPT, 'plan', 'launch'), ('Dame un plan para la campaña', 'plan', None), ('Analiza mis anuncios', 'plan', None),
+        for text, mode, goal in ((F.PROMPT, 'plan', 'launch'), ('Dame un plan para la campaña', 'plan', None), ('Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing.', 'plan', 'launch'), ('Diseña una nueva campaña Search y guarda un borrador.', 'save', 'launch'), ('Analiza mis anuncios', 'plan', None),
                                  ('Analiza las keywords, no guardes borrador', 'plan', None), (SAVE, 'save', 'edit'), ('Valida el borrador', 'validate', None),
                                  ('Audita la cuenta de Ads', 'plan', 'audit'), ('Prepara una propuesta de pausa.', 'save', None), ('Haz seguimiento de la campaña', 'plan', 'followup')):
             with self.subTest(text):
