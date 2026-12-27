@@ -1,4 +1,5 @@
 """Synthetic Search Console snapshots, no external traffic or AI."""
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -76,7 +77,7 @@ class MonitorTests(unittest.TestCase):
         filters=self.calls[-1]['dimensionFilterGroups'][0]['filters'][0]
         self.assertEqual(filters['expression'],r'(?i)^(?:therapy \(a\)\+)$')
         self.assertNotIn('private@example.com',json.dumps(r))
-        with self.db() as d:
+        with closing(self.db()) as d,d:
             raw=d.execute('SELECT result FROM seo_scans').fetchone()[0]
             self.assertNotIn('private@example.com',raw)
         svc=ContextService(self.db,self.c)
@@ -115,7 +116,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(sm._reference(self.db,self.c,{'kind':'seo_scan','id':r['id']},True)['id'],r['id'])
     def test_empty_rows_and_no_schema_on_read(self):
         self.assertIsNone(m.summary(self.db,self.c)['latest'])
-        with self.db() as d:self.assertEqual(d.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0],0)
+        with closing(self.db()) as d,d:self.assertEqual(d.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0],0)
         self.request.side_effect=lambda *a:{}
         r=self.scan()
         self.assertEqual(r['status'],'COMPLETE')
@@ -140,6 +141,6 @@ class MonitorTests(unittest.TestCase):
             return result
         self.request.side_effect=change
         with self.assertRaises(e.Problem):self.scan()
-        with self.db() as d:self.assertEqual(d.execute('SELECT COUNT(*) FROM seo_scans').fetchone()[0],0)
+        with closing(self.db()) as d,d:self.assertEqual(d.execute('SELECT COUNT(*) FROM seo_scans').fetchone()[0],0)
 
 if __name__=='__main__':unittest.main()

@@ -361,11 +361,11 @@ def build(c,p,inv):
             strategy=a['strategy']
             if strategy=='MAXIMIZE_CONVERSIONS':
                 if before==strategy:raise e.Problem('Estrategia ya activa.')
-                op('campaign','update',{'resourceName':target,'maximizeConversions':{}},'maximize_conversions')
+                op('campaign','update',{'resourceName':target,'maximizeConversions':{}},'maximize_conversions.target_cpa_micros')
             else:
                 target_cpa=Decimal(a['target_cpa'])
                 if not c.get('target_cpa') or target_cpa>Decimal(str(c['target_cpa'])):raise e.Problem('CPA propuesto supera el objetivo comercial autorizado.')
-                op('campaign','update',{'resourceName':target,'targetCpa':{'targetCpaMicros':str(int(target_cpa*1000000))}},'target_cpa')
+                op('campaign','update',{'resourceName':target,'targetCpa':{'targetCpaMicros':str(int(target_cpa*1000000))}},'target_cpa.target_cpa_micros')
             after={'strategy':strategy,'target_cpa':a.get('target_cpa')}
         elif t=='disable_partners':
             n=row['campaign'].get('networkSettings',{});before={k:n.get(k,False) for k in ('targetSearchNetwork','targetPartnerSearchNetwork','targetContentNetwork')}

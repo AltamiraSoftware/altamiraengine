@@ -1,3 +1,4 @@
+import os
 import copy
 import json
 import sqlite3
@@ -31,23 +32,23 @@ class Recovery(unittest.TestCase):
         encrypted=self.root/'config.enc';dest=self.root/'review'
         cb.create(encrypted,self.password,current=self.current,baseline=self.baseline,env=lambda key:self.env.get(key,''))
         self.assertTrue(cb.verify(encrypted,self.password,self.baseline))
-        self.assertEqual(encrypted.stat().st_mode & 0o777,0o600)
+        if os.name!='nt':self.assertEqual(encrypted.stat().st_mode & 0o777,0o600)  # Windows no tiene modos POSIX
         self.assertNotIn(b'example.net',encrypted.read_bytes())
         with self.assertRaises(Exception):cb.restore(encrypted,self.root/'wrong','incorrect password here',self.baseline)
         self.assertFalse((self.root/'wrong').exists())
         cb.restore(encrypted,dest,self.password,self.baseline)
-        text=(dest/'clients.local.json').read_text()+(dest/'.env.restore.example').read_text()
+        text=(dest/'clients.local.json').read_text(encoding='utf-8')+(dest/'.env.restore.example').read_text(encoding='utf-8')
         for value in ('private-notes','private-goal','secret-example','never-copy','fake-secret-value','fake-provider-key','user:pass','ALLOW_ADS_WRITE=true'):
             self.assertNotIn(value,text)
-        profile=json.loads((dest/'clients.local.json').read_text())[0]
+        profile=json.loads((dest/'clients.local.json').read_text(encoding='utf-8'))[0]
         self.assertEqual(profile['monthly_cap'],99)
         self.assertEqual(profile['domain'],'example.net')
         self.assertEqual(profile['approved_lead_actions'],self.current[0]['approved_lead_actions'])
         self.assertFalse(profile['verified_measurement'])
         self.assertIn('DANIELA_ADS_CUSTOMER_ID=1234567890',text)
         self.assertIn('ALLOW_ADS_WRITE=false',text)
-        self.assertEqual(dest.stat().st_mode & 0o777,0o700)
-        self.assertEqual((dest/'clients.local.json').stat().st_mode & 0o777,0o600)
+        if os.name!='nt':self.assertEqual(dest.stat().st_mode & 0o777,0o700)
+        if os.name!='nt':self.assertEqual((dest/'clients.local.json').stat().st_mode & 0o777,0o600)  # Windows no tiene modos POSIX
         with self.assertRaises(FileExistsError):cb.restore(encrypted,dest,self.password,self.baseline)
         with self.assertRaises(FileExistsError):cb.create(encrypted,self.password,current=self.current,baseline=self.baseline,env=lambda key:'')
 

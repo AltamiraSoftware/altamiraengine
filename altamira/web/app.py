@@ -1,10 +1,12 @@
 """Loopback-only local web application. Run: python app.py"""
-import json, os, re, sqlite3, uuid, secrets, threading, traceback, fcntl
+import json, os, re, sqlite3, uuid, secrets, threading, traceback
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
+from altamira.core import file_lock
+from altamira.ads import research_ads
 from altamira.core import engine as e
 from altamira.ads import optimization as o
 from altamira.ai import assistant as ai
@@ -147,7 +149,7 @@ def update_settings(c,body):
             if item['id']==c['id']:
                 if item['domain']!=domain.lower():item.update(verified_measurement=False,measurement_binding='')
                 item.update(monthly_cap=cap,geo_ids=geo,domain=domain.lower())
-        tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
+        tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
         audit(c['id'],'settings.update','Presupuesto, dominio y geo')
     return public_client(e.client(c['id']))
 
@@ -229,7 +231,7 @@ def save_profile(c,body):
         allc=e.clients()
         for item in allc:
             if item['id']==c['id']:item.update(p)
-        tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
+        tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
     audit(c['id'],'profile.update','Estrategia comercial y medición')
     return public_client(e.client(c['id']))
 @contextmanager
@@ -237,9 +239,9 @@ def mutation_lock():
     # Serialize all service and CLI writes on this Linux local installation.
     with LOCK, (DATA/'mutation.lock').open('a') as lock:
         os.chmod(DATA/'mutation.lock',0o600)
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        file_lock.acquire(lock)
         try:yield
-        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+        finally:file_lock.release(lock)
 
 @contextmanager
 def chat_lock(c):
@@ -248,9 +250,9 @@ def chat_lock(c):
     with CHAT_LOCKS_GUARD:local=CHAT_LOCKS.setdefault(key,threading.RLock())
     name=hashlib.sha256(key.encode()).hexdigest()[:24]+'.chat.lock'
     with local,(DATA/name).open('a') as lock:
-        os.chmod(lock.name,0o600);fcntl.flock(lock,fcntl.LOCK_EX)
+        os.chmod(lock.name,0o600);file_lock.acquire(lock)
         try:yield
-        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+        finally:file_lock.release(lock)
 
 def revise_proposal(c,kind,ident,plan):
     """Immutable historical revision. Old validation and approvals never transfer."""
@@ -523,7 +525,7 @@ def invalidate_measurement(c):
     allc=e.clients()
     for item in allc:
         if item['id']==c['id']:item.update(verified_measurement=False,measurement_binding='')
-    tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2));os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
+    tmp=ROOT/'clients.local.tmp';tmp.write_text(json.dumps(allc,ensure_ascii=False,indent=2),encoding='utf-8');os.chmod(tmp,0o600);tmp.replace(ROOT/'clients.local.json')
     audit(c['id'],'measurement.invalidate','Cambio de medición; verificar de nuevo.')
 
 def stage_measurement(c,kind,value):
@@ -565,6 +567,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         result={};references=[];assistant_id=None;stage='model'
         try:
             history=get_chat(c)
+            if scheduled and apply_authorized:history=evidence_policy.isolate_history(db,c,history)
             result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
@@ -635,6 +638,10 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             try:turns.finish(db,c,turn_id,'ERROR',references,assistant_id)
             except Exception:pass
             raise
+
+class Server(ThreadingHTTPServer):
+    # The default backlog (5) makes Windows refuse connections with a few tabs open.
+    request_queue_size=128
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):pass
@@ -936,6 +943,7 @@ class Handler(BaseHTTPRequestHandler):
                     os.chmod(tmp,0o600);tmp.replace(dest/(c['id']+'.csv'))
                 audit(c['id'],'research.import',str(len(rows))+' filas')
                 return self.send({'rows':len(rows),'recognized_keywords':sum(bool(r['keyword'].strip()) for r in rows),'format':'json' if raw.lstrip('\ufeff \r\n\t').startswith(('{','[')) else 'csv'})
+            if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30)))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
             if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
             if path=='/api/work/validate':
@@ -989,10 +997,10 @@ def review_followup(c,days):
 def server_instance_lock():
     with (DATA/'server.lock').open('a') as lock:
         os.chmod(DATA/'server.lock',0o600)
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:file_lock.acquire(lock,blocking=False)
         except BlockingIOError:raise e.Problem('Ya hay una instancia utilizando esta carpeta de datos.')
         try:yield
-        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+        finally:file_lock.release(lock)
 
 def recover_interrupted_mutations():
     """Never replay an uncertain write after restart; preserve evidence."""
@@ -1016,7 +1024,7 @@ def main():
     with server_instance_lock():
         journal=configure_database()
         if journal!='wal':print('SQLite: modo '+journal+'; WAL requiere una versión corregida (3.51.3+ o backport oficial).',flush=True)
-        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+        server=Server(('127.0.0.1',PORT),Handler)
         recover_interrupted_mutations()
         jobs.recover(db)
         scheduler.start(db,run_chat,continuous_monitor,review_followup)
