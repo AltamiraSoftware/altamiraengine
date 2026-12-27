@@ -25,8 +25,8 @@ DOC_CHUNK = 4500
 VIEW = {'groups': 40, 'keywords': 80, 'negatives': 150, 'ads': 10, 'conflicts': 25}
 
 _SAVE = r'(?:guarda(?:r|me|lo|la)?|borrador(?:es)?|propon(?:er|me|ga|gas)?|propone(?:r|me)?|propuestas?|prepara(?:r|me)?|crea(?:r|me)?|configura(?:r|me)?|cambia(?:r|me)?|mejora(?:r|me)?|optimiza(?:r|me)?|anade(?:r|me)?|anadir|agrega(?:r|me)?|modifica(?:r|me)?|ajusta(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|edita(?:r|me)?)'
-_PLAN = r'\b(?:analiza\w*|analisis|planifica\w*|plan|audita\w*|auditoria|revisa\w*|diagnostica\w*|compara\w*|explica\w*|resume\w*|seguimiento)\b'
-_LAUNCH = r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?)\b'
+_PLAN = r'\b(?:estudia\w*|disena\w*|analiza\w*|analisis|planifica\w*|plan|audita\w*|auditoria|revisa\w*|diagnostica\w*|compara\w*|explica\w*|resume\w*|seguimiento)\b'
+_LAUNCH = r'\b(?:lanza(?:r|me|mos)?|lanzamientos?|planifica(?:r|me|cion)?|disena(?:r|me)?\s+(?:una?\s+|la\s+|mi\s+)?(?:nueva\s+)?campana)\b'
 _EDIT = r'\b(?:keywords?|palabras? clave|rsa|anuncios?|grupos?|negativas?)\b'
 _FOLLOW = r'\b(?:seguimiento|revision(?:es)? programadas?|revision periodica|como (?:va|van|evoluciona))\b'
 _AUDIT = r'\b(?:audita\w*|auditoria)\b'
