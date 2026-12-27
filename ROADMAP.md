@@ -461,3 +461,47 @@ pruebas OK; `scripts/verify.sh` exit 0; smoke de navegador ampliado y aprobado.
 Lectura real (solo lectura) de la cuenta de Daniela: 7 conversiones de origen GA4,
 `form_submit` habilitada y principal, `purchase` en HIDDEN, `page_view` y clics
 habilitados como conversiones no principales. Ninguna mutación enviada.
+
+### Fase 4 — herramientas de chat (completada)
+
+Añadidas al catálogo del asistente, al enrutador y a la política de evidencia
+(reutilizando el flujo existente; sin un segundo camino):
+
+- `prepare_measurement` amplía su enumeración a los cinco tipos de cambio
+  (`ga4_key_event`, `ga4_custom_dimension`, `ga4_ads_link`, `ads_ga4_conversion`,
+  `gtm_publish`). El modelo solo prepara; aprobar y ejecutar sigue ocurriendo en
+  Medición con diff exacto, huella y confirmación.
+- `measurement_ga4_audit`: auditoría GA4 de solo lectura (9 hallazgos + revisión
+  manual) con `days` y `lead_event` validados.
+- `read_ads_conversions`: conversiones de origen GA4 en Ads con estado, principal
+  y conversiones atribuidas; solo lectura.
+- `prepare_gtm_workspace`: borrador local del workspace de prueba. Devuelve el
+  diff **sin huella ni confirmación**, de modo que el modelo no puede aprobar ni
+  ejecutar nada.
+- `tool_router.GROUPS['measurement']` incluye las tres y el patrón de medición
+  reconoce medición mejorada, retención, Google Signals, dimensiones
+  personalizadas y workspace de prueba. El `Router` sigue rechazando cualquier
+  herramienta sin grupo: hay una prueba que valida el catálogo completo.
+- `evidence_policy`: las tres se clasifican como `STRUCTURED` (cálculo propio del
+  motor, no narrativa externa) y ninguna autoriza escrituras.
+
+### Fase 5 — alta de cliente (completada)
+
+`measurement_onboarding.py` con `GET /api/measurement/onboarding` y panel en
+Medición («Alta de cliente»): seis pasos —GTM configurado, prueba en Preview,
+publicación, evento recibido, evento clave y conversión en Ads— cada uno con
+estado, evidencia y la acción concreta. `next_step` es el primero no verificado.
+
+- La vista previa se marca siempre `manual`: la API de Tag Manager v2 no la
+  ejecuta ni la observa; no se simula.
+- Publicado exige activador **y** etiqueta del mismo evento en la versión viva.
+- «No filas» en GA4 no se convierte en cero; se marca `no_comprobado`.
+- La conversión en Ads distingue: no existe (crear a mano en Ads), existe oculta
+  (habilitable desde Medición) y habilitada sin ser principal (promovible), sin
+  degradar nunca la existente.
+
+Pruebas de las dos fases: `tests/test_measurement_chat_and_onboarding.py` (15
+casos: catálogo y clasificación, enrutado, ejecución de las tres herramientas vía
+`ai.chat` con proveedor simulado, borrador GTM sin huella/confirmación, seis pasos,
+Preview manual, cadena verificada, GTM ausente y error de API). Suite completa 487
+pruebas OK; `scripts/verify.sh` exit 0; smoke de Chromium ampliado y aprobado.

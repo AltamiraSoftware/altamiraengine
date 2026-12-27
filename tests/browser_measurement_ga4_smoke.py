@@ -111,7 +111,13 @@ def main():
             expect(page.get_by_text('form_submit').first).to_be_visible()
             expect(page.get_by_text('CREATION_NOT_SUPPORTED', exact=False).first).to_be_visible()
 
-            # 5. Each staged change renders its own confirmation, disabled by default.
+            # 5. Client onboarding walkthrough: six steps, always with next_step.
+            page.click('#measure-onboarding')
+            expect(page.get_by_role('heading', name='Alta de cliente: GTM → Preview → publicación → evento → evento clave → conversión Ads')).to_be_visible()
+            expect(page.locator('#measure-result > p').filter(has_text='Prueba en Preview').first).to_be_visible()
+            expect(page.locator('#measure-result > p').filter(has_text='Qué hacer:').first).to_be_visible()
+
+            # 6. Each staged change renders its own confirmation, disabled by default.
             cards = page.locator('#measure-changes .approval-card')
             expect(cards).to_have_count(3)
             expect(page.get_by_text('Dimensión personalizada GA4: EVENT:servicio_solicitado')).to_be_visible()
@@ -133,7 +139,7 @@ def main():
         fxctx.tearDown()
 
     assert not errors, errors
-    print('OK browser_measurement_ga4_smoke: auditoría GA4, conversiones Ads y cambios preparados en la interfaz')
+    print('OK browser_measurement_ga4_smoke: auditoría GA4, conversiones Ads, alta de cliente y cambios preparados en la interfaz')
 
 
 if __name__ == '__main__':

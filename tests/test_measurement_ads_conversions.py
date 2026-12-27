@@ -55,8 +55,10 @@ class FakeAds:
     def query(self, c, q, limit=500):
         self.calls.append({'kind': 'query', 'query': q})
         if 'segments.date' in q:
-            return [{'conversionAction': {'id': self.ga4_row['conversionAction']['id']},
+            return [{'segments': {'conversionAction': self.ga4_row['conversionAction']['resourceName']},
                      'metrics': {'conversions': self.conversions}}]
+        if 'auto_tagging_enabled' in q:
+            return [{'customer': {'id': fx.CID, 'autoTaggingEnabled': True}}]
         # The inventory selects GA4 types only.
         assert "GOOGLE_ANALYTICS_4_CUSTOM" in q, q
         return [r for r in self.rows()
