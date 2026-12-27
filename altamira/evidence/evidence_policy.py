@@ -20,6 +20,7 @@ STRUCTURED=frozenset({
     'evidence_discovery','evidence_stages','turn_resume',
 })
 REVIEW=frozenset({
+    'campaign_task', # generated from documents and studies, also when resumed later
     'read_research','search_research','list_research_archive','search_research_archive','get_research_section','compare_research_ads','list_client_documents','get_client_document',
     'keyword_planner','creative_audit','review_ads_optimization','lookup_geo','campaign_settings_audit','browse_landing','audit_landing','check_landing','inspect_index',
     'seo_advanced','read_gsc','capture_seo_scan','get_seo_scan',

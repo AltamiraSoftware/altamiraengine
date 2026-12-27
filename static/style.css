@@ -344,3 +344,9 @@ dd ul{margin:0;padding-left:18px}
 .library-differs{color:var(--red)}
 .library-item td button{margin:0 4px 4px 0}
 @media(max-width:700px){.library-detail dl{grid-template-columns:minmax(0,1fr)}}
+
+/* Tarea pendiente: lo que el asistente guarda hasta que se entrega */
+.pending-task{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;padding:12px 16px;border-top:3px solid var(--ochre);background:var(--stone)}
+.pending-task>div:first-child{min-width:0;flex:1 1 240px}
+.pending-task strong{display:block;font-family:var(--display)}
+.pending-task span{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -10,6 +10,16 @@ su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
   revisión y a la operación exacta del borrador. La tarjeta muestra cada infracción,
   una auditoría de cumplimiento y, si procede, la solicitud de exención. Ver
   [SECURITY_POLICY](SECURITY_POLICY.md#exenciones-de-política).
+- **Un solo generador de campañas (fase B):** diseñar y guardar usan la misma
+  estructura y el mismo validador. Diseñar muestra una vista previa; «guárdala»
+  persiste exactamente esa pieza, sin volver a llamar al modelo; validar actúa sobre
+  el borrador guardado. Un cambio posterior crea una revisión.
+- **Tareas con estado (fase C):** la petición, la evidencia y cada parte aceptada
+  sobreviven a truncamientos, errores del proveedor y reinicios. «Continúa» genera
+  solo lo que falta. Un diagnóstico ya no sustituye a la campaña pedida. Ver
+  [EVIDENCE_FLOW](EVIDENCE_FLOW.md#tareas-y-entregables).
+- **Borradores equivalentes (fase E):** si ya hay uno pendiente muy parecido, el
+  asistente ofrece revisarlo antes de crear otro.
 
 ## 27 de diciembre de 2026 — contrato de producto y archivo de investigaciones
 

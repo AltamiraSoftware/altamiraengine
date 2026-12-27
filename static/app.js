@@ -192,7 +192,7 @@ async function assistant(){
  ['Memoria estratégica','Revisa mis objetivos, decisiones y experimentos vigentes. Contrástalos con los resultados guardados e indica qué aprendizaje conviene registrar.','Objetivos, decisiones y experimentos']
  ];
  content.innerHTML='<div class="workspace-head"><div><h1>'+esc(c().name)+'</h1><p>'+esc(c().domain)+' · '+esc(c().sector)+'</p></div><div class="workspace-status"><span class="chip">'+esc(boot.ai?(boot.ai_provider?.provider||'IA')+(boot.ai_provider?.tools?' · herramientas':' · solo texto'):'IA sin configurar')+'</span><span class="chip">'+esc(c().automation_measurement_ready?'Medición declarada para automatización':c().measurement_declared_by_operator?'Reconfirmar acciones Ads':'Medición pendiente')+'</span><button type="button" class="secondary" id="workspace-refresh">Actualizar contexto</button></div></div>'+
- '<div class="workspace-layout"><section class="card chat workspace-chat"><div class="chat-top"><div><strong>Conversación</strong><small>'+esc(boot.model||'Modelo sin configurar')+'</small></div><button type="button" class="secondary" id="clearchat">Limpiar chat</button></div><div id="messages" class="messages" role="log" aria-live="polite"><div class="empty">Recuperando conversación…</div></div><div class="quick-prompts" aria-label="Consultas sugeridas">'+suggestions.map(([label,prompt,hint])=>'<button type="button" class="secondary suggestion" data-prompt="'+esc(prompt)+'">'+esc(label)+'<span>'+esc(hint)+'</span></button>').join('')+'</div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="Pide un análisis, una auditoría o un cambio en las campañas" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send" disabled>Enviar</button></form><div class="composer-tools"><button type="button" id="openfiles" class="secondary">Adjuntar archivos</button><details class="execution-option"><summary>Opciones de ejecución</summary><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar propuestas elegibles de la siguiente petición. Sin aumentos ni cambios con diff obligatorio; activación de campaña y puja delegada requieren autorización específica.</label></details><small>Sin datos clínicos ni secretos.</small></div><div id="chat-state" class="chat-state" role="status"></div></section>'+
+ '<div class="workspace-layout"><section class="card chat workspace-chat"><div class="chat-top"><div><strong>Conversación</strong><small>'+esc(boot.model||'Modelo sin configurar')+'</small></div><button type="button" class="secondary" id="clearchat">Limpiar chat</button></div><div id="messages" class="messages" role="log" aria-live="polite"><div class="empty">Recuperando conversación…</div></div><div class="quick-prompts" aria-label="Consultas sugeridas">'+suggestions.map(([label,prompt,hint])=>'<button type="button" class="secondary suggestion" data-prompt="'+esc(prompt)+'">'+esc(label)+'<span>'+esc(hint)+'</span></button>').join('')+'</div><div id="pending-task" class="pending-task" aria-live="polite" hidden></div><form class="composer" id="chatForm"><textarea id="prompt" placeholder="Pide un análisis, una auditoría o un cambio en las campañas" required maxlength="10000" aria-label="Mensaje"></textarea><button class="primary" type="submit" id="send" disabled>Enviar</button></form><div class="composer-tools"><button type="button" id="openfiles" class="secondary">Adjuntar archivos</button><details class="execution-option"><summary>Opciones de ejecución</summary><label class="approval-confirm"><input type="checkbox" id="chat-auto-run" '+(!boot.write?'disabled':'')+'> Validar y ejecutar propuestas elegibles de la siguiente petición. Sin aumentos ni cambios con diff obligatorio; activación de campaña y puja delegada requieren autorización específica.</label></details><small>Sin datos clínicos ni secretos.</small></div><div id="chat-state" class="chat-state" role="status"></div></section>'+
  '<aside class="card workspace-panel"><div class="panel-top"><h2>Espacio del cliente</h2><nav class="workspace-tabs" role="tablist" aria-label="Contexto y acciones">'+Object.entries(workspaceTabs).map(([key,label])=>'<button type="button" role="tab" id="tab-'+key+'" data-panel="'+key+'" aria-controls="panel-'+key+'" aria-selected="false">'+label+'<small class="tab-count" id="count-'+key+'"></small></button>').join('')+'</nav></div>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-context" aria-labelledby="tab-context"><div id="context-summary"></div><div class="row chat-tools"><label>Periodo<select id="chat-diagnostic-days"><option>7</option><option selected>30</option><option>90</option></select></label>'+button('Ejecutar diagnóstico','chat-diagnose','secondary')+'</div><div id="shared-context"><p class="muted">Recuperando evidencia local…</p></div></section>'+
  '<section class="workspace-pane" role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden><div class="section-head"><h2>Propuestas de Ads</h2>'+button('Nueva propuesta','chat-create','secondary')+'</div><p class="muted">Valida y aprueba el cambio exacto. Los aumentos necesitan consentimiento específico.</p><label class="proposal-filter">Estado <select id="proposal-status"><option value="PENDING" selected>Pendientes</option><option value="">Todas</option><option value="DRAFT">Borradores</option><option value="VALIDATED">Validadas</option><option value="REVIEW_REQUIRED">Requieren revisión</option><option value="VERIFIED">Verificadas</option></select></label><div id="chat-editor"></div><div id="chatApprovals"></div><div id="chat-measurement"></div><button type="button" class="secondary" id="chatplans">Abrir todas las tareas</button></section>'+
@@ -263,7 +263,15 @@ async function assistant(){
   const active=selectedPanel.get(cid)||'context';
   await Promise.allSettled([...new Set(['context',active])].map(name=>panels.show(name)));
  }
- on('workspace-refresh',ev=>run(ev.currentTarget,async()=>{await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid()){try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job));busy();notify('Contexto local actualizado')}catch(e){notify(e.message,true)}}}));
+ async function refreshTask(){
+  const host=$('#pending-task');
+  try{const task=await api('/api/chat/task?client='+encodeURIComponent(cid));if(!valid())return;
+   host.hidden=!task||!task.replies.length;if(host.hidden)return;
+   host.innerHTML='<div><strong>'+esc(task.label)+'</strong><span>'+esc(task.title)+'</span></div><div class="row">'+task.replies.map((r,i)=>'<button type="button" class="'+(i?'secondary':'primary')+'">'+esc(r.label)+'</button>').join('')+'</div>';
+   host.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>ask(task.replies[i].message));
+  }catch{if(valid())host.hidden=true}
+ }
+ on('workspace-refresh',ev=>run(ev.currentTarget,async()=>{await Promise.allSettled([refreshHistory(),refreshPanels(),refreshTask()]);if(valid()){try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job));busy();notify('Contexto local actualizado')}catch(e){notify(e.message,true)}}}));
  on('chat-diagnose',ev=>run(ev.currentTarget,async()=>{
   const done=await api('/api/diagnose',{client:cid,days:Number($('#chat-diagnostic-days').value)});if(!valid())return;await refreshContext();if(!valid())return;
   const b=[...$('#shared-context').querySelectorAll('[data-context-id]')].find(x=>x.dataset.contextId===done.id);if(b){b.parentElement.open=true;b.click()}notify('Diagnóstico guardado')
@@ -288,8 +296,13 @@ async function assistant(){
   }catch(e){if(current===cid&&page==='assistant')notify(e.message,true)}
   finally{
    if(activeChats.get(cid)===token)activeChats.delete(cid);
-   if(current===cid&&page==='assistant'){if(valid()){busy();panelsReady=false;panel(selectedPanel.get(cid)||'context');await Promise.allSettled([refreshHistory(),refreshPanels()]);if(valid())busy()}else go('assistant')}
+   if(current===cid&&page==='assistant'){if(valid()){busy();panelsReady=false;panel(selectedPanel.get(cid)||'context');await Promise.allSettled([refreshHistory(),refreshPanels(),refreshTask()]);if(valid())busy()}else go('assistant')}
   }
+ }
+ function ask(q,execute_validated=false){
+  if(!valid()||activeChats.has(cid)||!historyReady||!recoveryChecked)return;
+  $('#pending-task').hidden=true;history[cid]??=[];history[cid].push({role:'user',content:q});
+  track(api('/api/chat/jobs',{client:cid,message:q,execute_validated}));
  }
  form.onsubmit=ev=>{
   ev.preventDefault();if(!valid()||activeChats.has(cid)||!historyReady||!recoveryChecked)return;
@@ -297,10 +310,9 @@ async function assistant(){
   const execute_validated=!localAdsReview(q)&&$('#chat-auto-run').checked;
   if(execute_validated&&!window.confirm('¿Autorizas ejecución real en Google Ads de las propuestas elegibles de esta petición?'))return;
   $('#chat-auto-run').checked=false;draftMessages.delete(cid);prompt.value='';
-  history[cid]??=[];history[cid].push({role:'user',content:q});
-  track(api('/api/chat/jobs',{client:cid,message:q,execute_validated}));
+  ask(q,execute_validated);
  };
- await Promise.allSettled([refreshHistory(),refreshPanels()]);
+ await Promise.allSettled([refreshHistory(),refreshPanels(),refreshTask()]);
  if(!valid())return;
  try{const job=await api('/api/chat/jobs?client='+encodeURIComponent(cid));if(!valid())return;recoveryChecked=true;if(job&&!activeChats.has(cid))track(Promise.resolve(job))}catch(e){if(valid())notify(e.message,true)}
  busy();

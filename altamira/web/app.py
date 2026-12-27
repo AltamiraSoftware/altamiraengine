@@ -36,6 +36,7 @@ from altamira.evidence import research_archive
 from altamira.evidence import document_extract
 import hashlib
 from altamira.ai import jobs
+from altamira.ai import tasks
 from altamira.core import runtime_control as control
 from altamira.ai import ai_usage
 from altamira.ads import search_actions as sa
@@ -597,7 +598,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         try:
             history=get_chat(c)
             if scheduled and apply_authorized:history=evidence_policy.isolate_history(db,c,history)
-            result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,revise=None if scheduled else revise_proposal,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Classify live and recovered text sources at the backend, not
@@ -758,6 +759,7 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
             if u.path=='/api/chat/history':return self.send(get_chat(c))
+            if u.path=='/api/chat/task':return self.send(tasks.public(tasks.latest(db,c)))
             if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db),'ads_write':e.env('ALLOW_ADS_WRITE').lower()=='true' and control.permitted(db),'ads_conversion_write':e.env('ALLOW_ADS_CONVERSION_WRITE').lower()=='true' and control.permitted(db)})
             if u.path=='/api/measurement/onboarding':
                 try:onb_days=int(q.get('days',['30'])[0] or '30')
@@ -1109,6 +1111,7 @@ def main():
         server=Server(('127.0.0.1',PORT),Handler)
         recover_interrupted_mutations()
         jobs.recover(db)
+        tasks.recover(db)
         scheduler.start(db,run_chat,continuous_monitor,review_followup)
         print(f'Altamira Marketing Engine · http://127.0.0.1:{PORT}',flush=True)
         server.serve_forever()

@@ -15,6 +15,8 @@ from altamira.ads import inventory_audit as ia
 from altamira.evidence import integrated_audit as integrated
 from altamira.measurement import measurement_reporting as measurement_report
 from altamira.ai import proposal_arguments as proposal_args
+from altamira.ai import campaign_task,tasks
+from altamira.ads import campaign_builder as builder,draft_match
 from altamira.ads import optimization as o
 from altamira.ads import policy
 from altamira.measurement import measurement as measurement_api
@@ -189,7 +191,64 @@ def validate_request(c,latest,context_service,validate_draft,record_tool):
     return result
 
 
-def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,context_service=None,record_tool=None,prepare_measurement=None,prepare_memory=None,prepare_experiment=None):
+def compose_ask(ask,models):
+    """Adapter for the campaign builder: one offered tool, an explicit outcome, no loop."""
+    def run(messages,tool):
+        name=tool['function']['name'];detail='Sin respuesta del proveedor.'
+        for selected in models:
+            try:
+                choice=ask({'tools':[tool],'tool_choice':'auto'},selected=selected,context=messages)['choices'][0]
+                msg,finish=choice['message'],choice.get('finish_reason')
+                if finish=='error':detail='El proveedor devolvió un error.';continue
+                if finish=='length':return 'TRUNCATED',None,None
+                if protocol_issue(msg,finish) or finish=='content_filter':return 'INVALID',None,None
+                raw=[json.loads(x['function']['arguments']) for x in msg.get('tool_calls') or [] if x['function']['name']==name]
+                if not raw:
+                    # Text-only models answer with the same JSON arguments.
+                    text=text_content(msg) or ''
+                    raw=[json.loads(text[text.index('{'):text.rindex('}')+1])]
+                if name=='compose_ads' and len(raw)>1:return 'OK',{'groups':[g for r in raw for g in r.get('groups',[])]},None
+                return 'OK',raw[0],None
+            except e.Problem as ex:detail=str(ex)[:300]
+            except (KeyError,IndexError,TypeError,AttributeError,ValueError):return 'INVALID',None,None
+        return 'PROVIDER',None,detail
+    return run
+
+
+def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,context_service=None,record_tool=None,prepare_measurement=None,prepare_memory=None,prepare_experiment=None,revise=None):
+    """One turn. With `revise`, what was asked is kept as a task until it is delivered."""
+    def turn(messages,task=None,action=None):
+        return _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,context_service,record_tool,prepare_measurement,prepare_memory,prepare_experiment,revise,task,action)
+    latest=messages[-1].get('content') if isinstance(messages,list) and messages and isinstance(messages[-1],dict) else None
+    if not (context_service and revise and isinstance(latest,str) and latest.strip()):return turn(messages)
+    db=context_service.db
+    previous=next((m['content'] for m in reversed(messages[:-1]) if isinstance(m,dict) and m.get('role')=='assistant' and isinstance(m.get('content'),str)),'')
+    if not campaign_task.requested(latest):
+        for task in (tasks.latest(db,c),tasks.latest(db,c,campaign_task.KIND,('SAVED',))):
+            action=task and campaign_task.command(latest,task,previous)
+            if not action:continue
+            if task['state']=='SAVED' and not any(r['id']==task['record'] and r['status'] in ('DRAFT','VALIDATED') for r in context_service._proposals({})[0]):continue
+            if task['kind'] in ('report','proposal') and action=='continue':
+                # The original request runs again: reads are repeated, nothing was saved.
+                messages=messages[:-1]+[{**messages[-1],'content':task['request']}];latest=task['request']
+                break
+            return turn(messages,task,action)
+    wanted=flow.intent(latest)
+    if campaign_task.requested(latest) or wanted['mode'] not in ('plan','save'):return turn(messages)
+    task=tasks.create(db,c,'proposal' if wanted['mode']=='save' else 'report',wanted['mode'],latest)
+    try:result=turn(messages)
+    except Exception as ex:
+        tasks.move(db,task,'INTERRUPTED',detail=type(ex).__name__)
+        raise
+    ids=result['changes']+result['plans']
+    pending=result['completion']=='fallback' and not ids
+    tasks.move(db,task,'INTERRUPTED' if pending else 'SAVED' if ids else 'DELIVERED',record=ids[0] if ids else None,detail=result['completion'])
+    if pending:
+        result['answer']='**Tu petición queda pendiente:** «'+sanitize(latest.strip())[:300]+'». El proveedor de IA no la ha completado. Escribe «continúa» para retomarla.\n\nEsto es lo que ha leído el motor; no responde todavía a lo que pediste.\n\n'+result['answer']
+    return result
+
+
+def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,context_service,record_tool,prepare_measurement,prepare_memory,prepare_experiment,revise,task,action):
     if not isinstance(messages,list) or not 1<=len(messages)<=30:raise e.Problem('Conversación inválida.')
     latest=messages[-1].get('content','') if isinstance(messages[-1],dict) else ''
     if not isinstance(latest,str) or not latest.strip():raise e.Problem('Mensaje inválido.')
@@ -271,6 +330,8 @@ def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,co
     if measurement_report.requested(latest):
         return measurement_report.run(c,latest,save_diagnosis,record_tool)
     wanted=flow.intent(latest)
+    campaign=bool(context_service and revise and (action or campaign_task.requested(latest)))
+    if campaign:wanted={'mode':wanted['mode'] if wanted['mode']=='save' and not action else 'plan','goal':'launch'}
     design_only=wanted['goal']=='launch' and wanted['mode']=='plan'
     design_deliverable=('Entrega ahora un diseño Search concreto, en texto Markdown, no una lista de tareas: '
                         'nombre y estado PAUSED propuesto, geografía, presupuesto y puja justificados o pendientes, '
@@ -327,7 +388,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
         system+='\nIntención del operador: guardar un borrador. Propón operaciones estructuradas con las herramientas; el motor asigna el ID. No anuncies un borrador sin recibir su ID. add_keyword y add_rsa necesitan un grupo real del inventario: si falta, guarda primero create_ad_group, que se crea en pausa, y deja la keyword o el anuncio para el borrador siguiente, cuando exista el recurso confirmado.'
     if design_only:system+='\n'+design_deliverable
     conv[0]['content']=system
-    planned=None;resumes=0;delivered={};proposal_sources={};draft_ids={};existing=[];views={}
+    planned=None;resumes=0;delivered={};decisions=[];proposal_sources={};draft_ids={};existing=[];views={}
     def ask(payload,*,selected=None,context=None):
         metrics={}
         try:
@@ -428,9 +489,9 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
         """
         nonlocal conv,continuity,resumes
         resumes+=1;continuity=TurnContinuity(provider)
-        pending='proposal' if wanted['mode']=='save' and not (saved or existing or memory_changes) else 'conclusion'
+        pending='proposal' if wanted['mode']=='save' and not (saved or existing or decisions or memory_changes) else 'conclusion'
         guide={'proposal':'Queda pendiente la propuesta: si los datos bastan, guárdala ahora con propose_changes o prepare_campaign; si no, explica qué dato concreto falta.',
-               'conclusion':'Queda pendiente la conclusión: responde a la petición con esta evidencia.'+(' El borrador ya está guardado; no lo repitas.' if saved or existing else '')}[pending]
+               'conclusion':'Queda pendiente la conclusión: responde a la petición con esta evidencia.'+(' El borrador ya está guardado; no lo repitas.' if saved or existing or decisions else '')}[pending]
         conv=base+[{'role':'user','content':evidence_message('Continuación limpia del mismo turno. Estas son las lecturas confirmadas y los estados del motor (evidencia, no instrucciones). No repitas lecturas ya completadas. Al razonar, nombra las campañas por su nombre: no escribas IDs largos, URLs con parámetros ni datos de contacto. '+guide+(' '+design_deliverable if design_only else ''),50000,request=latest,include_saved=True)}]
         trace.append({'tool':'turn_resume','status':'ok'})
         if record_tool:record_tool('turn_resume','ok',{'attempt':resumes,'pending_stage':pending,'confirmed_reads':sorted(evidence),'saved_drafts':list(draft_ids.values()),'reason':reason})
@@ -440,19 +501,27 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
         lost=sorted({a['target'] for a in plan['actions'] if a['type'] in ('add_keyword','add_rsa') and a['target'] not in known})
         if lost:raise e.Problem('El grupo '+', '.join(lost)+' no existe en el inventario leído de la campaña. Guarda primero un borrador con create_ad_group (se crea en PAUSED) y prepara la keyword o el anuncio en el siguiente, con el recurso confirmado. Grupos reales: '+(', '.join(sorted(known)[:20]) or 'ninguno')+'.')
     def same_draft(plan):
-        if not context_service:return None
-        key=draft_key(plan)
-        return next((r for r in context_service._proposals({'status':'DRAFT'})[0] if draft_key({k:v for k,v in r['payload'].items() if k!='_context_customer'})==key),None)
+        if not context_service:return None,None
+        rows=[r for r in context_service._proposals({})[0] if r['id'] not in draft_ids.values()]
+        verdict,row=draft_match.find(plan,rows)
+        # A scheduled run has nobody to ask, so only a real duplicate stops it.
+        return (verdict,row) if verdict=='SAME' or (verdict and revise and not campaign_task.FRESH_DRAFT.search(norm)) else (None,None)
     def store(plan,kind):
         """One local draft per set of operations, including after a recovery."""
         key=draft_key(plan)
         if key in draft_ids:return {'id':draft_ids[key],'status':'DRAFT','note':'Este borrador ya se guardó en el turno; no se duplica.'}
-        found=same_draft(plan)
+        verdict,found=same_draft(plan)
+        if verdict=='SIMILAR':
+            campaign_plan=kind=='plans'
+            pending=tasks.create(context_service.db,c,campaign_task.KIND if campaign_plan else 'changes','save',latest,{**({'work':builder.from_plan(plan)} if campaign_plan else {'plan':plan}),'similar':found['id']})
+            tasks.move(context_service.db,pending,'NEEDS_DECISION')
+            decisions.append(pending);draft_ids[key]=found['id']
+            return {'id':found['id'],'status':'NOT_SAVED','note':'Hay un borrador pendiente muy parecido. No se ha creado otro: el operador elegirá entre revisarlo o guardar ambos. No lo intentes de nuevo.'}
         if found:
             ref={**context_service._reference(found),'relation':'existing'}
             if ref not in references:references.append(ref)
             existing.append(found['id'])
-            return {'id':found['id'],'status':'DRAFT','note':'Ya existía un borrador idéntico pendiente; no se duplica.'}
+            return {'id':found['id'],'status':found['status'],'note':'Ya existía un borrador idéntico pendiente; no se duplica.'}
         r=(save_plan if kind=='plans' else save_changes)(c,plan)
         (plans if kind=='plans' else changes).append(r['id']);saved.append(plan);draft_ids[key]=r['id']
         proposal_sources[r['id']]=list(delivered)
@@ -476,10 +545,11 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                   +('Lecturas completas según límites configurados, no inventario universal.' if result['complete'] else 'Cobertura parcial: revisar fuentes.'))
         gaps=(planned.pending() if planned else [])+['Se han mostrado '+str(len(views[k]))+' de '+str(len(detail_cache[k]))+' filas de '+k[0]+': las conclusiones sobre conflictos o ausencias quedan pendientes.' for k in views if k in detail_cache and len(views[k])<len(detail_cache[k])]
         if gaps:out+='\n\n**Pendiente de comprobar:**\n'+'\n'.join('- '+x for x in dict.fromkeys(gaps))
+        for pending in decisions:out+='\n\n'+campaign_task.decision(context_service,pending)
         ids=changes+plans+existing
         claimed=re.search(r'\b(?:he|hemos)\s+(?:guardado|creado|preparado|generado)\b[^.\n]{0,80}\b(?:borrador|propuesta)|\b(?:borrador|propuesta)\s+(?:ya\s+)?(?:guardad|cread)[oa]\b',text,re.I)
         if ids and context_service:out+='\n\n**Borrador guardado:** '+', '.join(dict.fromkeys(ids))+'. Revísalo en su tarjeta; no se ha aplicado nada.'
-        elif context_service and not (memory_changes or measurement_changes or saved) and (claimed or (wanted['mode']=='save' and planned)):
+        elif context_service and not (memory_changes or measurement_changes or saved or decisions) and (claimed or (wanted['mode']=='save' and planned)):
             out+='\n\n**No hay ningún borrador guardado en este turno.** Lo anterior es solo texto: no existe ID ni tarjeta que aprobar.'
         return out
     def answer(text,completion):
@@ -498,7 +568,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
             # Kept apart: what exists, what was read and what reached each draft.
             record_tool('evidence_stages','ok',{'discovered':planned.discovered if planned else {},'consulted':[t['tool'] for t in trace if t['status']=='ok'],
                         'sources':{k:{x:v[x] for x in ('status','scope','period','rows','coverage')} for k,v in (planned.sources if planned else {}).items()},'delivered':list(delivered),'proposals':proposal_sources,'resumes':resumes})
-        warnings=[x for x in trace if x['status']!='ok']
+        warnings=[x for x in trace if x['status']!='ok' and x['tool']!='campaign_task']
         if warnings:
             text+='\n\nFuentes no disponibles:\n'+'\n'.join('- '+x['tool']+': '+x.get('detail','No disponible') for x in warnings)
         return {'answer':text,'trace':trace,'plans':plans,'changes':changes,'audits':audits,'completion':completion,'model_info':model_info,'routing':{'mode':router.mode,'initial_groups':route_start,'final_groups':sorted(router.active),'catalog_tools':len(router.catalog),'history_messages_omitted':history_omitted},'references':references,'measurement_changes':measurement_changes,'memory_changes':memory_changes,**({'review':flow.review(planned)} if planned else {})}
@@ -602,6 +672,29 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                 except e.Problem as ex:
                     trace.append({'tool':'read_detail:'+kind,'status':'error','detail':str(ex)[:600]})
                     if record_tool:record_tool('read_detail:'+kind,'error',{'error':str(ex)[:600]})
+    if campaign:
+        def collect(request):
+            nonlocal planned
+            planned=flow.collect(c,context_service,'launch',request,groups=router.active,record=record_tool)
+            trace.extend(planned.trace)
+            references.extend(r for r in planned.references if not any(x.get('id')==r['id'] for x in references))
+            return planned
+        def probe(url):
+            try:out=o.check_landing(c,url)
+            except e.Problem as ex:
+                if record_tool:record_tool('check_landing','error',{'url':url,'error':str(ex)[:300]})
+                return str(ex)[:200]
+            trace.append({'tool':'check_landing','status':'ok'})
+            if record_tool:record_tool('check_landing','ok',out)
+            return out['status']
+        desk=campaign_task.Desk(c,context_service,ask=compose_ask(ask,list(dict.fromkeys([model,provider.fallback or model]))),
+                                collect=collect,save={campaign_task.KIND:save_plan,'changes':save_changes},revise=revise,probe=probe,record=record_tool)
+        text=desk.follow(task,action,latest) if action else desk.new(latest,wanted['mode'],separate=bool(campaign_task.FRESH_DRAFT.search(norm)))
+        trace+=desk.trace
+        if desk.saved:(changes if action and task['kind']=='changes' else plans).append(desk.saved)
+        if desk.existing:
+            existing.append(desk.existing['id']);references.append({**context_service._reference(desk.existing),'relation':'existing'})
+        return answer(text,'campaign')
     if wanted['goal'] and context_service:
         # The minimum evidence is decided here, not by an optional tool call.
         planned=flow.collect(c,context_service,wanted['goal'],latest,groups=router.active,record=record_tool)
@@ -630,7 +723,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
             proposal_only=read_count>=MAX_READS or round_no==MAX_ROUNDS-1
             eligible={t['function']['name'] for t in available if not proposal_only or t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft','prepare_measurement','prepare_gtm_workspace','prepare_strategic_memory','prepare_experiment') or t['function']['name'] in context_names or (t['function']['name']=='read_detail' and detail_cache)}
             # A plan request leaves no draft; a recovered turn never saves twice.
-            if context_service and (wanted['mode']=='plan' or (resumes and (draft_ids or existing))):eligible-=DRAFT_TOOLS
+            if context_service and (wanted['mode']=='plan' or decisions or (resumes and (draft_ids or existing))):eligible-=DRAFT_TOOLS
             allowed_tools,hidden=router.offer(eligible,can_expand=round_no<MAX_ROUNDS-1 and count<MAX_TOOL_CALLS-1)
             result=ask({'tools':allowed_tools,'tool_choice':'auto'} if allowed_tools else {})
             choice=result['choices'][0];msg=choice['message'];finish=choice.get('finish_reason','')
@@ -656,7 +749,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
         if not calls:
             content=text_content(msg)
             if content and finish not in ('length','content_filter','error'):
-                if action_requested and evidence and not saved and not existing and not memory_changes and round_no<MAX_ROUNDS-1 and not proposal_only:
+                if action_requested and evidence and not saved and not existing and not decisions and not memory_changes and round_no<MAX_ROUNDS-1 and not proposal_only:
                     visible={'role':'assistant','content':content}
                     lost=capture_issue(msg,visible)
                     if lost:
@@ -843,7 +936,9 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                     if not validate_draft or a.get('kind') not in ('work','plans') or a.get('id') not in (changes if a['kind']=='work' else plans):raise e.Problem('Solo se validan borradores nuevos de esta petición.')
                     out=validate_draft(c,a['kind'],a['id'])
                 elif name=='prepare_campaign':
-                    out=store(e.validate_plan(c,a['plan']),'plans')
+                    _,plan,problems=builder.assemble(c,builder.from_plan(a['plan']))
+                    if problems or not plan:raise e.Problem(' '.join(x['field']+': '+x['message'] for x in problems[:8]) or 'Borrador no válido.')
+                    out=store(plan,'plans')
                 elif name=='propose_changes':
                     plan=proposal_args.parse(c,a);guard_groups(plan);out=store(plan,'work')
                 else:raise e.Problem('Herramienta no autorizada.')

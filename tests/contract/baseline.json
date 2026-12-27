@@ -18,6 +18,7 @@
   "/api/chat",
   "/api/chat/clear",
   "/api/chat/history",
+  "/api/chat/task",
   "/api/chat/jobs",
   "/api/chat/turn",
   "/api/context",
