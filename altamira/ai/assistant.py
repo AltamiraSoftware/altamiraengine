@@ -1001,7 +1001,7 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
                 else:raise e.Problem('Herramienta no autorizada.')
                 trace.append({'tool':name,'status':'ok'})
             except (e.Problem,ValueError,TypeError,KeyError,OSError,AttributeError) as ex:
-                out={'error':str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
+                out={'error':'La fuente devolvió datos con un formato inesperado ('+type(ex).__name__+'); sin conclusión.' if isinstance(ex,(TypeError,KeyError,AttributeError)) else str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
                 if name in ('read_research','compare_research_ads','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','capture_cro_scan','capture_seo_scan','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces','measurement_ga4_audit','read_ads_conversions'):failed_sources.add(name)
             out=sanitize(out) if name=='read_detail' and 'next_offset' in out else compact(sanitize(out))
             seen[ident]=out

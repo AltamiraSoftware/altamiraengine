@@ -85,7 +85,7 @@ class Ads:
 
     def query(self, c, gaql, cap=500):
         self.queries.append(gaql)
-        source = re.search(r' FROM (\w+)', gaql)[1]
+        source = re.search(r'\sFROM (\w+)', gaql)[1]
         if source in self.fail:
             raise e.Problem(self.fail[source])
         scoped = re.search(r'campaign\.id = (\d+)', gaql) or re.search(r"/campaigns/(\d+)'", gaql)

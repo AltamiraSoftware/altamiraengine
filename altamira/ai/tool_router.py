@@ -21,12 +21,12 @@ GROUPS={
     'business':frozenset({'list_business_days','list_business_comparisons','get_business_comparison'}),
 }
 PATTERNS={
-    'ads':r'\b(?:ads|sem|search ads|recomendacion\w*|historial de cambios|campan\w*|anunci\w*|rsa|creatividad\w*|ubicacion\w*|geografia|segmentacion|horario\w*|dispositivo\w*|socios de busqueda|extension\w*|sitelink\w*|callout\w*|fragmento\w* estructurado\w*|puja\w*|cpc|cpa|ctr|cvr|presupuesto\w*|negativa\w*|concordancia\w*|diagnostico\w*|grupo\w* de anuncios|quality score|palabras? clave|keywords?)\b',
+    'ads':r'\b(?:ads|sem|search ads|recomendacion\w*|historial de cambios|campan\w*|anunci\w*|rsa|creatividad\w*|ubicacion\w*|geografia|segmentacion|horario\w*|dispositivo\w*|socios de busqueda|extension\w*|sitelink\w*|callout\w*|fragmento\w* estructurado\w*|puja\w*|cpc|cpa|ctr|cvr|presupuesto\w*|negativa\w*|concordancia\w*|diagnostico\w*|grupo\w* de anuncios|quality score|palabras? clave|keywords?|terminos? de busqueda|busquedas reales)\b',
     'campaigns':r'\b(?:borrador\w*|propuesta\w*|delegacion\w*|delegar|aprobacion\w*|aprobar|validar|validacion\w*|ejecucion\w*|ejecuta\w*|diff|configura(?:r|me)?|optimiza(?:r|me)?|propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|plan)\b',
     'measurement':r'\b(?:medicion|analytics|ga4|gtm|tag manager|conversion\w*|eventos? clave|eventos? de exito|etiqueta\w*|consent mode|atribucion|tracking|form_submit|debugview|medicion mejorada|retencion|google signals|dimension\w* personalizada\w*|workspace de prueba)\b',
     'seo':r'\b(?:seo|gsc|search console|organico\w*|canibaliza\w*|indexa\w*|indexad\w*|posicion\w*|sitemap|canonical)\b',
     'landing':r'\b(?:cro|landing\w*|paginas? de destino|cta|html|navega\w*|web|captacion por servicio|captacion integrada)\b',
-    'research':r'\b(?:investigacion\w*|json maestro|maestro de|competidor\w*|competencia organica|serps?|fases? de(?:l| la) (?:estudio|investigacion)|estudio\w*|csv|semrush|ahrefs|keyword planner|planificador|ideas de palabras clave|volumen de busqueda)\b',
+    'research':r'\b(?:investiga\w*|oportunidades (?:seo|sem|de busqueda)|json maestro|maestro de|competidor\w*|competencia organica|serps?|fases? de(?:l| la) (?:estudio|investigacion)|estudio\w*|csv|semrush|ahrefs|keyword planner|planificador|ideas de palabras clave|volumen de busqueda)\b',
     'memory':r'\b(?:memoria|recuerda\w*|recordar|briefing|documento\w*|adjunto\w*|decision\w*|hipotesis)\b',
     'learning':r'\b(?:experimento\w*|aprendizaje\w*|prueba a/b|test a/b|seguimiento|revision\w* programada\w*|documentacion oficial|fuentes oficiales)\b',
     'business':r'\b(?:cohorte\w*|resultados comerciales|solicitudes confirmadas|leads? cualificados?|citas reales|clientes nuevos|embudo\w*)\b',
