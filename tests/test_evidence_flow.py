@@ -61,8 +61,12 @@ class NaturalRequest(Case):
         r = self.f.chat(F.PROMPT, F.reply('Plan.'))
         evidence = self.f.context().split('Datos reales recopilados')[1]
         self.assertIn('"clicks": 9', evidence)
-        for total in ('90000,', '"700"', '"clicks": 700', '709', '480.0', '491'):
-            self.assertNotIn(total, evidence)
+        # Only metric fields: the same digits can be an ID, a date or a volume.
+        metric = r'"(?:impressions|clicks|cost\w*)": "?%s(?:\.0+)?"?[,}]'
+        for search in ('120', '9', '11'):
+            self.assertRegex(evidence, metric % search)
+        for total in ('90000', '90120', '700', '709', '480', '480000000', '491', '491000000'):
+            self.assertNotRegex(evidence, metric % total)
         self.assertIn('other_channels_excluded', evidence)
         performance = [q for q in self.f.ads.queries if 'segments.date BETWEEN' in q]
         self.assertTrue(performance and all('campaign.id = ' + F.SEARCH in q for q in performance))
