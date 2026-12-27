@@ -674,6 +674,33 @@ async function measurementPage(){
  const renderPlan=r=>{
   if(mine!==seq||cid!==current)return;
   planOut.innerHTML='<h3>Plan '+esc(r.id)+'</h3>'+rowsReadable(r.plan.events,[['Evento',x=>x.ga4_event],['Señal',x=>x.signal],['Clase',x=>x.classification],['Estado',x=>x.status],['Recibidos',x=>x.observed_count],['Objetivo',x=>x.objective],['Prueba',x=>x.condition]])+'<p class="note">'+esc(r.plan.note)+'</p>'+detailsJSON(r);
+  const batch=document.createElement('button');batch.type='button';batch.className='secondary';batch.textContent='Preparar diff GTM de todo el plan';
+  batch.onclick=()=>run(batch,async()=>{
+   const d=await api('/api/measurement/plan/gtm/diff',{client:cid,id:r.id,events:r.plan.events.map(x=>x.id)});
+   if(mine!==seq||cid!==current)return;
+   const box=document.createElement('section');box.className='approval-card';planOut.appendChild(box);
+   box.innerHTML='<h3>Diff GTM · '+esc(d.status)+'</h3><p>Workspace '+esc(d.workspace)+' · destino '+esc(d.destination)+'</p>'+rowsReadable(d.create,[['Entidad',x=>x.entity],['Nombre',x=>x.body.name],['Tipo',x=>x.body.type]])+
+    rowsReadable(d.reuse,[['Reutilizar',x=>x.name],['ID',x=>x.id]])+
+    (d.blockers||[]).map(x=>'<p class="warning">'+esc(x)+'</p>').join('')+(d.warnings||[]).map(x=>'<p class="note">'+esc(x)+'</p>').join('')+detailsJSON(d);
+   if(d.status==='DRAFT'){
+    box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="batch-review"> He revisado el diff exacto.</label><label class="row"><input type="checkbox" class="batch-signals"> He verificado las señales de la web y la ausencia de datos personales.</label><label class="row"><input type="checkbox" class="batch-consent"> He revisado el consentimiento y la ausencia de duplicidades.</label><label>Escribe '+esc(d.confirmation)+'<input class="batch-confirm" autocomplete="off"></label><button type="button" class="danger batch-create">Crear en workspace autorizado</button>');
+    const b=box.querySelector('.batch-create');
+    b.onclick=()=>run(b,async()=>{
+     const x=await api('/api/measurement/plan/gtm/create',{client:cid,id:r.id,events:d.events,fingerprint:d.fingerprint,confirm:box.querySelector('.batch-confirm').value,reviewed:box.querySelector('.batch-review').checked,signals_reviewed:box.querySelector('.batch-signals').checked,consent_reviewed:box.querySelector('.batch-consent').checked});
+     if(mine===seq&&cid===current){box.insertAdjacentHTML('beforeend','<p class="note">'+esc(x.status)+' · '+esc(x.note)+'</p>'+detailsJSON(x));b.disabled=true}
+    });
+   }
+  });planOut.appendChild(batch);
+  const compile=document.createElement('button');compile.type='button';compile.className='secondary';compile.textContent='Inspeccionar para compilación temporal';
+  compile.onclick=()=>run(compile,async()=>{
+   const d=await api('/api/measurement/plan/gtm/compile/inspect',{client:cid});if(mine!==seq||cid!==current)return;
+   const box=document.createElement('section');box.className='approval-card';planOut.appendChild(box);
+   box.innerHTML='<p class="note">'+esc(d.note)+'</p>'+detailsJSON(d);
+   if(!d.blocked){
+    box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="compile-review"> He revisado el workspace.</label><label>Escribe '+esc(d.confirmation)+'<input class="compile-confirm" autocomplete="off"></label><button type="button" class="secondary compile-send">Compilar sin publicar</button>');
+    const b=box.querySelector('.compile-send');b.onclick=()=>run(b,async()=>{const x=await api('/api/measurement/plan/gtm/compile',{client:cid,fingerprint:d.fingerprint,confirm:box.querySelector('.compile-confirm').value,reviewed:box.querySelector('.compile-review').checked});if(mine===seq&&cid===current)box.insertAdjacentHTML('beforeend',detailsJSON(x))});
+   }
+  });planOut.appendChild(compile);
   for(const event of r.plan.events.filter(x=>x.status==='PROPOSED')){
    const btn=document.createElement('button');btn.type='button';btn.className='secondary';btn.textContent='Preparar '+event.ga4_event+' en editor GTM';
    btn.onclick=()=>run(btn,async()=>{
@@ -694,7 +721,7 @@ async function measurementPage(){
  on('measure-plan-list',ev=>run(ev.currentTarget,refreshPlans));
  on('measure-infra-audit',ev=>run(ev.currentTarget,async()=>{const r=await api('/api/measurement/infrastructure/audit',{client:cid,days:30});if(mine===seq&&cid===current)planOut.innerHTML='<h3>Infraestructura · solo lectura</h3>'+detailsJSON(r)}));
  $('#measure-plan-form').onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{const events=[...planCatalog.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/api/measurement/plan',{client:cid,events,days:30});if(mine===seq&&cid===current){renderPlan(r);await refreshPlans()}})};
- await refreshPlans();
+ try{await refreshPlans()}catch(e){if(mine===seq&&cid===current)planOut.textContent='Planes no disponibles; puedes continuar usando el editor de medición.'}
  if(mine!==seq||cid!==current)return;
  let wsAuth={workspace_write:false,publish:false,test_workspace:''};
  try{wsAuth=await api('/api/measurement/workspace/authorization?client='+encodeURIComponent(cid))}catch(e){}

@@ -21,6 +21,7 @@ from altamira.measurement import measurement_ads_conversions as ads_conversions
 from altamira.measurement import measurement_inventory as mi
 from altamira.measurement import measurement_workspace as mw
 from altamira.measurement import measurement_plan as mp
+from altamira.measurement import measurement_provision as provision
 from altamira.seo import seo_intelligence as seo_intel
 from altamira.ads import sem_intelligence as sem
 from altamira.evidence import learning
@@ -777,6 +778,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:raise e.Problem('Periodo inválido.') from None
                 if not 1<=days<=90:raise e.Problem('Periodo fuera de rango (1-90 días).')
                 return self.send(ads_conversions.inventory(c,days))
+            if u.path=='/api/measurement/plan/runs':return self.send({'items':provision.runs(db,c)})
             if u.path=='/api/measurement/plans':return self.send({'catalog':mp.catalog(),'items':mp.list_plans(db,c)})
             if u.path=='/api/measurement/plan':return self.send(mp.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
@@ -935,6 +937,24 @@ class Handler(BaseHTTPRequestHandler):
                     fresh=e.client(c['id'])
                     result=mp.save(db,fresh,values,evidence)
                     audit(c['id'],'measurement.plan',result['id'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/gtm/diff':return self.send(provision.preview(db,c,body.get('id'),body.get('events')))
+            if path=='/api/measurement/plan/gtm/create':
+                with mutation_lock():
+                    control.require(db)
+                    fresh=e.client(c['id'])
+                    result=provision.apply(db,fresh,body.get('id'),body.get('events'),fingerprint=body.get('fingerprint'),
+                         confirm=body.get('confirm'),reviewed=body.get('reviewed'),
+                         signals_reviewed=body.get('signals_reviewed'),consent_reviewed=body.get('consent_reviewed'))
+                    audit(c['id'],'measurement.plan.gtm',result['id']+' '+result['status'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/gtm/compile/inspect':return self.send(provision.inspect_compile(c))
+            if path=='/api/measurement/plan/gtm/compile':
+                with mutation_lock():
+                    control.require(db)
+                    result=provision.quick_preview(db,e.client(c['id']),fingerprint=body.get('fingerprint'),
+                                      confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                    audit(c['id'],'measurement.plan.compile',result['status'])
                     return self.send(result)
             if path=='/api/measurement/plan/event':
                 spec=mp.event_spec(db,c,body.get('id'),body.get('event'))

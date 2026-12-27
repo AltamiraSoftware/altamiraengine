@@ -34,3 +34,16 @@ Siguiente incremento: diff GTM multientidad con comprobación de destino,
 conflictos y permisos, compilación temporal, integración del análisis orgánico
 y verificación de eventos. La creación de propiedades/contendores, despliegue web,
 publicación y pruebas de navegador reales quedan por comprobar.
+
+## Incremento 2: aprovisionamiento GTM
+
+- Diff tipado y aditivo de varias entidades (constante de destino, activadores de evento personalizado, etiquetas GA4 y etiqueta base opcional con pageview).
+- Se bloquea inventario incompleto, destino incorrecto, cambios en otros workspaces, conflictos de nombres y eventos existentes no equivalentes.
+- Relectura de cada entidad y del workspace completo; registro previo de ejecución y bloqueo de reintento incierto.
+- Autorización explícita de diff, señales, privacidad y consentimiento. Solo sandbox configurado; no se envían datos de formularios.
+- quick_preview separado (permiso de creación de versiones), sin cuerpo según API, verifica respuesta de compilación y sincronización. No certifica runtime.
+- El editor anterior permanece disponible. La publicación automatizada de versiones con nuevas variables sigue bloqueada por el control existente; no se amplían sus permisos en este incremento.
+
+Referencias: https://developers.google.com/tag-platform/tag-manager/api/v2/devguide ; https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces/quick_preview ; https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.workspaces.tags .
+
+Las pruebas son sintéticas. La compatibilidad real de los tipos y parámetros de GTM, la inicialización de la etiqueta base y el consentimiento requieren piloto en sandbox.
