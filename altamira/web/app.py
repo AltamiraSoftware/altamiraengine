@@ -41,6 +41,7 @@ from altamira.core import runtime_control as control
 from altamira.ai import ai_usage
 from altamira.ads import search_actions as sa
 from altamira.ads import policy
+from altamira.ads import draft_store
 from altamira.evidence import evidence_flow
 from altamira.evidence import evidence_policy
 from altamira.evidence.context_service import ContextService, sanitize
@@ -113,12 +114,10 @@ def audit(cid,action,detail):
     with closing(db()) as d,d:d.execute('INSERT INTO audit(client,action,detail,created) VALUES(?,?,?,?)',(cid,action,str(detail)[:2000],now()))
 def row(r):
     return {'id':r['id'],'client':r['client'],'plan':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
-def save_plan(c,p):
-    p=e.validate_plan(c,p); i=uuid.uuid4().hex
-    p={**p,'_context_customer':turns.customer(c)}
-    with closing(db()) as d,d:d.execute('INSERT INTO plans VALUES(?,?,?,?,?,NULL)',(i,c['id'],json.dumps(p,ensure_ascii=False),'DRAFT',now()))
-    audit(c['id'],'draft.create',i)
-    return get_plan(c,i)
+def save_plan(c,p,**choice):
+    i,outcome=draft_store.add(db,c,'plans',e.validate_plan(c,p),**choice)
+    if outcome!='SAME':audit(c['id'],'draft.create',i)
+    return {**get_plan(c,i),'outcome':outcome}
 def get_plan(c,i):
     with closing(db()) as d,d:r=d.execute('SELECT * FROM plans WHERE id=? AND client=?',(i,c['id'])).fetchone()
     if not r:raise e.Problem('Borrador no encontrado en este cliente.')
@@ -161,7 +160,12 @@ def update_settings(c,body):
 
 def work_row(r):
     return {'id':r['id'],'client':r['client'],'kind':r['kind'],'payload':json.loads(r['payload']),'status':r['status'],'created':r['created'],'result':json.loads(r['result']) if r['result'] else None}
+def save_changes(c,payload,**choice):
+    i,outcome=draft_store.add(db,c,'work',payload,**choice)
+    if outcome!='SAME':audit(c['id'],'optimization.draft',i)
+    return {**get_work(c,i),'outcome':outcome}
 def save_work(c,kind,payload,status='DRAFT'):
+    if kind=='optimization' and status=='DRAFT':return save_changes(c,payload)
     i=uuid.uuid4().hex
     payload={**payload,'_context_customer':turns.customer(c)}
     if kind=='diagnosis' and isinstance(payload.get('data'),dict) and 'term_performance' in payload['data']:
@@ -598,7 +602,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
         try:
             history=get_chat(c)
             if scheduled and apply_authorized:history=evidence_policy.isolate_history(db,c,history)
-            result=ai.chat(c,history,save_plan,lambda c,p:save_work(c,'optimization',p),lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,revise=None if scheduled else revise_proposal,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
+            result=ai.chat(c,history,save_plan,save_changes,lambda c,d:save_work(c,'diagnosis',d,'COMPLETE'),validate_draft=validate_from_chat,prepare_measurement=None if scheduled else stage_measurement,prepare_memory=lambda c,entry:stage_memory(c,entry,turn_id=turn_id),prepare_experiment=None if scheduled else stage_experiment,revise=None if scheduled else revise_proposal,context_service=ContextService(db,c),record_tool=lambda tool,status,out:turns.event(db,c,turn_id,tool,status,out))
             stage='execution'
             if turns.customer(e.client(c['id']))!=account:raise e.Problem('Cuenta cambiada durante el turno; ninguna ejecución autorizada.')
             # Classify live and recovered text sources at the backend, not
@@ -1022,7 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(result)
             if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30),db))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
-            if path=='/api/work/create':return self.send(save_work(c,'optimization',o.action_plan(c,body.get('plan'))))
+            if path=='/api/work/create':return self.send(save_changes(c,o.action_plan(c,body.get('plan')),separate=body.get('separate') is True))
             if path=='/api/work/validate':
                 with mutation_lock():
                     c=e.client(c['id']);return self.send(validate_saved(c,'work',get_work(c,body.get('id'))))
@@ -1038,7 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
                     if step=='cancel' and rec['status']=='VALIDATED' and (rec.get('result') or {}).get('exemption'):set_state(c,rec['id'],'DRAFT',{'message':'Exención cancelada; vuelve a validar el borrador.'})
                     audit(c['id'],'policy.exemption.'+step,rec['id']+' '+str((out['exemption'] or {}).get('id')))
                 return self.send(out)
-            if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan')))
+            if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan'),separate=body.get('separate') is True))
             if path=='/api/plans/validate':
                 with mutation_lock():
                     c=e.client(c['id']);return self.send(validate_saved(c,'plans',get_plan(c,body.get('id'))))

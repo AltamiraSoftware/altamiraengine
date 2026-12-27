@@ -1,9 +1,19 @@
-"""Do two local drafts mean the same thing? Wording, order and accents do not count."""
+"""Do two local drafts mean the same thing? Wording, order and accents do not count.
+
+SAME        nothing to decide: the draft already exists.
+EQUIVALENT  same demand and same strategy with small changes: the operator decides.
+VARIANT     same demand with another strategy (budget, area, landing, goal…): never merged.
+None        a different proposal.
+"""
 import re
 import unicodedata
 
 STOP = frozenset('a al con de del el en la las lo los para por un una y'.split())
-SIMILAR = 0.5
+OVERLAP = 0.5
+MONEY = 0.25          # Budget or bid changes above this ratio are another strategy.
+MATCHES = 0.3
+VERDICTS = ('SAME', 'EQUIVALENT', 'VARIANT')
+LABELS = {'SAME': 'idéntico', 'EQUIVALENT': 'equivalente', 'VARIANT': 'variante estratégica'}
 
 
 def _tokens(text):
@@ -26,6 +36,20 @@ def _parts(plan):
     return frozenset(_tokens(k['text']) for g in plan.get('groups', []) for k in g['keywords'])
 
 
+def _matches(plan):
+    return {(_tokens(k['text']), k['match']) for g in plan.get('groups', []) for k in g['keywords']}
+
+
+def _landings(plan):
+    return {str(g.get('landing') or plan.get('landing') or '').rstrip('/') for g in plan.get('groups', [])} or {str(plan.get('landing') or '').rstrip('/')}
+
+
+def _goal(plan):
+    """Meaning of the goal in Google Ads. Older drafts did not record it."""
+    goal = plan.get('conversion')
+    return (goal.get('level'), tuple(sorted(map(tuple, goal.get('pairs') or [])))) if isinstance(goal, dict) else None
+
+
 def _exact(plan):
     if 'actions' in plan:
         return sorted(repr(sorted((k, repr(v)) for k, v in a.items() if k not in ('reason', 'text') and v is not None)) for a in plan['actions'])
@@ -34,19 +58,54 @@ def _exact(plan):
                     sorted(map(str.casefold, g['headlines'])), sorted(map(str.casefold, g['descriptions']))) for g in plan.get('groups', [])))
 
 
+def _far(a, b):
+    one, two = _number(a), _number(b)
+    return one is not None and two is not None and max(one, two) > 0 and abs(one - two) / max(one, two) > MONEY
+
+
+def differences(a, b):
+    """Strategic differences between two campaign plans, in the operator's language."""
+    if 'actions' in a or 'actions' in b:
+        return []
+    out = []
+    for key, label in (('monthly_budget', 'presupuesto mensual'), ('max_cpc', 'CPC máximo')):
+        if _far(a.get(key), b.get(key)):
+            out.append(label + ' ' + str(a.get(key)) + ' € frente a ' + str(b.get(key)) + ' €')
+    if set(map(str, a.get('geo_ids', []))) != set(map(str, b.get('geo_ids', []))):
+        out.append('ubicaciones distintas')
+    if (a.get('channel') or 'SEARCH') != (b.get('channel') or 'SEARCH'):
+        out.append('canal distinto')
+    if (a.get('bidding') or 'MANUAL_CPC') != (b.get('bidding') or 'MANUAL_CPC'):
+        out.append('estrategia de puja distinta')
+    if not _landings(a) & _landings(b):
+        out.append('landings distintas')
+    if _goal(a) and _goal(b) and _goal(a) != _goal(b):
+        out.append('objetivo de conversión distinto')
+    one, two = _matches(a), _matches(b)
+    shared = _parts(a) & _parts(b)
+    moved = {t for t in shared if {m for x, m in one if x == t} != {m for x, m in two if x == t}}
+    if shared and len(moved) / len(shared) > MATCHES:
+        out.append('concordancias distintas en ' + str(len(moved)) + ' keywords comunes')
+    return out
+
+
+def overlap(a, b):
+    one, two = _parts(a), _parts(b)
+    return len(one & two) / len(one | two) if one and two else 0
+
+
 def compare(a, b):
-    """SAME, SIMILAR or None."""
     if ('actions' in a) != ('actions' in b):
         return None
-    one, two = _parts(a), _parts(b)
-    if not one or not two:
-        return None
-    if one == two and _exact(a) == _exact(b):
+    shared = overlap(a, b)
+    if shared == 1 and _exact(a) == _exact(b) and not (_goal(a) and _goal(b) and _goal(a) != _goal(b)):
         return 'SAME'
-    return 'SIMILAR' if len(one & two) / len(one | two) >= SIMILAR else None
+    if shared < OVERLAP:
+        return None
+    return 'VARIANT' if differences(a, b) else 'EQUIVALENT'
 
 
 def find(plan, rows):
     """(verdict, row) for the closest pending draft. `rows` are saved records with a payload."""
     found = [(compare(plan, r['payload']), r) for r in rows if r['status'] in ('DRAFT', 'VALIDATED')]
-    return next((x for x in found if x[0] == 'SAME'), None) or next((x for x in found if x[0]), (None, None))
+    return next((x for v in VERDICTS for x in found if x[0] == v), (None, None))
