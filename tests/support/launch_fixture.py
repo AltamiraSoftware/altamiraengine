@@ -4,13 +4,14 @@
 one paused Search campaign next to a Video campaign. Ads and the model are
 explicit fixtures: no credentials, client data or external request is involved.
 """
+import gc
 import json
 import os
 import re
 import shutil
 import sqlite3
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -147,7 +148,7 @@ class Launch:
                     patch.object(e, 'query', side_effect=self.ads.query), patch.object(e, 'request', side_effect=self._request)):
             self.stack.enter_context(ctx)
         self.execute = self.stack.enter_context(patch.object(o, 'execute', side_effect=AssertionError('No real mutation')))
-        with app.db() as d:
+        with closing(app.db()) as d, d:
             d.executescript(SCHEMA)
         self.c = self.clients[0]
         if research:
@@ -183,6 +184,7 @@ class Launch:
 
     def close(self):
         self.execute.assert_not_called()
+        gc.collect()  # Windows cannot delete a database that is still open.
         self.stack.close()
 
 

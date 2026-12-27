@@ -1,4 +1,5 @@
 """Phase 1 HTTP + real agent loop, with synthetic clients and no external I/O."""
+from contextlib import closing
 import http.client
 import json
 import os
@@ -37,7 +38,7 @@ class ContextHTTP(unittest.TestCase):
         self.stack=ExitStack()
         self.tmp=self.stack.enter_context(tempfile.TemporaryDirectory())
         self.stack.enter_context(patch.object(app,'DB',Path(self.tmp)/'fixture.sqlite3'))
-        with app.db() as d:d.executescript(SCHEMA)
+        with closing(app.db()) as d,d:d.executescript(SCHEMA)
         self.clients=[{'id':cid,'name':'Fixture '+cid,'sector':'Coaching','domain':'example.com',
                        'location':'Madrid','services':['Servicio de prueba'],'monthly_cap':100,'geo_ids':[]}
                       for cid in ('daniela','borja','diana')]
@@ -253,7 +254,7 @@ print(json.dumps({'context':ContextService(db,c).summary(),'history':turn_store.
     def legacy_record(self,ident='legacy',account=None,status='COMPLETE',kind='diagnosis'):
         payload=dict(self.diag) if kind=='diagnosis' else {'title':'Old proposal','actions':[]}
         if account:payload['data']={'campaign_config':[{'campaign':{'resourceName':'customers/'+account+'/campaigns/12'}}]}
-        with app.db() as d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,?)',
+        with closing(app.db()) as d,d:d.execute('INSERT INTO work_items VALUES(?,?,?,?,?,?,?)',
             (ident,'daniela',kind,json.dumps(payload),status,'2026-12-01',json.dumps({'old_result':'preserved'})))
         return payload
 
@@ -271,7 +272,7 @@ print(json.dumps({'context':ContextService(db,c).summary(),'history':turn_store.
         self.assertEqual(self.req('/api/context/attribute',body)[0],200)
         self.assertEqual(self.req('/api/context?client=daniela')[1]['latest_diagnosis']['id'],'legacy')
         self.assertEqual(self.req('/api/context/legacy?client=daniela')[1]['total'],0)
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             self.assertEqual(d.execute("SELECT count(*) FROM audit WHERE action='context.attribute'").fetchone()[0],1)
             self.assertIn('preserved',d.execute("SELECT result FROM work_items WHERE id='legacy'").fetchone()[0])
         with patch.dict(os.environ,{'DANIELA_ADS_CUSTOMER_ID':'4444444444'}):
@@ -300,7 +301,7 @@ print(json.dumps({'context':ContextService(db,c).summary(),'history':turn_store.
         with patch.object(e,'request',return_value=response()),patch.object(app,'auto_apply',return_value=outcome) as execute,patch.object(app,'add_chat',side_effect=persist):
             status,_=self.req('/api/chat',{'message':'Fixture execution then presentation error'})
         self.assertEqual(status,500);execute.assert_called_once()
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             turn=d.execute('SELECT id,status FROM chat_turns').fetchone()
         self.assertEqual(turn['status'],'ERROR')
         record=turns.get(app.db,self.clients[0],turn['id'])
@@ -334,7 +335,7 @@ print(json.dumps({'context':ContextService(db,c).summary(),'history':turn_store.
     def test_failed_provider_turn_is_marked_error(self):
         status,result=self.req('/api/chat',{'message':'Pregunta conceptual'})
         self.assertEqual(status,500)
-        with app.db() as d:
+        with closing(app.db()) as d,d:
             turn=d.execute('SELECT status FROM chat_turns').fetchone()
         self.assertEqual(turn['status'],'ERROR')
 

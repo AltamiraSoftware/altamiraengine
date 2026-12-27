@@ -14,6 +14,12 @@ from altamira.core import runtime_control as control
 
 _LOCK=threading.Lock()
 
+# Evidence that needs human review keeps its proposals out of delegated
+# execution (evidence_policy). Tell the model, so it does not lose the
+# delegation by consulting an unrelated source.
+DELEGATED_HINT=('El motor local puede ejecutar activaciones o cambios de puja ya delegados; tú solo guardas la propuesta, una acción por propuesta. '
+                'Consulta list_delegations y usa lecturas estructuradas de Ads y medición. Si consultas webs, documentos, estudios o propuestas antiguas, los cambios de este turno quedarán pendientes de aprobación manual.')
+
 def now():return datetime.now(timezone.utc)
 def iso(t=None):return (t or now()).isoformat()
 
@@ -112,6 +118,7 @@ def run_claim(db,claim,run_chat,monitor,followup=None):
             cro_status=result['monitor'].get('cro_monitor',{}).get('status')
             learning_ok=(learning_status is None or learning_status=='COMPLETE') and (cro_status is None or cro_status=='COMPLETE') and not result['monitor'].get('errors')
             if not learning_ok:msg+=' El nuevo análisis de oportunidades o de captación está incompleto; no ejecutar cambios delegados en esta revisión.'
+            elif claim['apply_authorized']:msg+=' '+DELEGATED_HINT
             def authorized(fresh):
                 setting=config(db,fresh)['schedule']
                 return bool(learning_ok and setting['enabled'] and not setting.get('provider_reauthorization_required') and claim.get('provider_binding')==_binding() and setting['apply_authorized'] and setting.get('updated')==claim['updated'] and turn_store.customer(fresh)==claim['customer'])

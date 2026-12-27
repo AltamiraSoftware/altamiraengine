@@ -1,3 +1,4 @@
+from contextlib import closing
 import os,unittest,sqlite3,tempfile,threading,http.client,json
 from unittest.mock import patch
 from pathlib import Path
@@ -8,7 +9,7 @@ class Workflow(unittest.TestCase):
  def setUp(self):
     self.tmp=tempfile.TemporaryDirectory()
     self.old_db=app.DB;app.DB=Path(self.tmp.name)/'test.sqlite'
-    with app.db() as d:
+    with closing(app.db()) as d,d:
       d.executescript('CREATE TABLE plans(id TEXT PRIMARY KEY,client TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);CREATE TABLE work_items(id TEXT PRIMARY KEY,client TEXT,kind TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);CREATE TABLE audit(id INTEGER PRIMARY KEY,client TEXT,action TEXT,detail TEXT,created TEXT);CREATE TABLE auto_grants(id TEXT PRIMARY KEY,client TEXT,customer TEXT,target TEXT,action TEXT,max_daily TEXT,expires TEXT,status TEXT,used TEXT);')
     self.server=app.ThreadingHTTPServer(('127.0.0.1',0),app.Handler);self.port=self.server.server_address[1]
     self.hosts=app.HOSTS;self.origins=app.ORIGINS;app.HOSTS={f'127.0.0.1:{self.port}'};app.ORIGINS={'http://'+next(iter(app.HOSTS))}
@@ -102,7 +103,7 @@ class Workflow(unittest.TestCase):
     i=app.save_work(c,'optimization',p)['id']
     with patch.object(o,'execute',return_value={}) as exe,patch.object(o,'verify',return_value={'all_verified':True}),patch.object(o,'inventory',return_value={}),patch.object(o,'autonomous_preflight',return_value={}),patch.object(o,'validate',return_value={'fingerprint':'abc','diff':[],'operations':[]}):
       self.assertEqual(app.auto_apply(c,[i]),[]);exe.assert_not_called()
-      with app.db() as d:d.execute('INSERT INTO auto_grants VALUES(?,?,?,?,?,?,?,?,NULL)',('g','borja','1234567890',target,'enable_campaign','3','2099-01-01','ACTIVE'))
+      with closing(app.db()) as d,d:d.execute('INSERT INTO auto_grants VALUES(?,?,?,?,?,?,?,?,NULL)',('g','borja','1234567890',target,'enable_campaign','3','2099-01-01','ACTIVE'))
       self.assertEqual(app.auto_apply(c,[i])[0]['status'],'VERIFIED')
       self.assertFalse(exe.call_args.kwargs['budget_consent'])
       j=app.save_work(c,'optimization',p)['id']

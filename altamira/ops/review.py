@@ -46,10 +46,13 @@ def main():
                     print(json.dumps({'client':c['id'],'learning':learning_result,'seo':seo_result,**({'cro':cro_result} if args.cro else {})},ensure_ascii=False))
                     continue
             if args.ai:
-                msg={'role':'user','content':f'Realiza revisión programada de {args.days} días con diagnose_account. Si los datos permiten justificar cambios, guarda un plan de optimización; si no, explica bloqueos. No apliques nada.'}
-                if args.cro:msg+=' Contrasta el análisis integrado guardado por servicio; distingue hechos e hipótesis.'
                 allow=bool(args.apply_authorized and learning_result and learning_result['status']=='COMPLETE' and (not args.cro or cro_result['status']=='COMPLETE'))
-                result=app.run_chat(c,msg['content'],apply_authorized=allow,scheduled=True)
+                msg=f'Realiza revisión programada de {args.days} días de las campañas de Google Ads con diagnose_account. Si los datos permiten justificar cambios, guarda propuestas de optimización; si no, explica bloqueos.'
+                # Never word an authorized run as read-only: run_chat honours
+                # that request and would block the delegated execution too.
+                msg+=' '+app.scheduler.DELEGATED_HINT if allow else ' No apliques nada.'
+                if args.cro:msg+=' Contrasta el análisis integrado guardado por servicio; distingue hechos e hipótesis.'
+                result=app.run_chat(c,msg,apply_authorized=allow,scheduled=True)
                 print(json.dumps({'client':c['id'],'plans':result['changes'],'diagnoses':result['audits'],'autonomous':result['autonomous'],'learning':learning_result,'seo':seo_result,**({'cro':cro_result} if args.cro else {})},ensure_ascii=False))
             else:
                 r=app.save_work(c,'diagnosis',o.diagnosis(c,args.days),'COMPLETE')

@@ -1,4 +1,5 @@
 """Regression suite for the autonomous sprint; no external calls or live writes."""
+from contextlib import closing
 import json
 import os
 import tempfile
@@ -65,7 +66,7 @@ class PrivacyAndRuntime(unittest.TestCase):
             for _ in range(25):api_runtime.reserve(Path(tmp),'gtm',clock=lambda:now[0],sleep=sleep)
             self.assertEqual(len(waits),1)
             self.assertGreaterEqual(waits[0],100)
-            self.assertEqual(len(json.loads((Path(tmp)/'data/api-quota.json').read_text())['gtm']),25)
+            self.assertEqual(len(json.loads((Path(tmp)/'data/api-quota.json').read_text(encoding='utf-8'))['gtm']),25)
 
     def test_ga4_key_event_pagination_and_gtm_redaction(self):
         client={'ga4_property':'123','gtm_account':'456','gtm_container':'789'}
@@ -156,12 +157,12 @@ class BackupTests(unittest.TestCase):
         except RuntimeError:self.skipTest('cryptography opcional no instalado')
         with tempfile.TemporaryDirectory() as tmp:
             src=Path(tmp)/'test.sqlite3';out=Path(tmp)/'test.enc'
-            with sqlite3.connect(src) as db:
+            with closing(sqlite3.connect(src)) as db,db:
                 db.execute('CREATE TABLE test(secret TEXT)')
                 db.execute("INSERT INTO test VALUES('fixture-secret-data')")
             backup.create(src,out,'fixture password 123')
             self.assertNotIn(b'fixture-secret-data',out.read_bytes())
             self.assertTrue(backup.verify(out,'fixture password 123'))
-            self.assertEqual(out.stat().st_mode & 0o777,0o600)
+            if os.name!='nt':self.assertEqual(out.stat().st_mode & 0o777,0o600)  # Windows no tiene modos POSIX
             with self.assertRaises(Exception):backup.verify(out,'wrong password 12345')
             with self.assertRaises(FileExistsError):backup.create(src,out,'fixture password 123')

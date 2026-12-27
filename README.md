@@ -16,6 +16,16 @@ python3 app.py
 
 Abre **http://127.0.0.1:8765**. El servicio está limitado deliberadamente a la interfaz loopback. Para pararlo, Ctrl+C. Reinicia tras editar .env. Si 8765 no está disponible, cambia PORT en .env.
 
+### Arrancar en Windows
+
+Instala Python 3.10 o posterior desde python.org y haz doble clic en `run.bat`, o ejecútalo desde PowerShell en la carpeta del proyecto:
+
+```powershell
+.\run.bat
+```
+
+La primera vez crea `.env` a partir de la plantilla y se detiene: rellena las credenciales y vuelve a ejecutarlo. Prepara un entorno propio en `.venv` e instala `tzdata`, que Windows necesita para las zonas horarias de las cuentas. En Windows no está disponible la extracción de texto de PDF (usa `pdftotext` y `prlimit`, solo Linux).
+
 ## 2. Credenciales
 
 Rellena la clave y el *slug* del modelo de OpenRouter (debe admitir function calling) y los OAuth de Google en .env. El proyecto propietario de las credenciales necesita acceso a Google Ads API de producción, además del alcance OAuth adwords y permiso en las cuentas. El ID de MCC únicamente si aplica. La API v26 es configurable; developer token legado opcional. Si el refresh token no tiene el alcance correcto, genera otro. No pegues secretos en el chat ni en el código.
@@ -36,7 +46,7 @@ En el panel, selecciona el cliente y abre Configuración:
 
 1. Google Ads → Cuenta y moneda: verifica identidad y moneda de la cuenta.
 2. Google Ads → Rendimiento: consulta 7, 30 o 90 días. También keywords, términos, conversiones e inventario.
-3. Asistente IA: pide un análisis o una propuesta. Ejemplo: «Analiza mis campañas de 30 días; consulta métricas y prioriza optimizaciones».
+3. Asistente: pide un análisis o una propuesta. Ejemplo: «Analiza mis campañas de 30 días; consulta métricas y prioriza optimizaciones».
 4. Para generar una campaña: «Prepara una campaña Search pausada para fisioterapia a domicilio con 100 EUR mensuales, usando mi estudio local y mis geo IDs».
 5. En Borradores, revisa toda la configuración. Puedes crear manualmente un JSON con el botón Nuevo borrador.
 6. Pulsa Validar con Google: se envía validateOnly=true. No ejecuta mutaciones. Puede fallar por permisos, requisitos del API o validaciones.
@@ -56,7 +66,9 @@ keyword,volume,cpc,kd,intent,landing
 fisioterapia a domicilio madrid, , , ,transaccional,https://www.fisioestarellas.es/rehabilitacion-a-domicilio-madrid
 ```
 
-La fila anterior es ilustrativa, sin métricas inventadas. El asistente puede leer hasta las primeras 150 filas a través de read_research. No incluye una sincronización directa con Semrush ni Keyword Planner. No almacenes datos personales en los CSV.
+La fila anterior es ilustrativa, sin métricas inventadas. El asistente puede leer hasta las primeras 150 filas a través de read_research. No incluye una sincronización directa con Semrush: exporta el CSV desde Semrush e impórtalo. No almacenes datos personales en los CSV.
+
+**Contrastar con Google Ads** (Investigación, o pidiéndolo en el chat) cruza ese estudio con la cuenta real: oportunidades sin comprar, gasto sin conversiones, CPC frente al estudio, palabras activas que el estudio descarta, negativas que bloquean y gasto fuera del estudio. Es solo lectura. Las búsquedas reales de los usuarios se muestran en el panel y no se envían a la IA.
 
 ## 6. Arquitectura y pruebas
 
@@ -120,7 +132,7 @@ No se ha hecho ninguna llamada con credenciales reales, ni se ha publicado una c
 - **Configuración / Perfil estratégico:** objetivo comercial, CPA objetivo (no inventar), días de conversión tardía, mínimo de clics, verificación manual de medición, landings reales, GA4 y Search Console. El contexto inicial para cada cliente es histórico y debe confirmarse.
 - **Diagnóstico:** compara dos periodos de igual duración excluyendo desfase configurable; recoge campañas, presupuesto, grupos, keywords, anuncios, redes, ubicaciones, objetivos, recursos, dispositivos y términos. Errores individuales visibles: no interpreta un fallo como cero.
 - **Investigación:** importa CSV de Semrush normalizado, consulta Keyword Planner (si el nivel lo permite), GA4/GSC y auditoría HTML. No transmite crudos de términos a OpenRouter; el usuario puede seleccionar negativas exactas localmente.
-- **Asistente IA:** conversación persistente SQLite y herramientas limitadas. Lee fuentes y datos, propone planes de optimización; ninguna mutación se ejecuta en el bucle IA. Los lotes se encuentran en Optimización; las nuevas campañas en Borradores.
+- **Asistente:** conversación persistente SQLite y herramientas limitadas. Lee fuentes y datos, propone planes de optimización; ninguna mutación se ejecuta en el bucle IA. Los lotes se encuentran en Optimización; las nuevas campañas en Borradores.
 - **Optimización:** cada acción tiene justificación y periodo de evaluación. Valida con Google (validateOnly), muestra diferencias, confirma título exacto para aplicar y consulta el estado posterior. El inventario se vuelve a leer antes de aplicar; si cambió el fingerprint, se bloquea. Si un resultado de red es incierto, queda REVIEW_REQUIRED: revisar cuenta, no reintentar a ciegas.
 - **Historial:** operaciones locales registradas.
 

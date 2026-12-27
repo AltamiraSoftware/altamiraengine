@@ -1,4 +1,5 @@
 """No external calls. Synthetic native responses, aggregate sources and restore."""
+from contextlib import closing
 import base64,json,os,tempfile,sqlite3,unittest,io,zipfile
 from datetime import datetime,timezone
 from pathlib import Path
@@ -107,12 +108,12 @@ class BackupTest(unittest.TestCase):
         except RuntimeError:self.skipTest('cryptography no disponible')
         with tempfile.TemporaryDirectory() as tmp:
             src=Path(tmp)/'source.db';enc=Path(tmp)/'snapshot.enc';dest=Path(tmp)/'restore.db'
-            with sqlite3.connect(src) as d:d.execute('CREATE TABLE state(val)');d.execute('INSERT INTO state VALUES(42)')
+            with closing(sqlite3.connect(src)) as d,d:d.execute('CREATE TABLE state(val)');d.execute('INSERT INTO state VALUES(42)')
             password='test phrase for backup'
             backup.create(src,enc,password);self.assertTrue(backup.verify(enc,password))
             backup.restore(enc,dest,password)
-            with sqlite3.connect(dest) as d:self.assertEqual(d.execute('SELECT val FROM state').fetchone()[0],42)
-            self.assertEqual(dest.stat().st_mode & 0o777,0o600)
+            with closing(sqlite3.connect(dest)) as d,d:self.assertEqual(d.execute('SELECT val FROM state').fetchone()[0],42)
+            if os.name!='nt':self.assertEqual(dest.stat().st_mode & 0o777,0o600)  # Windows no tiene modos POSIX
             with self.assertRaises(FileExistsError):backup.restore(enc,dest,password)
             with self.assertRaises(Exception):backup.restore(enc,Path(tmp)/'wrong.db','wrong phrase for backup')
             enc.write_bytes(enc.read_bytes()[:-1]+bytes([enc.read_bytes()[-1]^1]))

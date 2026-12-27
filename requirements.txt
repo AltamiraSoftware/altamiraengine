@@ -1,0 +1,2 @@
+# Solo Windows: Python no trae la base de zonas horarias (Europe/Madrid).
+tzdata; sys_platform == 'win32'
