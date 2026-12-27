@@ -10,6 +10,11 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 _permit=ContextVar('remote_write_permit',default=None)
+# Every switch that can let a remote write leave this machine. Recovery turns
+# all of them off and preflight reports all of them; add new ones only here.
+WRITE_FLAGS=('ALLOW_ADS_WRITE','ALLOW_ADS_CONVERSION_WRITE','ALLOW_MEASUREMENT_WRITE',
+             'ALLOW_GTM_WORKSPACE_WRITE','ALLOW_GTM_CREATE_VERSION','ALLOW_GTM_PUBLISH')
+GOOGLE_WRITE_HOSTS=('googleads.googleapis.com','analyticsadmin.googleapis.com','tagmanager.googleapis.com')
 
 def _problem(message):
     from altamira.core.engine import Problem
@@ -84,11 +89,20 @@ def scoped(db,*,write=False):
         return wrapper
     return decorate
 
+def _removes(value):
+    """Removal, as an operation or as a target status, at any depth of an Ads request."""
+    if isinstance(value,dict):return any(k=='remove' or (k=='status' and v=='REMOVED') or _removes(v) for k,v in value.items())
+    return isinstance(value,(list,tuple)) and any(_removes(v) for v in value)
+
 def require_transport(url,data,method):
     """Called after quota wait and immediately before the HTTP request."""
     u=urlsplit(url)
     verb=(method or ('POST' if data is not None else 'GET')).upper()
     if verb=='GET':return
+    # No permit, approval or validateOnly makes a removal acceptable.
+    if u.hostname in GOOGLE_WRITE_HOSTS and (verb=='DELETE' or u.path.endswith((':archive',':delete')) or (
+            u.path.endswith(':mutate') and _removes(data))):
+        raise _problem('Eliminación remota prohibida: el motor solo pausa o desactiva recursos.')
     if u.hostname=='googleads.googleapis.com':
         if u.path.endswith((':searchStream',':search',':generateKeywordIdeas')):return
         if u.path.endswith(':mutate') and isinstance(data,dict) and data.get('validateOnly') is True:return

@@ -10,4 +10,5 @@ git ls-files -z --cached | tar --no-recursion --null -T - -cf - | tar -xf - -C "
 cd "$tmp/repo"
 env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 python3 -m unittest discover -s tests -t . -q
 env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 node --check static/app.js
+env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 node --check static/research.js
 env -i PATH="$PATH" HOME="$tmp/home" LANG=C.UTF-8 node --test tests/web/presentation.test.js

@@ -13,7 +13,7 @@ GROUPS={
     'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes','measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace'}),
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
     'landing':frozenset({'browse_landing','check_landing','audit_landing','capture_cro_scan','list_cro_scans','get_cro_scan'}),
-    'research':frozenset({'read_research','search_research','compare_research_ads','keyword_planner'}),
+    'research':frozenset({'read_research','search_research','list_research_archive','search_research_archive','get_research_section','compare_research_ads','keyword_planner'}),
     'memory':frozenset({'list_client_documents','get_client_document','list_strategic_memory','get_strategic_memory','prepare_strategic_memory'}),
     'learning':frozenset({'list_learning_evidence','get_learning_evidence','list_experiments','get_experiment','prepare_experiment','list_official_knowledge','get_official_knowledge','list_review_runs'}),
     'business':frozenset({'list_business_days','list_business_comparisons','get_business_comparison'}),
@@ -24,7 +24,7 @@ PATTERNS={
     'measurement':r'\b(?:medicion|analytics|ga4|gtm|tag manager|conversion\w*|eventos? clave|eventos? de exito|etiqueta\w*|consent mode|atribucion|tracking|form_submit|debugview|medicion mejorada|retencion|google signals|dimension\w* personalizada\w*|workspace de prueba)\b',
     'seo':r'\b(?:seo|gsc|search console|organico\w*|canibaliza\w*|indexa\w*|indexad\w*|posicion\w*|sitemap|canonical)\b',
     'landing':r'\b(?:cro|landing\w*|paginas? de destino|cta|html|navega\w*|web|captacion por servicio|captacion integrada)\b',
-    'research':r'\b(?:investigacion\w*|estudio\w*|csv|semrush|ahrefs|keyword planner|planificador|ideas de palabras clave|volumen de busqueda)\b',
+    'research':r'\b(?:investigacion\w*|json maestro|maestro de|competidor\w*|competencia organica|serps?|fases? de(?:l| la) (?:estudio|investigacion)|estudio\w*|csv|semrush|ahrefs|keyword planner|planificador|ideas de palabras clave|volumen de busqueda)\b',
     'memory':r'\b(?:memoria|recuerda\w*|recordar|briefing|documento\w*|adjunto\w*|decision\w*|hipotesis)\b',
     'learning':r'\b(?:experimento\w*|aprendizaje\w*|prueba a/b|test a/b|seguimiento|revision\w* programada\w*|documentacion oficial|fuentes oficiales)\b',
     'business':r'\b(?:cohorte\w*|resultados comerciales|solicitudes confirmadas|leads? cualificados?|citas reales|clientes nuevos|embudo\w*)\b',
@@ -80,7 +80,7 @@ class Router:
         hidden=self.hidden(eligible) if can_expand else []
         if hidden:
             from altamira.core.engine import tool
-            descriptions={'ads':'Google Ads e inventario','campaigns':'borradores Ads y validación','measurement':'GA4/GTM/conversiones','seo':'Search Console e indexación','landing':'CRO y análisis web','research':'CSV y Keyword Planner','memory':'documentos y memoria','learning':'experimentos y aprendizaje','business':'cohortes y resultados comerciales'}
+            descriptions={'ads':'Google Ads e inventario','campaigns':'borradores Ads y validación','measurement':'GA4/GTM/conversiones','seo':'Search Console e indexación','landing':'CRO y análisis web','research':'estudios archivados, CSV y Keyword Planner','memory':'documentos y memoria','learning':'experimentos y aprendizaje','business':'cohortes y resultados comerciales'}
             offered.append(tool('expand_tools','Solicita grupos adicionales si falta evidencia para responder. No consulta Google ni concede permisos. Disponibles: '+', '.join(g+' ('+descriptions[g]+')' for g in hidden)+'. Los nuevos esquemas llegan en la próxima ronda.',
                                 {'groups':{'type':'array','items':{'type':'string','enum':hidden},'minItems':1,'maxItems':3,'uniqueItems':True}},['groups']))
         return offered,hidden

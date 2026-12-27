@@ -58,6 +58,11 @@ def study(c):
     if not out:raise e.Problem('El estudio no tiene una columna de palabras clave reconocible.')
     return out
 
+def dataset(c,db=None):
+    """Archived version behind the compared rows."""
+    from altamira.evidence import active_study,research_archive
+    return research_archive.dataset(db,c) if db else active_study.read(c)
+
 def _add(total,row):
     m=row.get('metrics',{})
     for key,field,scale in (('impressions','impressions',1),('clicks','clicks',1),('cost','costMicros',1e6),('conversions','conversions',1)):
@@ -68,7 +73,7 @@ def _tidy(m):
     return {'impressions':int(m['impressions']),'clicks':int(m['clicks']),'cost':round(m['cost'],2),'conversions':round(m['conversions'],2),
             'cpc':round(m['cost']/m['clicks'],2) if m['clicks'] else None,'cpa':round(m['cost']/m['conversions'],2) if m['conversions'] else None}
 
-def compare(c,days=30):
+def compare(c,days=30,db=None):
     if type(days)!=int or not 7<=days<=90:raise e.Problem('Días entre 7 y 90.')
     rows=study(c);errors={};partial=[]
     def read(kind,cap,required=False):
@@ -152,7 +157,7 @@ def compare(c,days=30):
         if text:_add(seen.setdefault(kg.accentless(text),{}),r)
     lists['converting_terms_not_bought']=sorted(({'term':k,'in_study':k in rows,**_tidy(v)} for k,v in seen.items() if v['conversions'] and k not in bought),key=lambda m:-m['conversions'])
     study_currency=sorted({s['study_cpc_currency'] for s in rows.values() if s['study_cpc_currency']})
-    return {'days':days,'currency':currency,'study_currency':study_currency,
+    return {'days':days,'dataset':dataset(c,db),'currency':currency,'study_currency':study_currency,
             'counts':{'study':len(rows),'bought':len(matched),'active':len(active),'ads_keywords':len(positives),**{k:len(v) for k,v in lists.items()}},
             'errors':errors,'partial_sources':partial,'complete':not errors and not partial,
             'opportunity_channels':{k:sum(s['recommended_channel']==k for s in opportunities) for k in ('ADS','SEO+ADS','UNKNOWN')},
@@ -172,13 +177,14 @@ def available(c):
 
 def brief(result):
     """Counts and a few examples for a wider audit. No raw user searches."""
-    return {'days':result['days'],'currency':result['currency'],'complete':result['complete'],
+    return {'days':result['days'],'dataset':result['dataset'],'currency':result['currency'],'complete':result['complete'],
             'counts':{k:v for k,v in result['counts'].items() if k!='converting_terms_not_bought'},
             'examples':{k:[{f:row[f] for f in ('keyword','volume','cost','conversions','cpc','study_cpc') if row.get(f) is not None} for row in result[k][:5]]
                         for k in LABELS if result[k]}}
 
 def report(b):
-    n=b['counts'];out=[f"{n['study']} palabras en el estudio; {n['bought']} también en Google Ads ({n['active']} activas)."+('' if b['complete'] else ' Comparación parcial: faltan fuentes.')]
+    from altamira.evidence import active_study
+    n=b['counts'];out=['Estudio usado: '+active_study.label(b['dataset']),f"{n['study']} palabras en el estudio; {n['bought']} también en Google Ads ({n['active']} activas)."+('' if b['complete'] else ' Comparación parcial: faltan fuentes.')]
     for key,label in LABELS.items():
         if n.get(key):out.append(f"• {label}: {n[key]} ("+', '.join(x['keyword'] for x in b['examples'][key])+(', …' if n[key]>len(b['examples'][key]) else '')+').')
     return out

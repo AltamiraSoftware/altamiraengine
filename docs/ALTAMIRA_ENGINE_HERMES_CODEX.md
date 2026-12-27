@@ -69,7 +69,7 @@ flowchart TD
 altamiraengine/
 ├── .env.example             # Contrato de variables; sin secretos
 ├── .gitignore               # Excluye secretos y estado local
-├── README.md                # Instalación y evolución histórica v1–v3.3
+├── README.md                # Entrada; instalación e historia en docs/OPERATIONS.md
 ├── playbook.md              # Guía SEM/SEO incluida en el prompt del modelo
 ├── clients.json             # Configuración base de los tres clientes
 ├── app.py                   # HTTP, persistencia, permisos, flujos de validación/aplicación
