@@ -181,6 +181,44 @@
       +(context?'<p class="muted">'+esc(context)+'</p>':'')
       +'<p'+(validation?' data-validation-message':'')+'>'+esc(message == null ? 'No se ha recibido un detalle adicional.' : message)+'</p></div>';
   }
+  function measurementInventory(data) {
+    const d = object(data) ? data : {}, gtm = object(d.gtm) ? d.gtm : {}, ga4 = object(d.ga4) ? d.ga4 : {}, ads = object(d.ads) ? d.ads : {};
+    const stateNames = {comprobado:'Comprobado', pendiente:'Pendiente', conflicto:'En conflicto'};
+    const entities = (snapshot) => {
+      if (!object(snapshot)) return '<p class="warning">Sin datos de contenedor.</p>';
+      let out = '';
+      if (list(snapshot.tags).length) out += '<h5>Etiquetas</h5>'+table(['Nombre','Tipo','Estado','Activadores','Destino GA4','Variables'],list(snapshot.tags).map(t => [esc(t.name),esc(t.type_label||t.type),t.paused?'En pausa':'Activa',esc(list(t.firingTriggerId).join(', ')),esc(t.measurement_id||'—'),esc(list(t.referenced_variables).join(', '))]));
+      if (list(snapshot.triggers).length) out += '<h5>Activadores</h5>'+table(['Nombre','Tipo','Evento'],list(snapshot.triggers).map(t => [esc(t.name),esc(t.type_label||t.type),esc(t.event_name||'—')]));
+      if (list(snapshot.variables).length) out += '<h5>Variables</h5>'+table(['Nombre','Tipo'],list(snapshot.variables).map(v => [esc(v.name),esc(v.type_label||v.type)]));
+      if (snapshot.truncated) out += '<p class="muted">Lista parcial: se alcanzó el límite de lectura.</p>';
+      return out || '<p class="muted">Sin etiquetas, activadores ni variables.</p>';
+    };
+    let html = '<article class="diagnosis measurement-inventory"><h3>Inventario de medición · solo lectura</h3>';
+    html += '<p class="muted">Generado: '+esc(d.generated_at ?? '—')+' · Periodo: '+esc(d.period_days ?? '—')+' días · No requiere proveedor de IA.</p>';
+    const pub = object(gtm.published) ? gtm.published : null;
+    html += section('GTM · versión publicada y workspaces',
+      '<p>Cuenta: '+esc(gtm.account || '—')+' · Contenedor: '+esc(gtm.container || '—')+'</p>'+
+      (pub ? '<p><strong>Publicado</strong> · versión '+esc(pub.version)+' · '+esc(pub.name)+' · etiquetas '+esc(pub.counts?.tags)+' · activadores '+esc(pub.counts?.triggers)+' · variables '+esc(pub.counts?.variables)+'</p>'+entities(pub)
+           : '<p class="warning">'+esc(gtm.errors?.published || gtm.errors?.config || 'Sin versión publicada legible.')+'</p>')+
+      list(object(gtm.workspaces) ? gtm.workspaces.rows : []).map(w => '<details class="advanced"><summary>Workspace '+esc(w.name||w.workspace_id)+' (sin publicar)</summary>'+(w.error ? '<p class="warning">'+esc(w.error)+'</p>' : entities(w))+'</details>').join('')+
+      (object(gtm.workspaces) && gtm.workspaces.truncated ? '<p class="muted">Lista de workspaces parcial.</p>' : '')+
+      '<p class="muted">Publicado, en workspace y borrador local son estados distintos. No se vuelca código personalizado ni valores de parámetros.</p>');
+    const observed = object(ga4.observed) ? ga4.observed : {};
+    const obsStatus = {rows:'Eventos observados', zero:'Eventos con recuento cero', no_rows:'Sin filas en el periodo', error:'Fallo de consulta'}[observed.status] || 'No disponible';
+    html += section('GA4 · eventos observados, eventos clave y Ads',
+      '<p>Propiedad: '+esc(ga4.property || '—')+' · Lectura: '+esc(observed.read_at ?? '—')+'</p>'+
+      '<p class="muted">Observado: '+esc(obsStatus)+(observed.status==='error'&&observed.detail?' · '+esc(observed.detail):'')+'. Cero, ausencia de filas y fallo de consulta no son lo mismo.</p>'+
+      (list(observed.rows).length ? table(['Evento','Eventos','Eventos clave'],list(observed.rows).map(e => [esc(e.event),esc(e.eventCount),esc(e.keyEvents)])) : '')+
+      (list(object(ga4.key_events) ? ga4.key_events.rows : []).length ? '<h5>Eventos clave registrados (Admin API)</h5>'+table(['Evento','Recuento'],list(ga4.key_events.rows).map(e => [esc(e.eventName),esc(e.countingMethod)])) : '<p class="muted">Sin eventos clave legibles.</p>'));
+    html += section('Acciones de conversión Ads', list(ads.rows).length ? table(['Acción','Recurso','Categoría','Estado','Primaria'],list(ads.rows).map(a => [esc(a.name),esc(a.resourceName),esc(a.category),esc(a.status),a.primaryForGoal?'Sí':'No'])) : '<p class="muted">'+esc(ads.detail || 'Sin acciones legibles.')+'</p>');
+    const chain = object(d.diagnostic_chain) ? d.diagnostic_chain : {};
+    html += section('Cadena señal → activador → etiqueta → destino → observado → clave → Ads',
+      (list(chain.steps).length ? '<ol class="measurement-chain">'+list(chain.steps).map(s => '<li><strong>'+esc(s.name)+'</strong> <span class="chip">'+esc(stateNames[s.state]||s.state)+'</span><br><span class="muted">'+esc(s.detail)+'</span></li>').join('')+'</ol>' : '<p class="muted">Sin cadena disponible.</p>')+
+      '<p class="muted">'+esc(chain.note || 'El inventario por sí solo no certifica el recorrido.')+'</p>');
+    if (list(d.local_drafts).length) html += section('Borradores locales (sin escribir en Google)', table(['Tipo','Valor','Estado'],list(d.local_drafts).map(x => [esc(x.kind),esc(x.value),esc(x.status)])));
+    html += '<p class="note">'+esc(d.note ?? '')+'</p>'+advanced(d);
+    return html+'</article>';
+  }
   // Safe, intentionally limited Markdown for model answers. Never interpret HTML,
   // links, images, JS or remote embeds; only generate fixed structural tags.
   function chatText(text) {
@@ -235,5 +273,5 @@
     function invalidate(keys) { for(const k of keys)versions.set(k,version(k)+1); }
     return Object.freeze({show,invalidate});
   }
-  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText,lazyPanels,showProposalFailure});
+  return Object.freeze({proposal,diagnosis,rows,trace,error,chatText,lazyPanels,measurementInventory,showProposalFailure});
 });

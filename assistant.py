@@ -16,7 +16,10 @@ import measurement_reporting as measurement_report
 import proposal_arguments as proposal_args
 import optimization as o
 import measurement as measurement_api
+import measurement_ads_conversions as ads_conversions
 import measurement_changes as mc
+import measurement_ga4_audit as ga4_audit
+import measurement_workspace as mw
 import seo_intelligence as seo_intel
 import sem_intelligence as sem
 from context_service import TOOLS as CONTEXT_TOOLS, sanitize, outbound_messages
@@ -70,7 +73,10 @@ TOOLS=e.TOOLS+[
  e.tool('sem_monitor','Gasto mensual, ritmo, anomalías y comparación de rendimiento; no ejecuta cambios.',{'days':{'type':'integer','minimum':7,'maximum':90}},['days']),
  e.tool('gtm_versions','Enumera versiones existentes del contenedor autorizado, sin parámetros ni código.',{},[]),
  e.tool('gtm_workspaces','Enumera espacios de trabajo GTM, sin crear ni eliminar.',{},[]),
- e.tool('prepare_measurement','Prepara una propuesta local para marcar evento de éxito observado o publicar versión GTM existente. Solo operador tras revisar diff exacto y Preview puede aprobar; nunca autoejecución.',{'kind':{'type':'string','enum':['ga4_key_event','gtm_publish']},'value':{'type':'string'}},['kind','value']),
+ e.tool('prepare_measurement','Prepara un cambio de medición local: marcar evento de éxito como clave, crear una dimensión personalizada de la lista permitida (EVENT:<nombre>), vincular la cuenta de Ads sin personalización publicitaria (id de la cuenta) o habilitar/marcar como principal una conversión de origen GA4 en Ads (<id> o <evento>). Nunca ejecuta: el operador revisa el diff exacto y aprueba en Medición.',{'kind':{'type':'string','enum':['ga4_key_event','ga4_custom_dimension','ga4_ads_link','ads_ga4_conversion','gtm_publish']},'value':{'type':'string'}},['kind','value']),
+ e.tool('measurement_ga4_audit','Audita GA4 en solo lectura: flujos de datos, medición mejorada (form_submit), eventos clave, dimensiones personalizadas, retención, Google Signals y vínculo con Ads. Devuelve hallazgos con evidencia y lo que queda no comprobado; nunca escribe.',{'days':{'type':'integer','minimum':1,'maximum':180},'lead_event':{'type':'string'}},[]),
+ e.tool('read_ads_conversions','Lee las conversiones de origen GA4 en la cuenta de Ads: evento, estado, si es principal y conversiones atribuidas. Solo lectura; no cambia objetivos ni conversiones.',{'days':{'type':'integer','minimum':7,'maximum':90}},['days']),
+ e.tool('prepare_gtm_workspace','Prepara un borrador local de etiqueta de evento GA4 disparada por una señal de éxito, en el workspace de prueba autorizado del cliente. No escribe en Google: la creación y la versión se aprueban en la interfaz de Medición con confirmación exacta.',{'workspace_id':{'type':'string'},'tag_name':{'type':'string'},'signal_event':{'type':'string'},'ga4_event_name':{'type':'string'},'trigger_name':{'type':'string'}},['workspace_id','tag_name','signal_event','ga4_event_name']),
  e.tool('read_gsc','Consulta datos agregados por página de Search Console si está configurada.',{'days':{'type':'integer','minimum':1,'maximum':90}},['days']),
  e.tool('validate_draft','Valida en Google Ads un borrador creado en esta petición sin mutar recursos. Devuelve errores de política/campo y el diff.',{'id':{'type':'string'},'kind':{'type':'string','enum':['work','plans']}},['id','kind']),
  e.tool('prepare_experiment','Prepara un protocolo de experimento local para revisión humana. No protege ni cambia campañas hasta confirmación local; no crea experimento remoto.',{'protocol':{'type':'object','properties':{**{k:{'type':'string'} for k in ('title','hypothesis','variable','control_campaign','start','end')},'metric':{'type':'string','enum':['CPA','CONVERSIONS']},**{k:{'type':'number'} for k in ('goal','spend_alert')},**{k:{'type':'integer'} for k in ('min_clicks','min_conversions','split','lag_days')}},'required':['title','hypothesis','variable','control_campaign','start','end','metric','goal','spend_alert','min_clicks','min_conversions','split','lag_days'],'additionalProperties':False}},['protocol']),
@@ -451,7 +457,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
     for round_no in range(MAX_ROUNDS):
         try:
             proposal_only=read_count>=MAX_READS or round_no==MAX_ROUNDS-1
-            eligible={t['function']['name'] for t in available if not proposal_only or t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft','prepare_measurement','prepare_strategic_memory','prepare_experiment') or t['function']['name'] in context_names or (t['function']['name']=='read_detail' and detail_cache)}
+            eligible={t['function']['name'] for t in available if not proposal_only or t['function']['name'] in ('propose_changes','prepare_campaign','validate_draft','prepare_measurement','prepare_gtm_workspace','prepare_strategic_memory','prepare_experiment') or t['function']['name'] in context_names or (t['function']['name']=='read_detail' and detail_cache)}
             allowed_tools,hidden=router.offer(eligible,can_expand=round_no<MAX_ROUNDS-1 and count<MAX_TOOL_CALLS-1)
             result=ask({'tools':allowed_tools,'tool_choice':'auto'} if allowed_tools else {})
             choice=result['choices'][0];msg=choice['message'];finish=choice.get('finish_reason','')
@@ -507,7 +513,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
             try:
                 a=json.loads(call['function']['arguments'])
                 ident=name+':'+json.dumps(a,sort_keys=True,ensure_ascii=False)
-                is_write=name in ('prepare_campaign','propose_changes','prepare_measurement','prepare_strategic_memory','prepare_experiment')
+                is_write=name in ('prepare_campaign','propose_changes','prepare_measurement','prepare_gtm_workspace','prepare_strategic_memory','prepare_experiment')
                 if not isinstance(a,dict):raise e.Problem('Argumentos de herramienta inválidos.')
                 if name=='expand_tools':
                     out=router.expand(a,hidden,eligible)
@@ -618,6 +624,23 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                     if not prepare_memory or len(memory_changes)>=2:raise e.Problem('Máximo de dos propuestas de memoria por turno.')
                     r=prepare_memory(c,a['entry']);memory_changes.append(r['id'])
                     out={'id':r['id'],'kind':'memory','status':'DRAFT','title':r['title'],'version':r['version']}
+                elif name=='measurement_ga4_audit':
+                    if set(a)-{'days','lead_event'}:raise e.Problem('Argumentos de auditoría GA4 inválidos.')
+                    lead=str(a.get('lead_event') or 'form_submit').strip()
+                    if not re.fullmatch(r'[a-z][a-z0-9_]{1,40}',lead):raise e.Problem('Nombre de evento inválido.')
+                    out=ga4_audit.audit(c,int(a.get('days',30)),lead_event=lead)
+                elif name=='read_ads_conversions':
+                    if set(a)-{'days'}:raise e.Problem('Argumentos de conversiones Ads inválidos.')
+                    out=ads_conversions.inventory(c,int(a.get('days',30)))
+                elif name=='prepare_gtm_workspace':
+                    if set(a)-{'workspace_id','tag_name','signal_event','ga4_event_name','trigger_name'}:
+                        raise e.Problem('Argumentos de borrador GTM inválidos.')
+                    spec={k:a[k] for k in ('workspace_id','tag_name','signal_event','ga4_event_name','trigger_name') if k in a}
+                    draft=mw.draft(c,spec)
+                    # The fingerprint and the exact confirmation stay in the panel:
+                    # the model neither approves nor executes this.
+                    out={k:v for k,v in draft.items() if k not in ('fingerprint','confirmation')}
+                    out['approval']='El operador debe crearlo en Medición tras revisar el diff exacto; no se ha escrito nada.'
                 elif name=='prepare_measurement':
                     if not prepare_measurement:raise e.Problem('Propuestas de medición no disponibles en este turno.')
                     r=prepare_measurement(c,a['kind'],a['value'])
@@ -639,7 +662,7 @@ Responde directamente las preguntas conceptuales sin herramientas. Para analizar
                 trace.append({'tool':name,'status':'ok'})
             except (e.Problem,ValueError,TypeError,KeyError,OSError,AttributeError) as ex:
                 out={'error':str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
-                if name in ('read_research','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','capture_cro_scan','capture_seo_scan','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces'):failed_sources.add(name)
+                if name in ('read_research','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','capture_cro_scan','capture_seo_scan','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces','measurement_ga4_audit','read_ads_conversions'):failed_sources.add(name)
             out=sanitize(out) if name=='read_detail' and 'next_offset' in out else compact(sanitize(out))
             seen[ident]=out
             source_key=name+':'+str(a.get('kind','') if isinstance(a,dict) else '')

@@ -10,7 +10,7 @@ CORE=frozenset({'get_client_context','check_connections'})
 GROUPS={
     'ads':frozenset({'read_ads','read_detail','diagnose_account','sem_quality','sem_monitor','review_ads_optimization','creative_audit','lookup_geo','campaign_settings_audit','list_saved_diagnoses','get_diagnosis'}),
     'campaigns':frozenset({'prepare_campaign','propose_changes','validate_draft','list_proposals','get_proposal','get_execution_result','list_delegations'}),
-    'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes'}),
+    'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes','measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace'}),
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
     'landing':frozenset({'browse_landing','check_landing','audit_landing','capture_cro_scan','list_cro_scans','get_cro_scan'}),
     'research':frozenset({'read_research','search_research','keyword_planner'}),
@@ -21,7 +21,7 @@ GROUPS={
 PATTERNS={
     'ads':r'\b(?:ads|sem|search ads|recomendacion\w*|historial de cambios|campan\w*|anunci\w*|rsa|creatividad\w*|ubicacion\w*|geografia|segmentacion|horario\w*|dispositivo\w*|socios de busqueda|extension\w*|sitelink\w*|callout\w*|fragmento\w* estructurado\w*|puja\w*|cpc|cpa|ctr|cvr|presupuesto\w*|negativa\w*|concordancia\w*|diagnostico\w*|grupo\w* de anuncios|quality score|palabras? clave|keywords?)\b',
     'campaigns':r'\b(?:borrador\w*|propuesta\w*|delegacion\w*|delegar|aprobacion\w*|aprobar|validar|validacion\w*|ejecucion\w*|ejecuta\w*|diff|configura(?:r|me)?|optimiza(?:r|me)?|propon(?:er|me)?|propone(?:r|me)?|prepara(?:r|me)?|crea(?:r|me)?|pausa(?:r|me)?|activa(?:r|me)?|modifica(?:r|me)?|cambia(?:r|me)?|ajusta(?:r|me)?|plan)\b',
-    'measurement':r'\b(?:medicion|analytics|ga4|gtm|tag manager|conversion\w*|eventos? clave|eventos? de exito|etiqueta\w*|consent mode|atribucion|tracking|form_submit|debugview)\b',
+    'measurement':r'\b(?:medicion|analytics|ga4|gtm|tag manager|conversion\w*|eventos? clave|eventos? de exito|etiqueta\w*|consent mode|atribucion|tracking|form_submit|debugview|medicion mejorada|retencion|google signals|dimension\w* personalizada\w*|workspace de prueba)\b',
     'seo':r'\b(?:seo|gsc|search console|organico\w*|canibaliza\w*|indexa\w*|indexad\w*|posicion\w*|sitemap|canonical)\b',
     'landing':r'\b(?:cro|landing\w*|paginas? de destino|cta|html|navega\w*|web|captacion por servicio|captacion integrada)\b',
     'research':r'\b(?:investigacion\w*|estudio\w*|csv|semrush|ahrefs|keyword planner|planificador|ideas de palabras clave|volumen de busqueda)\b',

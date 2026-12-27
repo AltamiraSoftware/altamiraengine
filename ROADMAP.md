@@ -303,3 +303,285 @@ entrega muestra por separado grupos habilitados y pausados, así como los
 motivos de publicación disponibles en Ads. El diagnóstico de medición precisa
 si falta certificación local o la comprobación en vivo. Las revisiones de solo
 lectura conservan la trazabilidad y omiten el aviso de propuestas.
+
+## Rama `feat/measurement-ga4` — preparación y ejecución de GTM, GA4 y Ads
+
+Objetivo: preparar y ejecutar medición desde el asistente con aprobación humana.
+Base: `feat/measurement-workspace` (af0164b). Una fase por commit; cada fase se
+cierra con `scripts/verify.sh` y este documento. Permisos separados y
+desactivados por defecto; sin borrados, sin reintentos de escritura y sin datos
+personales en eventos, parámetros, registros ni contexto de IA.
+
+### Fase 0 — correcciones (completada, commit `measurement: phase 0 corrections…`)
+
+- Reutilización de activadores limitada al workspace de destino: un activador
+  presente solo en la versión publicada u otro workspace no se referencia
+  (`firingTriggerId` no puede apuntar fuera del workspace) y se informa en
+  `warnings`.
+- Measurement ID desde el flujo web de la propiedad GA4 del cliente
+  (`analyticsadmin v1beta properties.dataStreams` → `webStreamData.measurementId`
+  y `defaultUri`), comprobando el dominio del cliente. Se bloquea con estado
+  explícito si no hay flujo web, el dominio no coincide, el dominio no es
+  comprobable o hay varios flujos. El valor del contenedor es solo contraste.
+- `ALLOW_GTM_CREATE_VERSION` (crear versión) separado de `ALLOW_GTM_PUBLISH`
+  (publicar); ambos por defecto desactivados.
+- Toda escritura de workspace se registra en `measurement_workspace_writes`
+  (estado APPLYING antes del primer POST y CREATED/REVIEW_REQUIRED después,
+  incluidas las parciales); `recover_interrupted_mutations` las marca para
+  revisión tras un reinicio y `GET /api/measurement/workspace/writes` las lista.
+- `gtm_test_workspace` y `gtm_test_destination` configurables desde el perfil del
+  operador (validados; no hay herramienta de modelo para fijarlos).
+- `campaign_actions.set_criterion_bid`: un `bidModifier` ausente equivale a 1
+  (también en los ajustes por grupo de anuncios).
+- `.github/workflows/verify.yml` ejecuta `scripts/verify.sh` en cada push y PR.
+
+Pruebas: 22 casos nuevos en `tests/test_measurement_phase0.py` (fallaron antes de
+cada corrección) y suite completa en 408 pruebas. `scripts/verify.sh` termina con
+código 0. Todo es sintético: no se ha llamado a Google ni se ha escrito en
+ninguna cuenta real.
+
+### Fase 1 — auditoría GA4 de solo lectura (completada)
+
+`measurement_ga4_audit.py` compone una auditoría de solo lectura de la propiedad
+GA4 del cliente y expone `GET /api/measurement/ga4/audit?client=…&days=…&lead_event=…`.
+Nueve hallazgos, cada uno con estado y evidencia:
+
+1. Flujos de datos: flujo web del cliente y Measurement ID comprobado por dominio.
+2. Medición mejorada: `formInteractionsEnabled` del flujo web (v1alpha). Sin
+   interacción de formularios GA4 no puede recibir `form_submit`.
+3. Evento recibido en GA4 (Data API, agregado del periodo).
+4. Eventos clave registrados (Admin v1beta).
+5. Dimensiones personalizadas: nombres con indicios de datos personales o de
+   salud se marcan como conflicto (solo se lee el nombre del parámetro, nunca su
+   valor).
+6. Retención de datos (v1alpha).
+7. Google Signals (v1alpha), con la nota de consentimiento.
+8. Vínculo con Google Ads limitado a la cuenta del cliente; si tiene
+   personalización publicitaria activada, conflicto. Los demás vínculos solo se
+   cuentan.
+9. Etiquetado automático de Ads (gclid), necesario para la atribución.
+
+Reglas aplicadas: estados `comprobado` / `conflicto` / `pendiente` /
+`no_comprobado`; un error de API, un permiso ausente o una lista vacía nunca se
+presentan como verificado ni como cero; "evento recibido" y "evento clave" son
+hallazgos independientes. Cada hallazgo no comprobado genera una entrada en
+`manual_review` con la acción concreta a realizar en la consola de Google.
+
+Referencias oficiales usadas:
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/list
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams/getEnhancedMeasurementSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties/getDataRetentionSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties/getGoogleSignalsSettings
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.customDimensions/list
+https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.googleAdsLinks/list
+
+Pruebas: `tests/test_measurement_ga4_audit.py` (20 casos, incluidos permiso
+denegado, lista vacía, dimensión con PII, personalización publicitaria activa,
+cuenta sin vínculo y endpoint HTTP). Suite completa 428 pruebas OK.
+Todo simulado: ninguna llamada real a Google.
+
+### Fase 2 — escrituras GA4 (completada; sin ejecutar en cuentas reales)
+
+Se reutiliza el flujo de cambios ya existente (`measurement_changes.py`: staging,
+huella, caducidad de 30 minutos, aprobación exacta, relectura y verificación).
+No hay un segundo flujo paralelo. Dos tipos nuevos, más el evento clave que ya
+existía:
+
+- `ga4_custom_dimension`: solo dimensión de **alcance de evento** y solo nombres de
+  una lista permitida (`EVENT:servicio_solicitado`, `EVENT:formulario`,
+  `EVENT:tipo_pagina`, `EVENT:modalidad`, `EVENT:canal_contacto`). Se rechaza
+  cualquier otro nombre, cualquier alcance USER y cualquier parámetro que sugiera
+  datos personales o de salud (comprobación compartida con la auditoría,
+  `measurement.looks_personal`). Se envía `disallowAdsPersonalization=true` de
+  forma explícita y se verifica releyendo el inventario.
+- `ga4_ads_link`: solo la cuenta de Ads del cliente (`e.customer(c)`). Si no hay
+  vínculo, se crea con `adsPersonalizationEnabled=false` **explícito** (la API lo
+  activa por defecto si el campo no se envía). Si existe con personalización
+  activada, se desactiva con un `PATCH` del propio recurso: no se crea ni se
+  borra nada. Si ya está desactivada no hay cambio que proponer.
+- Confirmaciones exactas: `CREAR DIMENSION …`, `VINCULAR ADS …` (el evento clave y
+  la publicación GTM conservan las suyas). Permiso de escritura: `ALLOW_MEASUREMENT_WRITE`
+  para los tres tipos GA4, `ALLOW_GTM_PUBLISH` para publicar; desactivados por
+  defecto. Cualquier error remoto deja el cambio en `REVIEW_REQUIRED` y no se
+  reintenta.
+- Interfaz (Medición): selector con las cuatro acciones, pista del campo según la
+  acción, botón «Auditar GA4» con tabla de hallazgos y sección «Revisión manual en
+  Google», y tarjeta propia por tipo de cambio con el botón de aprobar deshabilitado
+  cuando el permiso está apagado.
+
+Pruebas: `tests/test_measurement_ga4_changes.py` (20 casos: lista permitida,
+rechazo de PII, duplicados, inventario truncado, permiso apagado, confirmación y
+huella exactas, cuerpo enviado, relectura no verificada, error remoto sin reintento,
+regresión del evento clave y endpoint `/api/measurement/prepare`).
+Suite completa 448 pruebas OK; `scripts/verify.sh` exit 0.
+QA de navegador: `tests/browser_measurement_ga4_smoke.py` con el Chromium incluido
+(auditoría renderizada, selectores nuevos, dos tarjetas preparadas con aprobación
+deshabilitada). Ninguna escritura real: todo con fixtures y flags apagados.
+
+### Fase 3 — conversiones en Google Ads (completada; sin mutación real)
+
+Comprobado en la documentación oficial de la API (Conversion action categories):
+una conversión importada de GA4 tiene tipo `GOOGLE_ANALYTICS_4_CUSTOM` /
+`GOOGLE_ANALYTICS_4_PURCHASE` y **la API no puede crearla** (`CREATION_NOT_SUPPORTED`);
+sí puede cambiar `status` de `HIDDEN` a `ENABLED` —que es justamente importarla—,
+`primary_for_goal`, `category`, el nombre y `value_settings`, y cualquier otro
+cambio responde `MUTATE_NOT_ALLOWED`.
+
+`measurement_ads_conversions.py`:
+- Inventario de solo lectura de las conversiones de origen GA4 de la cuenta, con
+  evento, estado, principal y las conversiones atribuidas en el periodo.
+- Evidencia con GAQL válido: `metrics.*` no se puede seleccionar sobre el recurso
+  `conversion_action` (`PROHIBITED_METRIC_IN_SELECT_OR_WHERE_CLAUSE`); se lee con
+  `campaign` segmentado por `segments.conversion_action`. Sin filas ≠ cero.
+- Plan/diff de solo lectura con dos únicas operaciones, ambas aditivas:
+  `status: HIDDEN → ENABLED` o `primaryForGoal: true`. El `update` lleva **solo**
+  el campo enmascarado, nunca se pone `primary_for_goal=false`, nunca se
+  deshabilita ni se elimina nada: `form_submit` no se degrada.
+- Pasos manuales generados para lo que la API no permite (crear la conversión
+  desde GA4/Ads con Importar).
+- Escritura: `validateOnly=true` primero y solo después la mutación real; relectura
+  y verificación del estado; permiso `ALLOW_ADS_WRITE` (apagado por defecto);
+  cualquier error deja `REVIEW_REQUIRED` sin reintento.
+- Endpoints: `GET /api/measurement/ads/conversions?days=` y el tipo
+  `ads_ga4_conversion` en el flujo ya existente de preparación/aprobación
+  (confirmación exacta `CONVERSION ADS <id|evento>`). `/api/measurement/changes`
+  publica también `ads_write`.
+- Interfaz: botón «Conversiones Ads (GA4)» con tabla, principales actuales y pasos
+  manuales; el tipo nuevo aparece en el selector y su tarjeta se aprueba solo con
+  `ALLOW_ADS_WRITE`.
+
+Correcciones de motor encontradas durante el piloto de solo lectura:
+- `engine._request_once`: los errores de `searchStream` llegan como **array** JSON;
+  antes se degradaban a «Respuesta no JSON» y ocultaban el `queryError` real.
+- `engine.ads_headers()` / `engine.ads_service()`: cabeceras de Ads reutilizables y
+  llamada a servicios concretos con `validateOnly` explícito.
+
+Pruebas: `tests/test_measurement_ads_conversions.py` (24 casos). Suite completa 472
+pruebas OK; `scripts/verify.sh` exit 0; smoke de navegador ampliado y aprobado.
+Lectura real (solo lectura) de la cuenta de Daniela: 7 conversiones de origen GA4,
+`form_submit` habilitada y principal, `purchase` en HIDDEN, `page_view` y clics
+habilitados como conversiones no principales. Ninguna mutación enviada.
+
+### Fase 4 — herramientas de chat (completada)
+
+Añadidas al catálogo del asistente, al enrutador y a la política de evidencia
+(reutilizando el flujo existente; sin un segundo camino):
+
+- `prepare_measurement` amplía su enumeración a los cinco tipos de cambio
+  (`ga4_key_event`, `ga4_custom_dimension`, `ga4_ads_link`, `ads_ga4_conversion`,
+  `gtm_publish`). El modelo solo prepara; aprobar y ejecutar sigue ocurriendo en
+  Medición con diff exacto, huella y confirmación.
+- `measurement_ga4_audit`: auditoría GA4 de solo lectura (9 hallazgos + revisión
+  manual) con `days` y `lead_event` validados.
+- `read_ads_conversions`: conversiones de origen GA4 en Ads con estado, principal
+  y conversiones atribuidas; solo lectura.
+- `prepare_gtm_workspace`: borrador local del workspace de prueba. Devuelve el
+  diff **sin huella ni confirmación**, de modo que el modelo no puede aprobar ni
+  ejecutar nada.
+- `tool_router.GROUPS['measurement']` incluye las tres y el patrón de medición
+  reconoce medición mejorada, retención, Google Signals, dimensiones
+  personalizadas y workspace de prueba. El `Router` sigue rechazando cualquier
+  herramienta sin grupo: hay una prueba que valida el catálogo completo.
+- `evidence_policy`: las tres se clasifican como `STRUCTURED` (cálculo propio del
+  motor, no narrativa externa) y ninguna autoriza escrituras.
+
+### Fase 5 — alta de cliente (completada)
+
+`measurement_onboarding.py` con `GET /api/measurement/onboarding` y panel en
+Medición («Alta de cliente»): seis pasos —GTM configurado, prueba en Preview,
+publicación, evento recibido, evento clave y conversión en Ads— cada uno con
+estado, evidencia y la acción concreta. `next_step` es el primero no verificado.
+
+- La vista previa se marca siempre `manual`: la API de Tag Manager v2 no la
+  ejecuta ni la observa; no se simula.
+- Publicado exige activador **y** etiqueta del mismo evento en la versión viva.
+- «No filas» en GA4 no se convierte en cero; se marca `no_comprobado`.
+- La conversión en Ads distingue: no existe (crear a mano en Ads), existe oculta
+  (habilitable desde Medición) y habilitada sin ser principal (promovible), sin
+  degradar nunca la existente.
+
+Pruebas de las dos fases: `tests/test_measurement_chat_and_onboarding.py` (15
+casos: catálogo y clasificación, enrutado, ejecución de las tres herramientas vía
+`ai.chat` con proveedor simulado, borrador GTM sin huella/confirmación, seis pasos,
+Preview manual, cadena verificada, GTM ausente y error de API). Suite completa 487
+pruebas OK; `scripts/verify.sh` exit 0; smoke de Chromium ampliado y aprobado.
+
+### Corrección tras la validación en vivo — activadores con expresión regular
+
+El recorrido de alta ejecutado contra el contenedor real de Daniela devolvió un
+falso negativo: la versión publicada se declaraba «sin etiqueta de form_submit»
+cuando sí la tenía. Causa: los activadores usan `matchRegex` con alternancia
+(`^(lead_form_success|free_call_form_success)$`) y el lector solo entendía
+`equals`/`eventName`.
+
+`measurement_inventory._trigger_events()` + `covers_event()` leen ahora:
+- `equals` con `arg1` = nombre del evento;
+- `matchRegex` reducible a alternancia de nombres → lista de eventos exactos;
+- `matchRegex` no reducible (p. ej. `^lead_.*$`) → patrón opaco que se evalúa con
+  `re` (nunca se adivina ni se descarta);
+- condiciones con variable (`{{dlv - ...}}`) → no cubren ningún evento, así que un
+  activador dinámico no acredita nada.
+
+Se usa en la cadena de diagnóstico, en la reutilización del borrador de workspace,
+en la recuperación tras crear y en los pasos GTM/publicación del alta de cliente.
+La vista de inventario expone `event_names` y `regex_patterns` además de
+`event_name`.
+
+Pruebas: `tests/test_measurement_trigger_regex.py` (8 casos). Suite completa 495
+pruebas OK. Verificado contra el contenedor real: 5 pasos verificados, 1 manual
+(Preview) y 0 pendientes.
+
+### Endurecimiento tras la auditoría independiente (4 puntos)
+
+**1. Objetivos de Ads protegidos.** `measurement_ads_conversions._ownership()` exige
+que la acción pertenezca a la cuenta del cliente (`resourceName` y `owner_customer`)
+y a **su** propiedad GA4 (`google_analytics_4_settings.property_id`); `plan()` acepta
+`expected_event` para no promover una acción homónima. Promover a principal exige
+además filas de atribución en el periodo (habilitar una acción oculta —importar— no
+las necesita). Antes de promover se leen objetivos de cliente y objetivos de campaña
+y se muestra `impact`: objetivo afectado y campañas activas cuya puja cambia, con el
+aviso de que mantener otra principal **no** preserva la señal porque Google suma las
+principales del mismo objetivo. Si el impacto no se puede leer, la propuesta se
+bloquea. Permiso nuevo `ALLOW_ADS_CONVERSION_WRITE`, separado de `ALLOW_ADS_WRITE`.
+
+**2. Escrituras GA4 corregidas.** El `PATCH` del vínculo lleva ahora
+`updateMask=adsPersonalizationEnabled` (obligatorio en Admin API). Las dimensiones
+`EVENT` ya no envían `disallowAdsPersonalization` —solo está documentado para alcance
+`USER`— ni se presenta como aplicado: la relectura informa «no aplicable» y la
+verificación exige además que el `displayName` coincida. `EVENT:servicio_solicitado`
+sale de la lista permitida y queda fuera de los pilotos; toda dimensión muestra el
+aviso de que el nombre está en la lista pero **los valores los envía la web**, de modo
+que un nombre permitido puede transportar información de salud. El fixture de pruebas
+rechaza cualquier `PATCH` sin máscara.
+
+**3. Aprobación de versiones GTM cerrada.** La huella de inspección se calcula ahora
+sobre el contenido **efectivo** del workspace (destino, cableado de activadores y
+parámetros incluidos, `effective_signature`), así que cambiar el destino, el
+activador o cualquier parámetro invalida la aprobación. Publicar exige que la versión
+pertenezca al contenedor de prueba autorizado (`accountId`/`containerId`, `path` y
+presencia en `version_headers`). La creación de versión solo se registra como creada
+si la respuesta trae ID, no hay `compilerError`, `syncStatus` no es falso y la versión
+aparece en el contenedor; en cualquier otro caso queda `REVIEW_REQUIRED` con
+`workspace_consumed: true` y la nota de que Google consume el workspace.
+
+**4. «Verificado» significa lo mismo en todas partes.** Un único comprobador
+(`measurement_inventory.effective_check`) lo usan la cadena de diagnóstico y el alta de
+cliente: exige etiqueta **activa**, su activador efectivo en la misma versión, el
+evento correcto, el destino igual al flujo web de la propiedad y ausencia de
+ambigüedad. Una expresión regular que el motor no interprete con certeza
+(`trigger_certainty`) deja el paso **pendiente**, nunca verificado. La conversión de
+Ads debe ser de la misma propiedad y del mismo titular, y ser única. Los tres hechos
+siguen separados: configuración publicada, evento recibido en GA4 y conversión
+atribuida en Ads. El texto de Preview explica que `quick_preview` solo compila una
+versión temporal y que el disparo real se comprueba con Tag Assistant o navegador.
+
+Regresiones: `tests/test_measurement_hardening.py` (37 casos) y
+`tests/test_transport_guard.py` (8 casos: `validateOnly` pasa y una mutación sin
+autorización se rechaza **antes** de salir a la red, también con parada de
+emergencia). Suite completa **540 pruebas OK**; `scripts/verify.sh` exit 0; smoke de
+Chromium OK. Nuevo trabajo en CI: job separado `chromium-smoke` además de `verify`.
+
+Revisión de secretos (sin mostrar valores): 0 coincidencias de claves, tokens,
+secretos de cliente o claves privadas en `git log -p af0164b..HEAD` ni en el árbol;
+el único archivo sensible rastreado es `.env.example` (solo nombres de clave). `.env`,
+`clients.local.json` y `data/` siguen ignorados.
