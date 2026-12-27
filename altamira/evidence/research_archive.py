@@ -131,6 +131,14 @@ def _escape(key):
     return str(key).replace('~', '~0').replace('/', '~1')
 
 
+_INDEX = re.compile(r'0|[1-9][0-9]{0,8}')
+
+
+def _step(part):
+    """Unescaped JSON Pointer token, or None when its escapes are malformed."""
+    return None if re.search(r'~(?![01])', part) else part.replace('~1', '/').replace('~0', '~')
+
+
 # -- reading the file ----------------------------------------------------
 def _text(raw):
     if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
@@ -845,15 +853,19 @@ def section(db, c, artifact, version=None, pointer='', offset=0, *, ai=False):
         raise e.Problem('Este archivo se conserva sin índice de texto; descarga el original.')
     here = ''
     for part in pointer.split('/')[1:]:
-        key = part.replace('~1', '/').replace('~0', '~')
-        here += '/' + part
+        key = _step(part)
+        # RFC 6901 gives every place one spelling; permissions compare that spelling.
+        if key is None or (isinstance(value, list) and not _INDEX.fullmatch(key)):
+            raise e.Problem('Referencia no canónica: usa el source_pointer recibido.')
+        here += '/' + _escape(key)
         try:
             value = value[int(key)] if isinstance(value, list) else value[key]
-        except (KeyError, IndexError, ValueError, TypeError):
+        except (KeyError, IndexError, TypeError):
             raise e.Problem('Ese apartado no existe en la versión ' + str(v['version']) + '.') from None
         if ai and here in hidden:
             raise e.Problem('Apartado reservado para lectura local: puede contener datos personales o búsquedas reales.')
 
+    pointer = here
     omitted = 0
 
     def visible(x, at):

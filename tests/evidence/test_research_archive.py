@@ -211,6 +211,21 @@ class Archive(unittest.TestCase):
             self.assertNotIn(private, text)
         self.assertEqual(ctx.query('get_research_section', {'artifact_id': ident, 'pointer': '/fechas'})['value'], {'2026-11-30': 3})
 
+    def test_only_the_canonical_pointer_opens_a_place(self):
+        doc = {**MASTER, 'keywords': [{'keyword': 'a', 'nota': 'llamar al 600 123 123'}] * 12, 'search_terms': ['me llamo Ana'], 'a/b~c': {'': 5, '01': 'texto'}}
+        ident = self.save(doc, shared=True)['artifact_id']
+        for ai in (True, False):
+            for pointer in ('/keywords/00/nota', '/keywords/-1/nota', '/keywords/+1/nota', '/keywords/0_1/nota', '/keywords/1_0/nota', '/keywords/ 1/nota', '/keywords/1 /nota',
+                            '/keywords/\u0661/nota', '/keywords/\u00b9/nota', '/keywords/-/nota', '/keywords/0x1', '/keywords/1.0', '/keywords/00', '/search~2terms', '/a~1b~', '/keywords/'):
+                with self.subTest(ai=ai, pointer=pointer), self.assertRaisesRegex(e.Problem, 'no canónica|no existe'):
+                    archive.section(self.db, self.c, ident, 1, pointer, ai=ai)
+        for pointer in ('/keywords/11/nota', '/search_terms', '/search_terms/0'):
+            with self.assertRaisesRegex(e.Problem, 'reservado'):
+                archive.section(self.db, self.c, ident, 1, pointer, ai=True)
+        self.assertEqual(archive.section(self.db, self.c, ident, 1, '/a~1b~0c/', ai=True)['value'], 5)
+        self.assertEqual(archive.section(self.db, self.c, ident, 1, '/a~1b~0c/01', ai=True)['value'], 'texto')
+        self.assertEqual(archive.section(self.db, self.c, ident, 1, '/keywords/11/nota')['value'], 'llamar al 600 123 123')
+
     def test_credentials_stop_the_import_without_repeating_them(self):
         for doc in ({**MASTER, 'config': {'api_key': 'valor-muy-secreto'}}, {**MASTER, 'nota': 'Bearer valor-muy-secreto'}):
             with self.assertRaises(e.Problem) as caught:
