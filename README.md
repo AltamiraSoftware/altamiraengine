@@ -60,14 +60,42 @@ La fila anterior es ilustrativa, sin métricas inventadas. El asistente puede le
 
 ## 6. Arquitectura y pruebas
 
-- app.py: servidor HTTP, API local protegida por Host, Origin y token de sesión, SQLite, borradores y auditoría.
-- engine.py: Google Ads REST, OAuth, GAQL, validación de planes, creación atómica pausada, OpenRouter y herramientas limitadas.
-- static/: interfaz web en HTML, CSS y JavaScript servido desde el mismo origen.
-- data/marketing.sqlite3: borradores e historial local al iniciar.
-- tests/: tests unitarios y HTTP, con APIs externas simuladas.
+```text
+app.py              Arranque del panel
+altamira/
+  core/             Configuración, transporte HTTP, OAuth, cuotas y parada de emergencia
+  ai/               Asistente, proveedor de IA, elección de herramientas y registro de turnos
+  ads/              Google Ads: lectura, auditoría, propuestas y cambios validados
+  measurement/      GA4, Tag Manager y conversiones
+  seo/              Search Console, páginas de destino y conversión web
+  evidence/         Estudio, documentos, memoria, aprendizaje y evidencia planificada
+  business/         Resultados comerciales agregados y su importación
+  ops/              Revisiones programadas, copias de seguridad y comprobaciones
+  web/              Servidor HTTP local y API protegida por Host, Origin y token de sesión
+config/             Clientes iniciales, playbook y fuentes de conocimiento
+static/             Interfaz web, servida desde el mismo origen
+tests/              Mismas áreas; además browser/ (Chromium), integration/ y support/
+docs/  research/  scripts/
+```
+
+`.env`, `clients.local.json`, `data/` y `research/*.csv` son locales y siguen en la raíz.
+
+Los comandos se ejecutan desde la raíz del proyecto. Si tienes un cron o un
+servicio con las rutas antiguas, actualízalo:
+
+| Antes | Ahora |
+|---|---|
+| `python3 app.py` | Igual |
+| `python3 review.py` | `python3 -m altamira.ops.review` |
+| `python3 backup.py` | `python3 -m altamira.ops.backup` |
+| `python3 config_backup.py` | `python3 -m altamira.ops.config_backup` |
+| `python3 preflight.py` | `python3 -m altamira.ops.preflight` |
+| `python3 knowledge_update.py` | `python3 -m altamira.ops.knowledge_update` |
+| `python3 business_import.py` | `python3 -m altamira.business.business_import` |
+| `python3 business_sync.py` | `python3 -m altamira.business.business_sync` |
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -t . -v
 ```
 
 Los informes de rendimiento usan fechas completas y limitan resultados; las conversiones configuradas en Ads no son necesariamente leads reales. El plan usa concordancias exacta/frase, Search, presencia geográfica, CPC manual y sin partners ni Display. La validación no certifica calidad, aprobación publicitaria ni rendimiento futuro.
@@ -84,7 +112,7 @@ No se ha hecho ninguna llamada con credenciales reales, ni se ha publicado una c
 
 1. Detén app.py (Ctrl+C). Haz copia de la carpeta actual, especialmente .env, clients.local.json, research/ y data/marketing.sqlite3.
 2. Descomprime este ZIP **en una carpeta temporal**. Copia el contenido de altamira-marketing/ sobre tu instalación anterior (no borres tus archivos locales). El ZIP no contiene .env, clients.local.json, datos, credenciales ni estudios reales.
-3. Ejecuta python3 -m unittest discover -s tests -v y python3 app.py. La migración SQLite crea dos tablas nuevas sin borrar datos antiguos. Las campañas antiguas con validación de v1 deben volver a validarse.
+3. Ejecuta python3 -m unittest discover -s tests -t . -v y python3 app.py. La migración SQLite crea dos tablas nuevas sin borrar datos antiguos. Las campañas antiguas con validación de v1 deben volver a validarse.
 4. Si necesitas ejecutar cambios, revisa primero las cuentas y establece ALLOW_ADS_WRITE=true en tu .env. Mantén false para auditorías.
 
 ## Flujo diario
@@ -114,8 +142,8 @@ Desde v3 se permiten activación y puja Search bajo delegación, y aumentos con 
 ### Revisión automatizada local
 
 ```bash
-python3 review.py --client daniela --days 30
-python3 review.py --client all --days 30 --ai
+python3 -m altamira.ops.review --client daniela --days 30
+python3 -m altamira.ops.review --client all --days 30 --ai
 ```
 
 El segundo comando puede consumir créditos OpenRouter, crea diagnósticos y propuestas, nunca aplica cambios sin el nuevo argumento --apply-authorized. Programa el comando con cron/systemd timer si lo deseas, con rutas absolutas y tu ordenador encendido. No se instala ningún programador automáticamente.
@@ -132,7 +160,7 @@ No se configura Google Tag Manager/Admin API en esta versión. Explorer puede bl
 
 ### Conocimiento vigente
 
-playbook.md contiene recomendaciones enlazadas a fuentes oficiales revisadas el 19/12/2026. El asistente carga este archivo en cada conversación. No se actualiza automáticamente en Internet: revisa las fuentes periódicamente y actualiza playbook.md cuando cambien. Un modelo OpenRouter no garantiza conocimientos al día sin recuperación de fuentes. La auditoría SEO HTML no ejecuta JS ni evalúa Core Web Vitals. No hay promesas de mejora de conversión.
+config/playbook.md contiene recomendaciones enlazadas a fuentes oficiales revisadas el 19/12/2026. El asistente carga este archivo en cada conversación. No se actualiza automáticamente en Internet: revisa las fuentes periódicamente y actualiza playbook.md cuando cambien. Un modelo OpenRouter no garantiza conocimientos al día sin recuperación de fuentes. La auditoría SEO HTML no ejecuta JS ni evalúa Core Web Vitals. No hay promesas de mejora de conversión.
 
 Los datos clínicos, personales y credenciales no deben incluirse en el chat ni estudios. El asistente puede transmitir agregados y datos publicitarios a OpenRouter; conserva la política de proveedores ZDR y no recopilación. Los costes de IA y Ads son independientes.
 
@@ -153,7 +181,7 @@ Actualización: conserva .env, clients.local.json, research/ y data/; revalida l
 6. Opcional: revisión autónoma programable desde terminal:
 
 ```bash
-python3 review.py --client daniela --days 30 --ai --apply-authorized
+python3 -m altamira.ops.review --client daniela --days 30 --ai --apply-authorized
 ```
 
 Solo aplica activación y puja predelegadas; nunca aumentos. Sin --apply-authorized solo analiza. No instala cron ni realiza llamadas en segundo plano desde el panel.
@@ -200,23 +228,23 @@ Si el proveedor rechaza el campo reasoning, usa `OPENROUTER_REASONING_EFFORT=off
 
 ## Fase 1 — contexto compartido y continuidad
 
-- `context_service.py` recupera evidencia existente por cliente y cuenta: diagnósticos, propuestas, resultados, delegaciones, perfil y estudios normalizados. Cada turno recibe el último diagnóstico y las propuestas pendientes, con fechas/periodos y advertencia de que son datos guardados, no estado vivo.
+- `altamira/evidence/context_service.py` recupera evidencia existente por cliente y cuenta: diagnósticos, propuestas, resultados, delegaciones, perfil y estudios normalizados. Cada turno recibe el último diagnóstico y las propuestas pendientes, con fechas/periodos y advertencia de que son datos guardados, no estado vivo.
 - Las nuevas herramientas `list_saved_diagnoses`, `get_diagnosis`, `list_proposals`, `get_proposal`, `get_execution_result`, `list_delegations`, `get_client_context` y `search_research` son de lectura. Admiten los filtros declarados y páginas de hasta 25 filas con `next_cursor`; el asistente puede reducir una página para conservar el cursor dentro del límite de contexto.
-- `turn_store.py` añade tablas versionadas `context_schema`, `chat_turns` y `chat_tool_runs`, sin reemplazar las existentes. Guarda estado, llamadas y evidencia minimizada; las referencias se recuperan con el historial. Las tarjetas del chat abren evidencia y trazas locales, también tras recargar. Borrar la conversación no borra diagnósticos/propuestas ni convierte sus referencias en aprobaciones.
+- `altamira/ai/turn_store.py` añade tablas versionadas `context_schema`, `chat_turns` y `chat_tool_runs`, sin reemplazar las existentes. Guarda estado, llamadas y evidencia minimizada; las referencias se recuperan con el historial. Las tarjetas del chat abren evidencia y trazas locales, también tras recargar. Borrar la conversación no borra diagnósticos/propuestas ni convierte sus referencias en aprobaciones.
 - Endpoints locales: GET `/api/context?client=<id>`, GET `/api/chat/turn?client=<id>&id=<turn_id>` y POST `/api/context/query` con `{client, tool, arguments}`. Se mantienen los controles Host/Origin/token; cliente y cuenta no son argumentos de las herramientas del modelo.
-- Los nuevos planes y diagnósticos incluyen asociación de cuenta. Los registros heredados sin cuenta se conservan, pero se excluyen del contexto si hay una cuenta configurada: no se les atribuye automáticamente una cuenta posiblemente incorrecta. El panel del chat permite **Revisar registros sin cuenta** y confirmar individualmente `VINCULAR <id> A <cuenta>`, después de comprobar su procedencia. `context_legacy.py` lista metadatos paginados y registra la atribución local auditada; rechaza evidencia de otra cuenta, no reasigna registros ya vinculados y conserva los resultados anteriores. Un borrador VALIDATED vuelve a DRAFT para exigir nueva validación. Esta operación no concede permisos ni ejecuta Ads y no es una herramienta del modelo. Endpoints: GET `/api/context/legacy?client=<id>&cursor=0` y POST `/api/context/attribute` con `{client,id,kind,confirm}`.
+- Los nuevos planes y diagnósticos incluyen asociación de cuenta. Los registros heredados sin cuenta se conservan, pero se excluyen del contexto si hay una cuenta configurada: no se les atribuye automáticamente una cuenta posiblemente incorrecta. El panel del chat permite **Revisar registros sin cuenta** y confirmar individualmente `VINCULAR <id> A <cuenta>`, después de comprobar su procedencia. `altamira/evidence/context_legacy.py` lista metadatos paginados y registra la atribución local auditada; rechaza evidencia de otra cuenta, no reasigna registros ya vinculados y conserva los resultados anteriores. Un borrador VALIDATED vuelve a DRAFT para exigir nueva validación. Esta operación no concede permisos ni ejecuta Ads y no es una herramienta del modelo. Endpoints: GET `/api/context/legacy?client=<id>&cursor=0` y POST `/api/context/attribute` con `{client,id,kind,confirm}`.
 - Cambiar Customer ID no reasigna evidencia ni historial: las lecturas y los ejecutores rechazan propuestas vinculadas a otra cuenta. El historial de mensajes antiguo, sin turno/cuenta, se conserva en SQLite pero no se inyecta automáticamente cuando hay una cuenta configurada. La atribución individual anterior cubre diagnósticos y propuestas, no conversaciones antiguas.
-- HTTP y `review.py --ai` comparten `app.run_chat`: contexto, turnos y referencias persistentes. CLI sin `--apply-authorized` no invoca autonomía. Un fallo posterior al modelo cierra el turno en ERROR y conserva por separado los resultados de ejecución ya registrados; no reintenta mutaciones. Una caída de SQLite puede impedir ese registro de error y requiere inspección local.
+- HTTP y `altamira/ops/review.py --ai` comparten `app.run_chat`: contexto, turnos y referencias persistentes. CLI sin `--apply-authorized` no invoca autonomía. Un fallo posterior al modelo cierra el turno en ERROR y conserva por separado los resultados de ejecución ya registrados; no reintenta mutaciones. Una caída de SQLite puede impedir ese registro de error y requiere inspección local.
 - No se envían términos crudos, campos desconocidos de estudios, fingerprints de aprobación ni detalles libres de auditoría por estas herramientas. La sanitización no garantiza anonimización médica: no introducir datos personales/clínicos en el chat ni en archivos de investigación.
 - OpenRouter y los controles financieros permanecen. La memoria no autoriza acciones ni acredita ejecución; DRAFT/VALIDATED no significan aplicado y APPLIED no significa verificado.
 
 Pruebas sin APIs reales:
 
 ```bash
-ALLOW_ADS_WRITE=false python3 -m unittest discover -s tests -q
+ALLOW_ADS_WRITE=false python3 -m unittest discover -s tests -t . -q
 node --check static/app.js
 # Opcional, con Playwright + Chromium instalados en un entorno de QA:
-ALLOW_ADS_WRITE=false python3 tests/browser_context_smoke.py
+ALLOW_ADS_WRITE=false python3 tests/browser/browser_context_smoke.py
 ```
 
 El smoke usa SQLite temporal, perfiles ficticios, Ads/modelo simulados y Chromium real; no usa `ALLOW_BROWSER` ni cuentas privadas. Verifica diagnóstico desde pestaña, recuperación en chat, clic en evidencia/trazas, reload, cambio de cliente con petición pendiente y atribución explícita de un diagnóstico heredado mediante clic y confirmación. La suite también verifica persistencia abriendo la base fixture desde otro proceso Python, recuperación desde CLI y fallos de presentación posteriores a una ejecución simulada.
@@ -264,8 +292,8 @@ Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas
   con `python -m pip install cryptography` si falta):
 
   ```bash
-  python backup.py create ~/altamira-backup.enc
-  python backup.py verify ~/altamira-backup.enc
+  python -m altamira.ops.backup create ~/altamira-backup.enc
+  python -m altamira.ops.backup verify ~/altamira-backup.enc
   ```
 
   Copia SQLite consistente, AES-GCM y frase solicitada de forma interactiva.
@@ -276,10 +304,10 @@ Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas
   Para recuperar por separado la configuración tipada sin secretos:
 
   ```bash
-  python config_backup.py create ~/altamira-config.enc
-  python config_backup.py verify ~/altamira-config.enc
-  python config_backup.py restore ~/altamira-config.enc --destination ~/altamira-config-revision
-  python backup.py restore ~/altamira-backup.enc --destination ~/altamira-restored.sqlite3
+  python -m altamira.ops.config_backup create ~/altamira-config.enc
+  python -m altamira.ops.config_backup verify ~/altamira-config.enc
+  python -m altamira.ops.config_backup restore ~/altamira-config.enc --destination ~/altamira-config-revision
+  python -m altamira.ops.backup restore ~/altamira-backup.enc --destination ~/altamira-restored.sqlite3
   ```
 
   El directorio nuevo contiene `clients.local.json` y `.env.restore.example`
@@ -293,7 +321,7 @@ Siguiente ticket: Fase 2, componente compartido de propuestas/evidencia y tablas
   con cifrado de disco, permisos y copias externas seguras; no almacenes datos
   clínicos ni identificadores personales de pacientes.
 
-Pruebas: `python -m unittest discover -s tests -q`; `node --test tests/presentation.test.js`.
+Pruebas: `python -m unittest discover -s tests -t . -q`; `node --test tests/web/presentation.test.js`.
 Para QA real del navegador instala Playwright y Chromium o indica
 `CHROMIUM_PATH=/ruta/al/binario` al ejecutar los dos smokes.
 
@@ -382,7 +410,7 @@ el último diagnóstico guardado y prepara un plan de actuación». En cada
 tarjeta de documento habilitado existe también «Consultar en el chat».
 
 Pruebas de navegador (solo fixtures sintéticos, sin cuentas reales):
-`python tests/browser_workspace_smoke.py`, además de los dos smokes anteriores.
+`python tests/browser/browser_workspace_smoke.py`, además de los dos smokes anteriores.
 Se necesita Chromium funcional y Playwright; se puede indicar `CHROMIUM_PATH`.
 
 ## Memoria estratégica persistente y proveedor intercambiable
@@ -413,7 +441,7 @@ reiniciar el servidor no borra los registros; cambiar de Customer ID no los reas
   automáticamente. Las propuestas publicitarias siguen su flujo de aprobación.
 - Exportar JSON genera una copia de consulta, no una restauración integral.
   Para preservar todas las relaciones usa la copia SQLite consistente
-  (consulta `backup.py` y la sección de copias cifradas). Protege el disco:
+  (consulta `altamira/ops/backup.py` y la sección de copias cifradas). Protege el disco:
   SQLite activo no tiene cifrado propio. Conserva también perfiles y .env en lugar seguro.
 
 ### Cambiar de proveedor
@@ -539,8 +567,8 @@ individuales permanecen sujetas a sus controles existentes.
 
 Para ejecutar el análisis desde terminal, sin IA:
 ```bash
-python3 review.py --client daniela --learning --days 14
-python3 review.py --client all --learning --days 28
+python3 -m altamira.ops.review --client daniela --learning --days 14
+python3 -m altamira.ops.review --client all --learning --days 28
 ```
 `--learning --ai` añade la revisión conversacional; `--apply-authorized`
 requiere además una captura completa y mantiene las delegaciones y el resto
@@ -591,9 +619,9 @@ de nuevo. Las correcciones crean versiones y conservan el historial.
 Un exportador externo puede producir ese CSV agregado. El importador local
 no accede a pacientes, Google ni modelos de IA:
 ```bash
-python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated
+python3 -m altamira.business.business_import --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated
 # Tras revisar la salida, usa la huella exacta devuelta:
-python3 business_import.py --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated --commit HUELLA --reviewed
+python3 -m altamira.business.business_import --client daniela --file cohortes.csv --timezone Europe/Madrid --source consolidated --commit HUELLA --reviewed
 ```
 Las mismas operaciones de vista previa y confirmación están disponibles en
 `POST /api/business/preview` y `POST /api/business/commit` desde el panel
@@ -660,7 +688,7 @@ sin cuenta Ads y sin modelo; solo necesita OAuth con permiso GSC de lectura.
 - Para un cron de SEO independiente y sin IA:
 
 ```bash
-python3 review.py --client daniela --seo --days 28
+python3 -m altamira.ops.review --client daniela --seo --days 28
 ```
 
 Referencias oficiales: [Search Analytics API](https://developers.google.com/webmaster-tools/v1/searchanalytics/query),
@@ -718,8 +746,8 @@ esa medición ni convierte una interacción en un cliente.
   manual sin IA ni permisos de escritura:
 
 ```bash
-python3 review.py --client daniela --cro --days 28
-python3 review.py --client daniela --cro --days 28 --audit-pages
+python3 -m altamira.ops.review --client daniela --cro --days 28
+python3 -m altamira.ops.review --client daniela --cro --days 28 --audit-pages
 ```
 
 En chat: «Actualiza el análisis de captación por servicio de 28 días y
@@ -750,9 +778,9 @@ Documentos de trabajo admite TXT/MD y extracción local de DOCX/PDF con texto
 (PDF: `poppler-utils` y `util-linux`, máximo 3 MiB y 40.000 caracteres).
 Revisa texto y habilita acceso IA explícitamente. No OCR ni carga de originales.
 El catálogo oficial (lectura IA) necesita revisión al cambiar huella;
-`python3 knowledge_update.py --check all` puede ejecutarse manualmente.
+`python3 -m altamira.ops.knowledge_update --check all` puede ejecutarse manualmente.
 
-Antes de integrar: `bash scripts/verify.sh` y `python3 preflight.py`.
+Antes de integrar: `bash scripts/verify.sh` y `python3 -m altamira.ops.preflight`.
 Consulta [la puerta de validación](docs/PREFLIGHT.md) para fuentes comerciales,
 pruebas reales y restauración cifrada sin sobrescritura.
 
@@ -827,6 +855,13 @@ su campaña siga pausada, con política revisada y restricciones explícitas.
 El motor no habilita automáticamente grupos/campañas que contengan RSA
 habilitados sin aprobación plena. Los recursos reutilizables y edición
 in-place siguen sujetos a un sprint posterior.
+
+### Evidencia y propuestas
+
+Una petición como «planifica el lanzamiento de…» lee Ads, el estudio y los
+documentos habilitados sin nombrar herramientas. Analizar no guarda nada;
+guardar devuelve un ID real con su tarjeta; validar no aplica. Detalle en
+[docs/EVIDENCE_FLOW.md](docs/EVIDENCE_FLOW.md).
 
 ### Eficiencia de consultas y retención
 
