@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 class Problem(Exception): pass
 
 class APIProblem(Problem):
+    # Google Ads errors as data (altamira.ads.policy.parse); never in the message.
+    errors=()
     def __init__(self,status,reason,message,retry_after=None):
         super().__init__(message)
         self.status=status
@@ -128,6 +130,7 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
             # Alternate providers may echo full requests in error bodies.
             hint=PROVIDER_HINTS.get(e.code,'revisa modelo, herramientas y configuración.')
             raise APIProblem(e.code,api_runtime.classify(e.code,''),f'Proveedor IA HTTP {e.code}; {hint} No se repite la petición automáticamente.') from None
+        structured=()
         try:
             parsed=json.loads(e.read())
             # searchStream answers with a LIST of chunks, errors included.
@@ -146,6 +149,9 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
                         fields=x.get('location',{}).get('fieldPathElements',[])
                         path='.'.join(str(f.get('fieldName',''))+('['+str(f['index'])+']' if 'index' in f else '') for f in fields if isinstance(f,dict))
                         msgs.append(str(code)+' '+path+' '+x.get('message',''))
+                if url.startswith('https://googleads.googleapis.com/'):
+                    from altamira.ads import policy
+                    structured=policy.parse(err,data)
                 mapped=keyword_policy_summary(err,data) if url.startswith('https://googleads.googleapis.com/') else ''
                 if mapped:msg=mapped+' | '+msg
                 msg+=' | '+' | '.join(msgs[:5])
@@ -155,7 +161,9 @@ def _request_once(url, data=None, headers=None, form=False, timeout=40, *, metho
             if env(key):msg=str(msg).replace(env(key),'[REDACTADO]')
         retry_after=e.headers.get('Retry-After','') if e.headers else ''
         delay=int(retry_after) if retry_after.isdigit() else (60 if retry_after else None)
-        raise APIProblem(e.code,reason,f'API HTTP {e.code}: {str(msg)[:1000]}',delay) from None
+        problem=APIProblem(e.code,reason,f'API HTTP {e.code}: {str(msg)[:1000]}',delay)
+        problem.errors=structured
+        raise problem from None
     except (OSError,ValueError) as e:
         raise Problem('No se pudo completar la conexión; comprueba red y configuración.') from None
 
@@ -296,10 +304,15 @@ def operations(c,p):
         ops.append(op('adGroupAd',{'adGroup':group,'status':'ENABLED','ad':{'finalUrls':[g.get('landing',p['landing'])],'responsiveSearchAd':{'headlines':[{'text':x} for x in g['headlines']],'descriptions':[{'text':x} for x in g['descriptions']]}}}))
     return ops
 
-def validate_remote(c,p):
-    return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':True})
+def _with_exemption(c,p,exemption):
+    """Fields per operation from policy.authorized; the transport checks the permit."""
+    from altamira.ads import policy
+    return policy.attach(operations(c,p),exemption) if exemption else operations(c,p)
 
-def apply_remote(c,p):
+def validate_remote(c,p,exemption=None):
+    return ads(c,'mutate',{'mutateOperations':_with_exemption(c,p,exemption),'partialFailure':False,'validateOnly':True})
+
+def apply_remote(c,p,exemption=None):
     if env('ALLOW_ADS_WRITE').lower()!='true':raise Problem('Escritura desactivada: ALLOW_ADS_WRITE=false.')
     a=report(c,'account')
     if not a or a[0].get('customer',{}).get('currencyCode')!='EUR':raise Problem('La cuenta debe estar en EUR.')
@@ -307,8 +320,8 @@ def apply_remote(c,p):
     inv=report(c,'inventory')
     if len(inv)>=500:raise Problem('Inventario demasiado grande; revisión manual necesaria.')
     if any(x.get('campaign',{}).get('name','').casefold()==p['name'].casefold() for x in inv):raise Problem('Campaña con el mismo nombre ya existe.')
-    validate_remote(c,p)
-    return ads(c,'mutate',{'mutateOperations':operations(c,p),'partialFailure':False,'validateOnly':False})
+    validate_remote(c,p,exemption) if exemption else validate_remote(c,p)
+    return ads(c,'mutate',{'mutateOperations':_with_exemption(c,p,exemption),'partialFailure':False,'validateOnly':False})
 
 # Texto máximo aceptado en una importación de estudio (Semrush, Search Console,
 # exports de Excel). El tope real de análisis son las 3.000 filas de parse_research:

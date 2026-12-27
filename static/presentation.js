@@ -73,6 +73,8 @@
     if (diff.length) html += section('Diferencias validadas',table(['Acción','Campaña / recurso','Antes','Después','Justificación'],diff.map(d => [esc(actions[d.action] || d.action),value(d.campaign)+(d.campaign_status != null ? ' · '+value(d.campaign_status) : '')+'<br>'+value(d.target),value(d.before),value(d.after),value(d.reason)+(list(d.warnings).length ? value(d.warnings) : '')])));
     if (result.exposure != null) html += section('Exposición presupuestaria',value(result.exposure)+'<p class="muted">Estimación conservadora; no es un límite de facturación de Google Ads.</p>');
     if (result.validation_error != null) html += error(result.validation_error,{context:proposalContext(r),validation:true})+'<p class="muted">Revisa el recurso, el campo indicado y los permisos. Corrige o prepara otra propuesta antes de volver a validar; validar no modifica Ads.</p>';
+    if (object(result.policy)) html += '<p class="warning">Google rechaza '+esc(result.policy.violations)+' textos por política ('+esc(list(result.policy.policies).join('; '))+'); en '+esc(result.policy.exemptible)+' admite solicitar exención.</p>';
+    if (object(result.exemption)) html += '<p class="warning">Esta campaña lleva una solicitud de exención autorizada. Aplicarla la envía a Google junto con la campaña pausada.</p>';
     if (result.message != null) html += section('Resultado registrado',value(result.message));
     if (result.verification != null) html += section('Comprobación guardada',value(result.verification));
     if (review) html += '<p class="warning">Requiere revisar el diff vigente y confirmarlo individualmente. No se ejecuta mediante autorización general del chat ni delegación de campaña.</p>';
@@ -85,7 +87,8 @@
     const disabled = write === true ? '' : ' disabled', data = ' data-i="'+esc(index)+'"';
     if (!r.legacy && ['DRAFT','VALIDATED'].includes(r.status)) {
       html += '<div class="actions"><button type="button" class="secondary chat-validate"'+data+'>Validar en Google · sin cambios</button><button type="button" class="secondary chat-revise"'+data+'>Editar borrador</button>';
-      if (!increase && !review) html += '<button type="button" class="primary chat-run"'+data+disabled+'>Autorizar validación y ejecución</button>';
+      if (object(result.policy) || object(result.exemption)) html += '<button type="button" class="secondary chat-policy"'+data+'>Revisar infracciones de política</button>';
+      if (!increase && !review && !object(result.exemption)) html += '<button type="button" class="primary chat-run"'+data+disabled+'>Autorizar validación y ejecución</button>';
       if (r.status === 'VALIDATED') {
         // Never reconstruct, trim, or prefill the backend's exact consent phrase.
         if (typeof r.confirmation === 'string') html += '<label>Escribe exactamente: <code>'+esc(r.confirmation)+'</code><input class="chat-confirm"'+data+' type="text" autocomplete="off"'+disabled+'></label><button type="button" class="danger chat-apply"'+data+disabled+'>Aplicar con confirmación exacta</button>';

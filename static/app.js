@@ -74,7 +74,7 @@ function renderProposals(host,items,cid,mine,reload){
   try{
    const body={client:cid,id:rec.id};
    if(action==='validate-apply'){if(!window.confirm('¿Autorizas validar y ejecutar esta propuesta en Google Ads? '+rec.title+'\nLas campañas nuevas quedan pausadas. Los aumentos requieren consentimiento específico.'))return;body.confirm=rec.title}
-   if(action==='apply'){const input=host.querySelector('.chat-confirm[data-i="'+b.dataset.i+'"]');body.confirm=input?.value;if(body.confirm!==rec.confirmation)throw Error('Escribe la confirmación exacta.');body.fingerprint=rec.result?.fingerprint}
+   if(action==='apply'){const input=host.querySelector('.chat-confirm[data-i="'+b.dataset.i+'"]');body.confirm=input?.value;if(body.confirm!==rec.confirmation)throw Error('Escribe la confirmación exacta.');body.fingerprint=rec.result?.fingerprint||rec.result?.exemption?.fingerprint}
    const done=await api('/api/'+rec.kind+'/'+action,body);
    // Read the exact target back before presenting a successful local transition.
    await api('/api/proposals/get?'+new URLSearchParams({client:cid,id:rec.id,kind:rec.kind}));
@@ -90,6 +90,7 @@ function renderProposals(host,items,cid,mine,reload){
   }
  }));
  host.querySelectorAll('.chat-revise').forEach(b=>b.onclick=()=>{if(mine!==seq||cid!==current)return;const rec=items[Number(b.dataset.i)];const card=b.closest('.proposal-card');if(card.querySelector('.revision-editor'))return;const editor=document.createElement('div');editor.className='section revision-editor';card.appendChild(editor);revisionEditor(editor,cid,mine,reload,rec)});
+ host.querySelectorAll('.chat-policy').forEach(b=>b.onclick=()=>{if(mine!==seq||cid!==current)return;const card=b.closest('.proposal-card');let box=card.querySelector('.policy-review');if(box){box.remove();return}box=document.createElement('div');box.className='section policy-review';card.appendChild(box);policyReview(box,cid,mine,items[Number(b.dataset.i)],reload)});
  act('.chat-validate','validate');act('.chat-run','validate-apply');act('.chat-apply','apply');
 }
 async function chatApprovals(cid,mine,offset=0){

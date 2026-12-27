@@ -4,6 +4,13 @@ Lo más reciente va primero. A partir de «Estado de desarrollo y traspaso» se
 conserva el ROADMAP anterior sin cambios: sus pendientes y nombres de rama son de
 su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
 
+## 27 de diciembre de 2026 — cierre de los pilotos
+
+- **Políticas de Google Ads (fase A):** los rechazos se guardan como datos, ligados a la
+  revisión y a la operación exacta del borrador. La tarjeta muestra cada infracción,
+  una auditoría de cumplimiento y, si procede, la solicitud de exención. Ver
+  [SECURITY_POLICY](SECURITY_POLICY.md#exenciones-de-política).
+
 ## 27 de diciembre de 2026 — contrato de producto y archivo de investigaciones
 
 Requisitos: P0, P1, F03, H-04, H-06, NFR-05, NFR-06, NFR-07, NFR-09 y NFR-12.

@@ -16,6 +16,7 @@ from altamira.evidence import integrated_audit as integrated
 from altamira.measurement import measurement_reporting as measurement_report
 from altamira.ai import proposal_arguments as proposal_args
 from altamira.ads import optimization as o
+from altamira.ads import policy
 from altamira.measurement import measurement as measurement_api
 from altamira.measurement import measurement_ads_conversions as ads_conversions
 from altamira.measurement import measurement_changes as mc
@@ -177,14 +178,14 @@ def validate_request(c,latest,context_service,validate_draft,record_tool):
     try:
         done=validate_draft(c,kind,row['id']);status='ok';detail=None
     except e.Problem as ex:
-        done=None;status='error';detail=sanitize(str(ex))[:600]
+        done=None;status='error';detail=sanitize(str(ex))[:600];rejected=policy.explain(getattr(ex,'errors',()))
     result['trace'].append({'tool':'validate_draft','status':status,**({'detail':detail} if detail else {})})
     if record_tool:record_tool('validate_draft',status,{'id':row['id'],'kind':kind,**({'error':detail} if detail else {'status':done['status']})})
     result['references'].append({'id':row['id'],'kind':row['kind'],'status':done['status'] if done else 'DRAFT','created':row['created']})
     if done:
         diff=(done.get('result') or {}).get('diff') or []
         result['answer']='Validación correcta de «'+title(row)+'» ('+row['id']+'). Google Ads ha comprobado la solicitud completa con validateOnly y sin crear ni modificar recursos. Esto no acredita que los anuncios sean aptos para publicarse.'+(''.join('\n- '+str(d['action'])+' en '+str(d['campaign'])+': '+str(d['reason']) for d in diff[:10]))+'\n\nEl borrador sigue sin aplicarse: revisa el diff y aprueba en su tarjeta.'
-    else:result['answer']='La validación de «'+title(row)+'» ('+row['id']+') no ha pasado: '+detail+'\n\nEl borrador se conserva y no se ha aplicado nada.'
+    else:result['answer']='La validación de «'+title(row)+'» ('+row['id']+') no ha pasado: '+(rejected or detail)+'\n\nEl borrador se conserva y no se ha aplicado nada.'
     return result
 
 

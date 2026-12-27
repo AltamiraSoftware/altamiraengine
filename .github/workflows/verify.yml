@@ -65,3 +65,5 @@ jobs:
         run: python tests/browser/browser_study_limit_smoke.py
       - name: Smoke de la biblioteca de investigación
         run: python tests/browser/browser_research_library_smoke.py
+      - name: Smoke de políticas y exenciones
+        run: python tests/browser/browser_policy_smoke.py

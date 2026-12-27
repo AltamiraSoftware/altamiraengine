@@ -94,6 +94,22 @@ def _removes(value):
     if isinstance(value,dict):return any(k=='remove' or (k=='status' and v=='REMOVED') or _removes(v) for k,v in value.items())
     return isinstance(value,(list,tuple)) and any(_removes(v) for v in value)
 
+_exemption=ContextVar('policy_exemption',default=None)
+
+@contextmanager
+def exemption(request):
+    """Permit for one authorized request; the caller got it from policy.authorized."""
+    if not request:
+        yield;return
+    mark=_exemption.set(request['id'])
+    try:yield
+    finally:_exemption.reset(mark)
+
+def _asks_exemption(data):
+    if isinstance(data,dict):
+        return any(k in ('exemptPolicyViolationKeys','policyValidationParameter','ignorablePolicyTopics') or _asks_exemption(v) for k,v in data.items())
+    return isinstance(data,list) and any(_asks_exemption(v) for v in data)
+
 def require_transport(url,data,method):
     """Called after quota wait and immediately before the HTTP request."""
     u=urlsplit(url)
@@ -103,6 +119,9 @@ def require_transport(url,data,method):
     if u.hostname in GOOGLE_WRITE_HOSTS and (verb=='DELETE' or u.path.endswith((':archive',':delete')) or (
             u.path.endswith(':mutate') and _removes(data))):
         raise _problem('Eliminación remota prohibida: el motor solo pausa o desactiva recursos.')
+    # Resending with these fields is the exemption request itself, dry run included.
+    if u.hostname=='googleads.googleapis.com' and _exemption.get() is None and _asks_exemption(data):
+        raise _problem('Solicitud de exención de política sin autorización específica del operador.')
     if u.hostname=='googleads.googleapis.com':
         if u.path.endswith((':searchStream',':search',':generateKeywordIdeas')):return
         if u.path.endswith(':mutate') and isinstance(data,dict) and data.get('validateOnly') is True:return

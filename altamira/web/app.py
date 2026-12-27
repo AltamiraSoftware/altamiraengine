@@ -39,6 +39,7 @@ from altamira.ai import jobs
 from altamira.core import runtime_control as control
 from altamira.ai import ai_usage
 from altamira.ads import search_actions as sa
+from altamira.ads import policy
 from altamira.evidence import evidence_flow
 from altamira.evidence import evidence_policy
 from altamira.evidence.context_service import ContextService, sanitize
@@ -343,10 +344,22 @@ def validate_saved(c,kind,rec):
             if landing['status']!=200:raise e.Problem('Landing final HTTP '+str(landing['status'])+'; corrige la URL.')
             for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
                 if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
-            e.validate_remote(c,rec['plan'])
+            exempt,fields=policy.authorized(db,c,rec,('AUTHORIZED','VALIDATED'))
+            with control.exemption(exempt):e.validate_remote(c,rec['plan'],**({'exemption':fields} if exempt else {}))
             validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing}
+            if exempt:
+                policy.advance(db,exempt,'VALIDATED')
+                validation['exemption']={'id':exempt['id'],'fingerprint':exempt['fingerprint'],'expires':exempt['expires']}
+                audit(c['id'],'policy.exemption.validated',i+' '+exempt['id'])
     except Exception as ex:
-        state(c,i,'DRAFT',{'validation_error':str(ex)[:1000] if isinstance(ex,e.Problem) else 'Validación interrumpida; no se ha aplicado el cambio.'})
+        failure={'validation_error':str(ex)[:1000] if isinstance(ex,e.Problem) else 'Validación interrumpida; no se ha aplicado el cambio.'}
+        found=getattr(ex,'errors',())
+        if policy.violations(found):
+            sent=getattr(ex,'operations',None) or (e.operations(c,rec['plan']) if kind=='plans' else [])
+            run=policy.record(db,c,kind,rec,found,sent)
+            failure['policy']=policy.summary(found,run)
+            audit(c['id'],'policy.rejected',i+' '+str(failure['policy']['violations'])+' infracciones')
+        state(c,i,'DRAFT',failure)
         raise
     state(c,i,'VALIDATED',validation)
     return get_work(c,i) if kind=='work' else get_plan(c,i)
@@ -363,9 +376,18 @@ def apply_campaign(c,rec):
     if landing['status']!=200:raise e.Problem('Landing final no disponible.')
     for url in {g.get('landing',rec['plan']['landing']) for g in rec['plan']['groups']}-{rec['plan']['landing']}:
         if o.check_landing(c,url)['status']!=200:raise e.Problem('Landing específica de grupo no disponible.')
+    exempt=fields=None
+    if validation.get('exemption'):
+        exempt,fields=policy.authorized(db,c,rec,('VALIDATED',))
+        if not exempt or exempt['fingerprint']!=validation['exemption']['fingerprint']:raise e.Problem('La exención autorizada ha caducado o ya no es válida. Vuelve a prepararla y a validar.')
     set_state(c,i,'APPLYING',validation)
-    try:result=e.apply_remote(c,rec['plan'])
+    if exempt:
+        policy.advance(db,exempt,'SENDING');audit(c['id'],'policy.exemption.sending',i+' '+exempt['id'])
+    try:
+        with control.exemption(exempt):result=e.apply_remote(c,rec['plan'],**({'exemption':fields} if exempt else {}))
+        policy.advance(db,exempt,'SENT')
     except Exception:
+        policy.advance(db,exempt,'UNCERTAIN')
         set_state(c,i,'REVIEW_REQUIRED',{'message':'No se confirmó la ejecución. Comprueba el inventario antes de volver a crear una campaña.'})
         raise
     set_state(c,i,'CREATED_PAUSED',result)
@@ -409,6 +431,8 @@ def approve_saved(c,kind,rec,confirm,fingerprint):
     if rec['status']!='VALIDATED':raise e.Problem('Validación requerida.')
     if kind=='plans':
         if confirm!=rec['plan']['name']:raise e.Problem('Confirmación exacta requerida.')
+        granted=(rec.get('result') or {}).get('exemption')
+        if granted and fingerprint!=granted['fingerprint']:raise e.Problem('Este borrador incluye una solicitud de exención: confirma su huella exacta en la tarjeta.')
         return execute_validated_record(c,kind,rec)
     if kind!='work' or rec.get('kind')!='optimization':raise e.Problem('Tipo no ejecutable.')
     actions={a['type'] for a in rec['payload']['actions']}
@@ -433,6 +457,7 @@ def validate_apply(c,kind,rec,*,explicit=False):
             if not explicit:raise e.Problem('Activación y puja requieren delegación específica.')
             # Caller already holds the process/file lock; use the same preflight as delegated execution.
             return apply_delegated(c,rec)
+    if kind=='plans' and ((rec.get('result') or {}).get('exemption') or policy.authorized(db,c,rec)[0]):raise e.Problem('Borrador con solicitud de exención: valida primero y confirma en su tarjeta.')
     # A prior valid diff is the version approved by the operator. Execution
     # still re-reads, revalidates and compares it; refreshing it here would
     # both duplicate calls and silently replace an already approved diff.
@@ -658,8 +683,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query)
-            if u.path in ('/','/style.css','/app.js','/presentation.js','/tasks.js','/research.js'):
-                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js','/research.js':'research.js'}[u.path]
+            if u.path in ('/','/style.css','/app.js','/presentation.js','/tasks.js','/research.js','/policy.js'):
+                file={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/presentation.js':'presentation.js','/tasks.js':'tasks.js','/research.js':'research.js','/policy.js':'policy.js'}[u.path]
                 typ='text/html' if file=='index.html' else 'text/css' if file=='style.css' else 'text/javascript'
                 return self.send((ROOT/'static'/file).read_bytes(),content_type=typ+'; charset=utf-8')
             if u.path=='/api/runtime':return self.send(control.status(db))
@@ -677,6 +702,10 @@ class Handler(BaseHTTPRequestHandler):
                     if args['include_legacy'] not in ('true','false'):raise e.Problem('Filtro histórico inválido.')
                     args['include_legacy']=args['include_legacy']=='true'
                 return self.send(ProposalService(db,c).list(args))
+            if u.path=='/api/policy':
+                ident=q.get('id',[''])[0];kind=q.get('kind',['plans'])[0]
+                if kind not in ('plans','work'):raise e.Problem('Tipo de propuesta inválido.')
+                return self.send(policy.review(db,c,kind,get_plan(c,ident) if kind=='plans' else get_work(c,ident)))
             if u.path=='/api/proposals/get':
                 return self.send(ProposalService(db,c).get(q.get('id',[''])[0],q.get('kind',[''])[0]))
             if u.path=='/api/experiments':return self.send({'items':experiments.list_items(db,c)})
@@ -1000,6 +1029,13 @@ class Handler(BaseHTTPRequestHandler):
                     c=e.client(c['id']);rec=get_work(c,body.get('id'))
                     return self.send(approve_saved(c,'work',rec,body.get('confirm'),body.get('fingerprint')))
             if path=='/api/settings':return self.send(update_settings(c,body))
+            if path in ('/api/policy/prepare','/api/policy/authorize','/api/policy/cancel'):
+                with mutation_lock():
+                    c=e.client(c['id']);rec=get_plan(c,body.get('id'));check_record_account(c,rec,require=True);step=path.rsplit('/',1)[1]
+                    out=policy.prepare(db,c,rec,body) if step=='prepare' else policy.authorize(db,c,rec,body) if step=='authorize' else policy.cancel(db,c,rec)
+                    if step=='cancel' and rec['status']=='VALIDATED' and (rec.get('result') or {}).get('exemption'):set_state(c,rec['id'],'DRAFT',{'message':'Exención cancelada; vuelve a validar el borrador.'})
+                    audit(c['id'],'policy.exemption.'+step,rec['id']+' '+str((out['exemption'] or {}).get('id')))
+                return self.send(out)
             if path=='/api/plans/create':return self.send(save_plan(c,body.get('plan')))
             if path=='/api/plans/validate':
                 with mutation_lock():

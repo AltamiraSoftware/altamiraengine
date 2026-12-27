@@ -29,6 +29,12 @@ cuenta real.
 | AT-21 Restaurar una copia | Cubierta | `tests/ops/test_config_backup.py::test_database_restore_is_quarantined_without_changing_original`, `tests/evidence/test_research_archive.py::test_backup_restores_originals_and_versions` |
 | AT-22 PMax y vídeo | Parcial | No existe ninguna acción que los edite; falta la prueba de la respuesta |
 
+## Defectos de los pilotos
+
+| Caso | Estado | Prueba |
+|---|---|---|
+| Borrador `f23419313bd04861a7401a297bde767f`: siete rechazos de salud | Cubierta con datos sintéticos; falta repetir la validación en la cuenta real | `tests/ads/test_policy.py`, `tests/browser/browser_policy_smoke.py` |
+
 ## Piloto real, por cliente
 
 Primero lectura y conciliación; después `validateOnly`; por último una mutación

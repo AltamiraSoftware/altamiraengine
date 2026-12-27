@@ -107,7 +107,7 @@ class ProposalHTTP(unittest.TestCase):
         self.assertEqual(saved['status'], 'DRAFT')
 
     def test_presentation_assets_are_served_with_csp(self):
-        for path in ('/presentation.js', '/tasks.js', '/research.js'):
+        for path in ('/presentation.js', '/tasks.js', '/research.js', '/policy.js'):
             con = http.client.HTTPConnection('127.0.0.1', self.port)
             con.request('GET', path)
             response = con.getresponse()

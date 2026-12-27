@@ -487,7 +487,9 @@ def validate(c,p):
     if len(live_urls)>20:raise e.Problem('Demasiadas landings en una activación de grupo; revisa destinos.')
     for url in live_urls:
         if check_landing(c,url)['status']!=200:raise e.Problem('Landing RSA final no disponible.')
-    e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':True})
+    try:e.ads(c,'mutate',{'mutateOperations':a['operations'],'partialFailure':False,'validateOnly':True})
+    except e.APIProblem as ex:
+        ex.operations=a['operations'];raise
     return a
 def execute(c,p,stamp,*,budget_consent=False,reviewed_diff=False):
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
