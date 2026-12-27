@@ -52,7 +52,7 @@ class ToolsDeclared(unittest.TestCase):
     def test_prepare_measurement_accepts_every_staged_kind(self):
         schema = next(t for t in ai.TOOLS if t['function']['name'] == 'prepare_measurement')
         kinds = schema['function']['parameters']['properties']['kind']['enum']
-        self.assertEqual(set(kinds), {'ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link',
+        self.assertEqual(set(kinds), {'ga4_web_stream', 'ga4_event_rule', 'ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link',
                                       'ads_ga4_conversion', 'gtm_publish'})
 
     def test_router_and_evidence_policy_classify_them(self):

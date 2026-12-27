@@ -65,3 +65,40 @@ Las pruebas son sintéticas. La compatibilidad real de los tipos y parámetros d
 - Referencias: https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/create ; https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams.eventCreateRules .
 
 No se crea propiedad GA4 ni contenedor GTM desde cero, no se escribe un sitemap, no se cambia código de webs cliente. La publicación de la variable nueva sigue fuera del permiso existente. Pendiente piloto real, reconciliación guiada de incidencias, comprobación runtime CMP/Preview y ampliación de plantillas.
+
+## Incremento 5: preparación de certificación y prueba sintética
+
+La comprobación del recorrido incorpora una matriz de evidencia por cliente y
+evento: flujo propio, versión GTM publicada, vínculo directo GA4–Ads,
+autoetiquetado, GSC, recepción agregada, evento clave y acción Ads comercial.
+Una coincidencia estática o un agregado nunca certifican. No se convierte la
+ausencia en cero, ni se acepta inventario incompleto, acciones de otra propiedad
+o cuenta, o varias acciones coincidentes. El titular Ads se normaliza tanto
+desde un ID como desde el nombre de recurso customers/{id}.
+
+El contrato sintético Chromium se ejecuta en CI: rechazo de formularios
+inválidos y fallos, éxito único, separación de dataLayer y entrega GA4 simulada,
+doble clic, recarga, ausencia de datos de formulario y retiro de consentimiento
+durante el envío. El envío funcional sigue siendo posible sin analítica.
+
+### Criterio del piloto real
+
+1. Registrar el ámbito exacto (cliente, dominio, despliegue, versión GTM,
+   propiedad y flujo GA4, cuenta Ads, acción y propiedad GSC).
+2. Usar Preview y un receptor/flujo de pruebas aislado. No enviar formularios
+   reales ni simular clics de anuncios. Confirmar éxito, fallo y cancelación,
+   aceptación/rechazo/retirada de consentimiento, deduplicación y ausencia de
+   datos personales o de salud en tráfico.
+3. Conciliar la recepción individual en el flujo correcto con un resultado
+   de negocio único. Separar configuración de evento clave de recepción.
+4. Verificar una conversión atribuida válida cuando exista, objetivos pujables y
+   acciones primarias de cada campaña; microconversiones no equivalen a leads.
+5. Comprobar propiedad GSC y vínculo nativo en GA4. Documentar lo que la API
+   no expone; no declarar verificado por la presencia de datos agregados.
+6. Conservar evidencia saneada, fecha y versión; ante cambios o discrepancias
+   volver a verificar. Nunca convertir una prueba sintética en certificación real.
+
+La matriz permanece NOT_CERTIFIED. Aún falta captura y persistencia de evidencia
+runtime real con invalidación por cambios, y unirla a la puerta de delegación de
+Ads (actualmente declarada por el operador). El incremento no cambia esa puerta
+ni publica en Google. No constituye certificación de Google o de un auditor externo.

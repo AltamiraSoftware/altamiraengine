@@ -21,6 +21,14 @@ def signals(page):
     return page.evaluate('window.__signals')
 
 
+def deliveries(page):
+    return page.evaluate('window.__ga4')
+
+
+def accepted(page):
+    return page.evaluate('window.__accepted')
+
+
 def leads(rows):
     return [x for x in rows if x.get('event') in ('lead_form_success', 'generate_lead')]
 
@@ -28,16 +36,22 @@ def leads(rows):
 def main():
     url = (Path(__file__).resolve().parents[1] / 'support/measurement_contract.html').as_uri()
     errors = []
+    external_requests = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True, args=['--no-sandbox'])
-        page = browser.new_page()
+        page = browser.new_page(service_workers='block')
+        def block_network(route):
+            external_requests.append(route.request.url.split('?')[0])
+            route.abort()
+        page.route('http://**/*', block_network)
+        page.route('https://**/*', block_network)
         page.on('pageerror', lambda error: errors.append(str(error)))
 
         # 1. Invalid form: attempt only, never a lead.
         page.goto(url)
         page.click('#submit')
         rows = signals(page)
-        assert not leads(rows), rows
+        assert not leads(rows) and not deliveries(page) and accepted(page) == 0, rows
         assert any(x['event'] == 'form_submit_attempt' and x.get('valid') is False for x in rows), rows
 
         # 2. Server error: attempt with error, never a lead.
@@ -47,7 +61,7 @@ def main():
         page.click('#submit')
         expect(page.locator('#status')).to_contain_text('Error')
         rows = signals(page)
-        assert not leads(rows), rows
+        assert not leads(rows) and not deliveries(page) and accepted(page) == 0, rows
         assert any(x['event'] == 'form_submit_attempt' and x.get('error') is True for x in rows), rows
 
         # 3. Success: exactly one lead signal of each kind, payload free of form data.
@@ -58,9 +72,11 @@ def main():
         expect(page.locator('#status')).to_contain_text('Solicitud recibida')
         rows = signals(page)
         success = [x for x in rows if x['event'] == 'lead_form_success']
-        generated = [x for x in rows if x['event'] == 'generate_lead']
-        assert len(success) == 1 and len(generated) == 1, rows
-        blob = json.dumps(rows)
+        generated = deliveries(page)
+        assert len(success) == 1 and len(generated) == 1 and accepted(page) == 1, rows
+        assert success == [{'event': 'lead_form_success'}], success
+        assert generated == [{'event': 'generate_lead', 'destination': 'G-TEST123'}], generated
+        blob = json.dumps(rows + generated)
         for secret in SECRETS:
             assert secret not in blob, secret
         for key in FORM_FIELDS:
@@ -72,25 +88,34 @@ def main():
         page.goto(url)
         page.fill('#name', SECRETS[0]); page.fill('#phone', SECRETS[1])
         page.evaluate("document.getElementById('lead').requestSubmit();document.getElementById('lead').requestSubmit()")
-        page.wait_for_timeout(120)
+        expect(page.locator('#status')).to_contain_text('Solicitud recibida')
         rows = signals(page)
         assert len([x for x in rows if x['event'] == 'lead_form_success']) == 1, rows
+        assert len(deliveries(page)) == 1 and accepted(page) == 1
         # Reload starts a fresh page: no signal is replayed.
         page.reload()
-        assert signals(page) == [], signals(page)
+        assert signals(page) == [] and deliveries(page) == [] and accepted(page) == 0
 
-        # 5. Consent denied: no lead signal.
+        # 5. Consent denied: business submission succeeds, no analytics signal.
         page.goto(url)
         page.evaluate('window.__config.consent.analytics=false')
         page.fill('#name', SECRETS[0]); page.fill('#phone', SECRETS[1])
         page.click('#submit')
-        rows = signals(page)
-        assert not leads(rows), rows
+        expect(page.locator('#status')).to_contain_text('Solicitud recibida')
+        assert accepted(page) == 1 and signals(page) == [] and deliveries(page) == []
+
+        # 6. Withdrawing consent while the request is in flight must not emit.
+        page.goto(url)
+        page.fill('#name', SECRETS[0]); page.fill('#phone', SECRETS[1])
+        page.evaluate("document.getElementById('lead').requestSubmit();window.__config.consent.analytics=false")
+        expect(page.locator('#status')).to_contain_text('Solicitud recibida')
+        assert accepted(page) == 1 and not leads(signals(page)) and not deliveries(page)
 
         assert not errors, errors
+        assert not external_requests, 'The fixture must never contact an external service.'
         browser.close()
     print(json.dumps({'browser': 'Chromium', 'invalid_no_lead': True, 'error_no_lead': True, 'success_single_signal': True,
-                      'payload_without_form_data': True, 'double_click_single_signal': True, 'consent_no_lead': True,
+                      'payload_without_form_data': True, 'double_click_single_signal': True, 'consent_no_analytics_business_accepted': True, 'consent_withdrawal': True,
                       'page_errors': errors}))
 
 
