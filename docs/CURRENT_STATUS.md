@@ -25,7 +25,8 @@ Una ruta, herramienta o acción de esa lista no puede desaparecer sin que falle
 | P0 Contrato y línea base | Hecha en esta rama |
 | P1 Datos y JSON maestro | Hecha en esta rama, con pruebas sintéticas |
 | P2 Plan de evidencias y auditoría integral | Empezada: ver H-02 y H-03 en la matriz |
-| P3 Propuestas y controles unificados | Pendiente |
+| Cierre de los pilotos (fases A–E) | Hecho con cuentas y respuestas simuladas. Falta repetir los casos con el proveedor y la cuenta reales: ver [ACCEPTANCE_TESTS](ACCEPTANCE_TESTS.md#defectos-de-los-pilotos) |
+| P3 Propuestas y controles unificados | Empezada: diseño y borrador comparten generador y validador |
 | P4 Experiencia entre disciplinas | Pendiente, salvo la pantalla de investigaciones |
 | P5 Seguimiento y aprendizaje | Hay base en `evidence/learning.py`; falta el origen comercial real |
 | P6 Más integraciones | No empezar antes de P5 |
@@ -48,6 +49,9 @@ llama. Ningún paso borra datos ni tablas.
 ## Limitaciones conocidas
 
 - Ninguna escritura real está verificada con ningún cliente.
+- El generador de campañas no se ha probado con un modelo real: las pruebas usan
+  respuestas simuladas. Los límites de longitud y el control del borrador no dependen
+  del modelo; la calidad de los textos sí.
 - El texto de un PDF solo se extrae en Linux con `pdftotext` y `prlimit`. En
   Windows se conserva el original y se avisa.
 - Reimportar un archivo con los mismos bytes devuelve la versión que ya existe y

@@ -98,3 +98,14 @@ valide el lote entero y compruebe que todo nace en pausa.
 - La geografía sale de la ficha del cliente. El modelo no escribe IDs ni estados.
 - La evidencia de una tarea se reutiliza durante 24 horas; después se vuelve a leer.
 - Una tarea no autoriza nada en Google Ads. Las revisiones programadas no crean tareas.
+
+## Apartados del estudio y herramientas por fase
+
+- `altamira/evidence/research_sections.py` relaciona la petición con los apartados del
+  archivo: primero los que nombra el operador, después los propios del objetivo. Si se
+  cita una fase, filtra por ella. Límite: 6 tipos y unos 10 000 caracteres. El permiso
+  para la IA y los campos reservados se aplican igual que en las consultas del modelo.
+- `altamira/ai/guides.py` guarda las instrucciones de cada grupo de herramientas. Las
+  reglas de seguridad viajan siempre; el resto, con su grupo o al ampliarlo.
+- En lanzamientos y ediciones no se vuelven a ofrecer las lecturas generales que el
+  motor ya ha hecho; al guardar, solo quedan las que completan o comprueban la propuesta.

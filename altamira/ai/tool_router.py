@@ -14,7 +14,9 @@ GROUPS={
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
     'landing':frozenset({'browse_landing','check_landing','audit_landing','capture_cro_scan','list_cro_scans','get_cro_scan'}),
     'research':frozenset({'read_research','search_research','list_research_archive','search_research_archive','get_research_section','compare_research_ads','keyword_planner'}),
-    'memory':frozenset({'list_client_documents','get_client_document','list_strategic_memory','get_strategic_memory','prepare_strategic_memory'}),
+    'memory':frozenset({'list_client_documents','get_client_document','list_strategic_memory','get_strategic_memory',
+    'check_landing','browse_landing','compare_research_ads','campaign_settings_audit','review_ads_optimization','measurement_audit',
+    'prepare_strategic_memory','prepare_measurement','prepare_gtm_workspace','prepare_experiment'}),
     'learning':frozenset({'list_learning_evidence','get_learning_evidence','list_experiments','get_experiment','prepare_experiment','list_official_knowledge','get_official_knowledge','list_review_runs'}),
     'business':frozenset({'list_business_days','list_business_comparisons','get_business_comparison'}),
 }
@@ -56,6 +58,15 @@ def route(text,mode='focused'):
     if 'campaigns' in hits:hits.add('ads')
     if not hits:return set(GROUPS),'ambiguous'
     return hits,'focused'
+
+# Broad reads the engine already did before a launch or an edit reaches the model.
+READ=frozenset({'get_client_context','read_ads','diagnose_account','sem_quality','sem_monitor','list_saved_diagnoses','list_client_documents','list_research_archive','read_research','list_delegations'})
+# Once a proposal is due, only what completes or checks it.
+PROPOSE=GROUPS['campaigns']|{'read_detail','lookup_geo','creative_audit','keyword_planner','search_research','search_research_archive','get_research_section','get_client_document','get_strategic_memory','prepare_strategic_memory'}
+
+def collected(groups,mode):
+    """Tools of the initial groups that this phase does not need."""
+    return names(groups)-PROPOSE if mode=='save' else READ
 
 def names(groups):
     return CORE.union(*(GROUPS[g] for g in groups))

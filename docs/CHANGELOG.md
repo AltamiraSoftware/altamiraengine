@@ -18,6 +18,13 @@ su fecha. Lo vigente está en [CURRENT_STATUS](CURRENT_STATUS.md).
   sobreviven a truncamientos, errores del proveedor y reinicios. «Continúa» genera
   solo lo que falta. Un diagnóstico ya no sustituye a la campaña pedida. Ver
   [EVIDENCE_FLOW](EVIDENCE_FLOW.md#tareas-y-entregables).
+- **Investigación según la petición (fase D):** el motor elige qué apartados del estudio
+  leer (fases, tareas, competidores, decisiones…) y los cita con versión y fecha, sin
+  esperar a que el modelo los pida. Si un apartado no existe, lo dice.
+- **Contexto más corto (fase E):** las instrucciones del asistente se envían por grupo
+  de herramientas y cada fase ofrece solo las que necesita. En la cuenta sintética, las
+  instrucciones bajan entre un 31 % y un 51 %; el diseño de una campaña pasa de unos
+  66 000 a 18 000 caracteres por llamada.
 - **Borradores equivalentes (fase E):** si ya hay uno pendiente muy parecido, el
   asistente ofrece revisarlo antes de crear otro.
 

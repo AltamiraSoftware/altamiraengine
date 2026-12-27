@@ -34,7 +34,8 @@ _COMMANDS = (
     ('continue', re.compile(_POLITE + r'(?:continua|sigue|termina|completa|retoma|reintenta)\w*(?:\s+(?:con\s+)?(?:la|el|los|esta|este)\s+(?:campana|diseno|tarea|anuncios|propuesta|borrador|plan|analisis))?(?:\s+pendientes?)?\W*$')),
     ('discard', re.compile(_POLITE + r'(?:descarta|olvida|cancela)\w*(?:\s+(?:el|la|esta|este)\s+(?:diseno|vista previa|tarea))?(?:\s+pendiente)?\W*$')),
 )
-_CHANGE = re.compile(_POLITE + r'(?:cambia|sube|baja|anade|agrega|quita|elimina|ajusta|reduce|usa|pon|mejora|modifica|corrige|incluye|sustituye|reescribe|acorta|haz)\w*\b')
+_CHANGE = re.compile(_POLITE + r'(?:cambia|sube|baja|anade|agrega|quita|elimina|ajusta|reduce|usa|pon|mejora|modifica|corrige|incluye|sustituye|reescribe|acorta)\w*\b')
+_PART = re.compile(r'\b(?:presupuesto|cpc|pujas?|grupos?|keywords?|palabras?|terminos?|negativas?|landings?|urls?|nombre|servicios?|euros|objetivo|diseno|supuestos?)\b')
 _ABOUT_DESIGN = re.compile(r'\b(?:el|del|al) diseno\b|\bla vista previa\b|\bcampana disenada\b')
 _ADS_CHANGE = re.compile(r'\b(?:anuncios?|titular\w*|descripcion\w*|rsa|textos?|tono|copys?)\b')
 FRESH_DRAFT = re.compile(r'\b(?:otro|nuevo)\s+borrador\b|\bborrador\s+(?:nuevo|aparte|distinto)\b|\botra\s+(?:propuesta|campana)\b|\bpropuesta\s+(?:nueva|aparte)\b')
@@ -57,8 +58,11 @@ def command(text, task, previous):
             return name if name == 'discard' or task['kind'] == KIND or task['state'] == 'INTERRUPTED' else None
     if task['kind'] != KIND or not task['payload'].get('work', {}).get('outline'):
         return None
+    if any(normalize(name) in n for name in (task['payload'].get('brief') or {}).get('live', ())):
+        return None      # A campaign that already runs in the account, not this design.
     shown = task['id'] in previous or bool(task.get('record') and task['record'] in previous)
-    return 'change' if _CHANGE.match(n) and (shown or _ABOUT_DESIGN.search(n)) else None
+    part = _PART.search(n) or _ADS_CHANGE.search(n)
+    return 'change' if _CHANGE.match(n) and part and (shown or _ABOUT_DESIGN.search(n)) else None
 
 
 def _brief(request, planned):
@@ -82,7 +86,7 @@ def _brief(request, planned):
         documents.pop()
     known = {r['landing'] for r in ((packet.get('plan:research') or {}).get('data') or {}).get('rows', []) if r.get('landing')}
     known |= {u for a in ((packet.get('plan:ads_config') or {}).get('data') or {}).get('ads', []) if isinstance(a, dict) for u in re.findall(r'https://[^\s"\\\']+', json.dumps(a))}
-    return {'request': sanitize(request), 'evidence': chosen, 'facts': documents, 'known_urls': sorted(known)[:60], 'read_at': datetime.now(timezone.utc).isoformat()}
+    return {'request': sanitize(request), 'evidence': chosen, 'facts': documents, 'known_urls': sorted(known)[:60], 'live': [x['name'] for x in planned.discovered.get('campaigns', []) if len(str(x.get('name') or '')) >= 4], 'read_at': datetime.now(timezone.utc).isoformat()}
 
 
 def pending_drafts(ctx, kind=KIND):

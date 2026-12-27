@@ -96,6 +96,13 @@ class Design(Case):
         self.assertNotEqual(r['completion'], 'campaign')
         self.assertEqual(self.task(('PREVIEW',))['kind'], 'campaign')
 
+    def test_only_a_change_to_the_design_reaches_it(self):
+        self.design()
+        task, shown = self.task(), 'Vista previa · diseño ' + self.task()['id']
+        for text, expected in (('Sube el presupuesto a 180', 'change'), ('Reescribe los titulares más cercanos', 'change'), ('Mejora la medición', None), ('Haz una auditoría de la cuenta', None),
+                               ('Cambia el presupuesto de ' + F.SEARCH_NAME, None), ('Guárdala', 'save'), ('Guarda una nota', None), ('Continúa', 'continue'), ('Descarta el diseño', 'discard'), ('Cancela la campaña', None)):
+            self.assertEqual(campaign_task.command(text, task, shown), expected, text)
+
     def test_other_requests_are_not_captured(self):
         for text in ('Diseña una campaña de vídeo', 'Prepara y guarda un borrador para la campaña X con keywords', 'Dame un plan para la campaña', F.PROMPT, 'Pausa la campaña X'):
             self.assertFalse(campaign_task.requested(text), text)

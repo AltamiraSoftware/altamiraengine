@@ -36,6 +36,8 @@ cuenta real.
 | Borrador `f23419313bd04861a7401a297bde767f`: siete rechazos de salud | Cubierta con datos sintéticos; falta repetir la validación en la cuenta real | `tests/ads/test_policy.py`, `tests/browser/browser_policy_smoke.py` |
 | «Estudia mis servicios y archivos adjuntos. Diseña una campaña Search pausada con anuncios y landing» | Cubierta con respuestas simuladas del modelo; falta repetirla con el proveedor real | `tests/ai/test_campaign_task.py`, `tests/browser/browser_campaign_smoke.py` |
 | Truncamiento o error del proveedor a mitad de una campaña | Cubierta con respuestas simuladas | `tests/ai/test_task_recovery.py` |
+| El asistente no consultaba el estudio si el modelo no lo pedía | Cubierta con datos sintéticos | `tests/evidence/test_research_sections.py` |
+| Contexto redundante y demasiadas herramientas | Medida con datos sintéticos; falta comprobar la calidad con el proveedor real | `tests/ai/test_phase_context.py` |
 | Borradores repetidos de la misma campaña | Cubierta con datos sintéticos | `tests/ai/test_draft_duplicates.py` |
 
 ## Piloto real, por cliente
