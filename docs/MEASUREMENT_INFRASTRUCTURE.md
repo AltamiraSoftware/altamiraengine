@@ -131,3 +131,64 @@ reglas no expuestas, objetivos efectivos de campaña o despliegue web real.
 Falta el adaptador de captura runtime, verificación independiente de los
 artefactos y correlación con entrega GA4/Ads. No hay escritura Google ni cambio
 de la puerta de delegación de Ads.
+
+## Incremento 7: captura runtime offline, no recepción real
+
+El CLI local ejecuta seis escenarios Chromium sobre una exportación **de confianza**
+del cliente, con un origen reservado `https://altamira-pilot.invalid`. El
+bundle se congela en memoria, con límites de archivos y bytes y sin enlaces
+simbólicos; se registra SHA-256 de los activos y del perfil. Las peticiones se
+interceptan, la operación de negocio se responde mediante un mock local, los
+intentos de colecta GA4 reconocibles reciben un 204 local y el resto se bloquea.
+Se bloquean service workers y WebSockets. No usar bundles no confiables ni
+perfiles de navegador reales. El aislamiento de Playwright no sustituye un
+sandbox de sistema operativo contra código malicioso.
+
+### Flujo del operador
+
+1. Crea un plan y piloto en Medición, con los activos y la revisión vigente.
+2. Prepara una exportación estática/fixture QA con JS y CMP locales. Si el
+   proyecto requiere GTM remoto, backends externos o scripts no empaquetados,
+   la prueba quedará incompleta: no se habilita esa salida para hacerla pasar.
+3. Copia `config/measurement_runtime.example.json` y reemplaza los selectores y
+   el endpoint/JSON del mock por los de ese bundle. No uses datos reales.
+4. Instala Playwright y Chromium en el entorno local:
+
+   ```bash
+   python -m pip install playwright
+   python -m playwright install chromium
+   ```
+
+5. Desde la raíz de AltamiraEngine, ejecuta (sustituye los placeholders):
+
+   ```bash
+   python -m altamira.measurement.measurement_runtime --client daniela --pilot ID_PILOTO --revision SHA_WEB_COMPLETO --event generate_lead --site-root RUTA_EXPORTACION_QA --profile RUTA_PERFIL_JSON --confirm "CAPTURAR PILOTO ID_PILOTO"
+   ```
+
+6. Reconsulta el historial del piloto en Medición. Se guarda un reporte
+   inmutable por macroevento, si la configuración es vigente antes y después
+   de la captura. No se acepta un informe runtime arbitrario por HTTP. Un
+   resultado FAIL es visible en el estado del piloto; PASS no rellena
+   automáticamente ninguna atestación manual ni certifica una conversión.
+
+Los escenarios comprueban default denegado anterior a la interacción,
+aceptación, rechazo, retirada, éxito/error simulado, doble envío y formulario
+inválido. Se observa el contador de la señal dataLayer y de intentos GA4
+reconocibles hacia el Measurement ID del piloto. Se buscan canarios sintéticos
+y claves sensibles en tráfico externo reconocido; no se guardan URLs, payloads,
+capturas, credenciales ni datos de los campos. Una ausencia de canarios no
+es una auditoría exhaustiva de PII. La ventana de observación es finita.
+El protocolo de transporte browser `g/collect` es heurístico y no una API
+pública garantizada; formatos no reconocidos o recursos bloqueados producen
+INCONCLUSIVE. El verificador aplica **Consent Mode básico** exclusivamente:
+en avanzado pueden existir pings sin cookies con consentimiento denegado,
+que no deben diagnosticarse como infracción por este contrato.
+
+Pendiente: comprobar un despliegue autenticado, GTM real/Preview, el backend
+real controlado y recepción individual en GA4 y Ads. La captura offline no
+modifica la autorización publicitaria y no prueba atribución. No se genera
+tráfico analítico real ni se realizan escrituras de Google.
+
+Referencias: https://developers.google.com/tag-platform/security/concepts/consent-mode
+y https://playwright.dev/python/docs/api/class-browsercontext (intercepción y
+service workers).

@@ -142,6 +142,50 @@ class PilotTests(unittest.TestCase):
         with self.assertRaises(e.Problem):
             pilot.start(self.db,CLIENT,self.record['id'],'unverified',reviewed=True,confirm='INICIAR PILOTO '+self.record['id'])
 
+    def test_runtime_capture_bound_to_pilot_and_immutable(self):
+        from altamira.measurement import measurement_runtime as runner
+        from tests.measurement.test_measurement_runtime import PROFILE
+        run=self.start()
+        report={'status':'PASS','source':'OFFLINE_BROWSER_CAPTURE','certification':'NOT_CERTIFIED',
+                'google_receipt':'NOT_TESTED','business_backend':'MOCKED','event':'generate_lead'}
+        with patch.object(runner,'run_bundle',return_value=report) as capture:
+            with self.assertRaises(e.Problem):
+                pilot.run_runtime(self.db,CLIENT,run['id'],REV,'generate_lead','fixture',PROFILE,confirm='wrong')
+            with self.assertRaises(e.Problem):
+                pilot.run_runtime(self.db,CLIENT,run['id'],REV,'appointment_booked','fixture',PROFILE,confirm='CAPTURAR PILOTO '+run['id'])
+            capture.assert_not_called()
+            result=pilot.run_runtime(self.db,CLIENT,run['id'],REV,'generate_lead','fixture',PROFILE,confirm='CAPTURAR PILOTO '+run['id'])
+            self.assertEqual(result['runtime'][0]['report'],report)
+            self.assertEqual(result['certification'],'NOT_CERTIFIED')
+            self.assertEqual(result['results'],[])
+            self.assertEqual(result['status'],'IN_PROGRESS')
+            capture.assert_called_once_with('fixture',PROFILE,'generate_lead','G-ABCD1234',chromium_path=None)
+            with self.assertRaises(e.Problem):
+                pilot.run_runtime(self.db,CLIENT,run['id'],REV,'generate_lead','fixture',PROFILE,confirm='CAPTURAR PILOTO '+run['id'])
+        history=pilot.list_pilots(self.db,CLIENT,self.record['id'])
+        self.assertEqual(history[0]['runtime'][0]['report_sha256'],pilot.mw.digest(report))
+
+    def test_runtime_drift_after_capture_prevents_persistence(self):
+        from altamira.measurement import measurement_runtime as runner
+        from tests.measurement.test_measurement_runtime import PROFILE
+        run=self.start()
+        def change(*a,**kw):
+            self.ev['inventory']['gtm']['published']['version']='9'
+            return {'status':'PASS','source':'OFFLINE_BROWSER_CAPTURE'}
+        with patch.object(runner,'run_bundle',side_effect=change):
+            result=pilot.run_runtime(self.db,CLIENT,run['id'],REV,'generate_lead','fixture',PROFILE,confirm='CAPTURAR PILOTO '+run['id'])
+        self.assertEqual(result['status'],'STALE')
+        self.assertEqual(result['runtime'],[])
+
+    def test_runtime_failure_is_visible_without_attestation(self):
+        from altamira.measurement import measurement_runtime as runner
+        from tests.measurement.test_measurement_runtime import PROFILE
+        run=self.start()
+        with patch.object(runner,'run_bundle',return_value={'status':'FAIL','source':'OFFLINE_BROWSER_CAPTURE'}):
+            result=pilot.run_runtime(self.db,CLIENT,run['id'],REV,'generate_lead','fixture',PROFILE,confirm='CAPTURAR PILOTO '+run['id'])
+        self.assertEqual(result['status'],'FAILED')
+        self.assertEqual(result['certification'],'NOT_CERTIFIED')
+
     def test_ambiguous_or_incomplete_capture_blocks_start(self):
         self.ev['inventory']['gtm']['published']['truncated']=True
         with self.assertRaises(e.Problem): self.start()

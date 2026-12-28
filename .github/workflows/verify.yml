@@ -61,6 +61,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Contrato sintético de medición (consentimiento, éxito y duplicados)
         run: python tests/browser/browser_measurement_contract_smoke.py
+      - name: Captura offline de medición y detección de destino/PII
+        run: python tests/browser/browser_measurement_runtime_smoke.py
       - name: Smoke de la pestaña Medición
         run: python tests/browser/browser_measurement_ga4_smoke.py
       - name: Smoke de importación de estudio

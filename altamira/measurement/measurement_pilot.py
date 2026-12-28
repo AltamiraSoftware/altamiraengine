@@ -158,6 +158,11 @@ def _ensure(d):
       verdict TEXT NOT NULL, artifact_sha256 TEXT NOT NULL,
       PRIMARY KEY(pilot,case_id), FOREIGN KEY(pilot) REFERENCES measurement_pilots(id))""")
 
+    d.execute("""CREATE TABLE IF NOT EXISTS measurement_pilot_runtime(
+      pilot TEXT NOT NULL, event TEXT NOT NULL, recorded TEXT NOT NULL,
+      report_sha256 TEXT NOT NULL, report TEXT NOT NULL,
+      PRIMARY KEY(pilot,event), FOREIGN KEY(pilot) REFERENCES measurement_pilots(id))""")
+
 
 def _load(d, c, ident):
     if not isinstance(ident, str) or not re.fullmatch(r'[0-9a-f]{32}', ident):
@@ -181,12 +186,15 @@ def _summary(d, c, row, *, live=False, unavailable=False):
                 'started': row['started'], 'expires': row['expires'], 'certification': 'NOT_CERTIFIED'}
     definitions = json.loads(row['cases'])
     results = [dict(r) for r in d.execute('SELECT case_id,recorded,verdict,artifact_sha256 FROM measurement_pilot_results WHERE pilot=? ORDER BY recorded,case_id', (row['id'],))]
+    runtime = [{'event': r['event'], 'recorded': r['recorded'], 'report_sha256': r['report_sha256'],
+                'report': json.loads(r['report'])} for r in d.execute(
+                    'SELECT event,recorded,report_sha256,report FROM measurement_pilot_runtime WHERE pilot=? ORDER BY event', (row['id'],))]
     status = ('STALE' if row['invalidated'] else 'EXPIRED' if expired else 'UNVERIFIABLE' if unavailable
-              else 'NOT_REVALIDATED' if not live else 'FAILED' if any(r['verdict'] == 'FAIL' for r in results)
+              else 'NOT_REVALIDATED' if not live else 'FAILED' if any(r['verdict'] == 'FAIL' for r in results) or any(r['report']['status']=='FAIL' for r in runtime)
               else 'REVIEWED_NOT_CERTIFIED' if len(results) == len(definitions) else 'IN_PROGRESS')
     return {'id': row['id'], 'plan_id': row['plan_id'], 'started': row['started'], 'expires': row['expires'],
             'snapshot': json.loads(row['snapshot']), 'cases': definitions,
-            'results': [{**r, 'source': 'OPERATOR_ATTESTATION'} for r in results],
+            'results': [{**r, 'source': 'OPERATOR_ATTESTATION'} for r in results], 'runtime': runtime,
             'status': status, 'certification': 'NOT_CERTIFIED',
             'confirmation': 'REGISTRAR PILOTO ' + row['id'],
             'note': 'Huella de configuración leída; SHA web declarado por el operador. Los hashes de artefactos '
@@ -221,7 +229,7 @@ def list_pilots(db, c, plan_id):
             (c['id'], plan_id))]
 
 
-def _revalidate(db, c, ident, web_revision, result=None):
+def _revalidate(db, c, ident, web_revision, result=None, runtime=None):
     revision(web_revision)
     with closing(db()) as d, d:
         _ensure(d)
@@ -261,6 +269,18 @@ def _revalidate(db, c, ident, web_revision, result=None):
                 raise e.Problem('Resultado inmutable. Abre otro piloto para repetir la prueba.')
             d.execute('INSERT INTO measurement_pilot_results VALUES(?,?,?,?,?)',
                       (ident, case_id, now().isoformat(), verdict, digest))
+        if runtime is not None:
+            event, expected, report = runtime
+            if expected != current['fingerprint']:
+                raise e.Problem('La huella del piloto cambió durante la captura.')
+            if event + ':business' not in {x['id'] for x in json.loads(row['cases'])}:
+                raise e.Problem('El evento macro no está en este piloto.')
+            if d.execute('SELECT 1 FROM measurement_pilot_runtime WHERE pilot=? AND event=?', (ident,event)).fetchone():
+                raise e.Problem('Captura inmutable. Abre otro piloto para repetirla.')
+            # The report originates only from the local runner, not from an HTTP
+            # upload or operator input. Keep the bounded sanitized data + digest.
+            d.execute('INSERT INTO measurement_pilot_runtime VALUES(?,?,?,?,?)',
+                      (ident,event,now().isoformat(),mw.digest(report),json.dumps(report,ensure_ascii=False)))
         return _summary(d, c, row, live=True)
 
 
@@ -274,3 +294,23 @@ def record_result(db, c, ident, web_revision, *, case_id, verdict, artifact_sha2
     if not isinstance(case_id, str) or len(case_id) > 80 or verdict not in ('PASS', 'FAIL') or not isinstance(artifact_sha256, str) or not SHA.fullmatch(artifact_sha256):
         raise e.Problem('Resultado inválido: selecciona prueba, PASS/FAIL y SHA-256 de evidencia saneada.')
     return _revalidate(db, c, ident, web_revision, (case_id, verdict, artifact_sha256))
+
+def run_runtime(db, c, ident, web_revision, event, root, profile, *, confirm, chromium_path=None):
+    """Only invoked by the local CLI; no HTTP endpoint accepts browser reports."""
+    from altamira.measurement import measurement_runtime as runner
+    if confirm != 'CAPTURAR PILOTO ' + str(ident):
+        raise e.Problem('Confirma el piloto exacto y usa una exportación web aislada.')
+    # Reject an unknown event before the browser or a remote read.
+    if not isinstance(event, str) or event not in mp.CATALOG or mp.CATALOG[event][2] != 'MACRO':
+        raise e.Problem('Selecciona un macroevento del piloto.')
+    runner.profile(profile)
+    current = revalidate(db,c,ident,web_revision)
+    if current['status'] in ('STALE_SCOPE','STALE','EXPIRED','UNVERIFIABLE'):
+        return current
+    if event + ':business' not in {x['id'] for x in current['cases']}:
+        raise e.Problem('El evento macro no está en este piloto.')
+    if any(x['event']==event for x in current['runtime']):
+        raise e.Problem('Captura inmutable. Abre otro piloto para repetirla.')
+    snap = current['snapshot']
+    report = runner.run_bundle(root,profile,event,snap['measurement_id'],chromium_path=chromium_path)
+    return _revalidate(db,c,ident,web_revision,runtime=(event,snap['fingerprint'],report))

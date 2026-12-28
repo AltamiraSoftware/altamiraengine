@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Fixture local de medición</title><link rel="icon" href="data:,">
+<button id="accept">Aceptar analítica</button>
+<button id="reject">Rechazar</button>
+<button id="withdraw">Retirar</button>
+<form id="lead">
+<label>Nombre<input id="name" required></label>
+<label>Email<input id="email" type="email" required></label>
+<button id="send" type="submit">Guardar</button>
+</form>
+<p id="success" hidden>Operación de prueba aceptada</p><p id="error" hidden>Error simulado</p>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments)}
+const denied={analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'};
+gtag('consent','default',denied);
+let consent=false, pending=false, completed=false;
+document.querySelector('#accept').onclick=()=>{consent=true;gtag('consent','update',{...denied,analytics_storage:'granted'})};
+for(const id of ['reject','withdraw']) document.getElementById(id).onclick=()=>{consent=false;gtag('consent','update',denied)};
+document.querySelector('#lead').onsubmit=async ev=>{
+ ev.preventDefault();
+ if(pending||completed)return;pending=true;
+ try{
+  const result=await fetch('/api/test-lead',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:document.querySelector('#name').value,email:document.querySelector('#email').value})});
+  if(!result.ok)throw Error('test failure');
+  completed=true;document.querySelector('#success').hidden=false;
+  if(consent){
+   dataLayer.push({event:'lead_form_success'});
+   // This URL is intercepted in the offline test. Never run this fixture
+   // directly against Google. G-ABCD1234 is a fictitious destination.
+   await fetch('https://www.google-analytics.com/g/collect?tid=G-ABCD1234&en=generate_lead',{mode:'no-cors'}).catch(()=>{});
+  }
+ }catch{document.querySelector('#error').hidden=false}
+ finally{pending=false}
+};
+</script></html>

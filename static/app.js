@@ -683,6 +683,9 @@ async function measurementPage(){
    if(!currentPlan())return;
    pilotOut.innerHTML='<h4>Piloto '+esc(x.id)+' · '+esc(x.status)+'</h4><p>Certificación: '+esc(x.certification)+' · caduca '+esc(x.expires)+'</p><p class="note">'+esc(x.note||'')+'</p>'+detailsJSON(x);
    if(['STALE','STALE_SCOPE','EXPIRED'].includes(x.status)||!x.cases)return;
+   const captures=x.runtime||[];
+   if(captures.length)pilotOut.insertAdjacentHTML('beforeend','<h4>Capturas offline del navegador</h4>'+rowsReadable(captures,[['Evento',v=>v.event],['Resultado QA',v=>v.report.status],['Recepción Google',v=>v.report.google_receipt],['Certificación',v=>v.report.certification]])+captures.map(v=>'<p class="note">'+esc(v.report.note)+'</p>'+rowsReadable(v.report.scenarios,[['Escenario',y=>y.scenario],['Resultado',y=>y.status],['Intentos GA4 propios',y=>y.counts.correct],['Hallazgos',y=>y.findings.join(', ')]])).join(''));
+   pilotOut.insertAdjacentHTML('beforeend','<p class="note">Captura automática local: ejecuta el CLI de medición con una exportación estática de confianza y un perfil de selectores. No envía eventos a Google. Consulta el protocolo en docs/MEASUREMENT_INFRASTRUCTURE.md.</p>');
    const existing=new Map((x.results||[]).map(v=>[v.case_id,v]));
    pilotOut.insertAdjacentHTML('beforeend',rowsReadable(x.cases,[['Prueba',v=>v.label],['Resultado',v=>existing.get(v.id)?.verdict||'PENDIENTE'],['Fuente',v=>existing.get(v.id)?.source||'—']])+'<button type="button" class="secondary pilot-check">Revalidar configuración actual</button>');
    const b=pilotOut.querySelector('.pilot-check');b.onclick=()=>run(b,async()=>showPilot(await api('/api/measurement/pilot/revalidate',{client:cid,id:x.id,web_revision:pilotRev()})));
