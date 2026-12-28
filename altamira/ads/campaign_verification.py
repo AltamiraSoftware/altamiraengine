@@ -130,8 +130,11 @@ def configuration(c, plan, target, rows, failed, goals):
     add('Alcance geográfico', 'campaign', 'PRESENCE', lambda: (camp.get('geoTargetTypeSetting') or {}).get('positiveGeoTargetType'))
     criteria = [r.get('campaignCriterion') or {} for r in rows.get('criteria', [])]
     add('Ubicaciones', 'criteria', sorted('geoTargetConstants/' + str(g) for g in plan['geo_ids']),
-        lambda: sorted((x.get('location') or {}).get('geoTargetConstant') or str(x.get('type')) for x in criteria if x.get('type') != 'KEYWORD' and not x.get('negative')))
-    add('Negativas', 'criteria', sorted(_same(n) for n in plan['negatives']), lambda: sorted(_same(x['keyword'].get('text')) for x in criteria if x.get('type') == 'KEYWORD' and x.get('negative')))
+        lambda: sorted(('Exclusión: ' if x.get('negative') else '') + ((x.get('location') or {}).get('geoTargetConstant') or str(x.get('type')))
+                       for x in criteria if x.get('type') != 'KEYWORD'))
+    add('Negativas', 'criteria', sorted([_same(n), 'PHRASE'] for n in plan['negatives']),
+        lambda: sorted([_same(x['keyword'].get('text')), x['keyword'].get('matchType') or 'DESCONOCIDA']
+                       for x in criteria if x.get('type') == 'KEYWORD' and x.get('negative')))
     add('Grupos', 'groups', sorted([g['name'], 'ENABLED', 'CPC ' + _money(_micros(plan['max_cpc']))] for g in plan['groups']),
         lambda: sorted([str(r['adGroup'].get('name')), str(r['adGroup'].get('status')), 'CPC ' + _money(r['adGroup'].get('cpcBidMicros'))] for r in rows['groups']))
     add('Keywords', 'keywords', sorted([g['name'], _same(k['text']), k['match']] for g in plan['groups'] for k in g['keywords']),
@@ -139,9 +142,14 @@ def configuration(c, plan, target, rows, failed, goals):
     texts = lambda ad, key: sorted(str(x.get('text')) for x in (ad.get('responsiveSearchAd') or {}).get(key) or [])
     add('Anuncios', 'ads', sorted([g['name'], [g.get('landing') or plan['landing']], sorted(g['headlines']), sorted(g['descriptions'])] for g in plan['groups']),
         lambda: sorted([r['adGroup'].get('name'), list(r['adGroupAd']['ad'].get('finalUrls') or []), texts(r['adGroupAd']['ad'], 'headlines'), texts(r['adGroupAd']['ad'], 'descriptions')] for r in rows['ads'] if r['adGroupAd'].get('status') == 'ENABLED'))
-    out.append({'item': 'Objetivos de conversión', 'expected': (plan.get('conversion') or {}).get('pairs'), 'found': goals['pairs'], 'ok': goals['ok'], 'reason': goals['reason'],
+    contract = plan.get('conversion') or {}
+    levels = {'CUSTOMER': 'Heredados de la cuenta', 'CAMPAIGN': 'Propios de la campaña'}
+    different_level = goals['ok'] is False and goals['level'] != contract.get('level')
+    expected = levels[contract['level']] if different_level else contract.get('pairs')
+    found = levels[goals['level']] if different_level else goals['pairs']
+    out.append({'item': 'Objetivos de conversión', 'expected': expected, 'found': found, 'ok': goals['ok'], 'reason': goals['reason'],
                 # A draft from before the contract has nothing to compare against.
-                'informative': not plan.get('conversion') or plan['conversion']['status'] == 'UNRESOLVED'})
+                'informative': not contract or contract['status'] == 'UNRESOLVED'})
     return out
 
 

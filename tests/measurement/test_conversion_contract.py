@@ -98,11 +98,40 @@ class Contract(Case):
         with self.assertRaisesRegex(e.Problem, 'después de validar'):
             cc.gate(self.f.c, None, seen)
 
-    def test_a_different_goal_is_a_variant_and_an_unknown_one_is_not(self):
+    def test_replacing_a_primary_action_blocks_a_recorded_and_a_legacy_draft(self):
+        c = self.f.c
+        goal = cc.resolve(c)
+        seen = cc.gate(c, goal)
+        legacy_seen = cc.gate(c, None)
+        self.actions.reverse()
+        self.assertEqual(cc.gate(c, goal, seen), seen)
+        self.actions[1] = action(F.BASE + '/conversionActions/999', 'SUBMIT_LEAD_FORM')
+        with self.assertRaisesRegex(e.Problem, 'acciones principales'):
+            cc.gate(c, goal, seen)
+        with self.assertRaisesRegex(e.Problem, 'después de validar'):
+            cc.gate(c, None, legacy_seen)
+
+    def test_losing_access_to_recorded_inherited_goals_blocks_application(self):
+        c = self.f.c
+        goal = cc.resolve(c)
+        seen = cc.gate(c, goal)
+        with patch.object(e, 'query', side_effect=e.Problem('Sin permiso')):
+            with self.assertRaisesRegex(e.Problem, 'Sin permiso'):
+                cc.gate(c, goal, seen)
+
+    def test_new_conversion_goal_is_saved_separately_from_legacy_draft(self):
         plan = self.draft()
+        self.assertEqual(draft_match.compare(plan, {**plan, 'conversion': cc.unresolved('sin lectura')}), 'VARIANT')
         other = {**plan, 'conversion': {**plan['conversion'], 'level': 'CAMPAIGN', 'pairs': [['SUBMIT_LEAD_FORM', 'WEBSITE']]}}
         self.assertEqual(draft_match.compare(plan, other), 'VARIANT')
-        self.assertEqual(draft_match.compare(plan, {**plan, 'conversion': cc.unresolved('sin lectura')}), 'SAME')
+        c = self.f.c
+        legacy = app.save_plan(c, {key: value for key, value in plan.items() if key != 'conversion'})
+        self.certify()
+        goal = cc.resolve(c)
+        new = app.save_plan(c, {**plan, 'conversion': goal})
+        self.assertNotEqual(new['id'], legacy['id'])
+        self.assertEqual(new['plan']['conversion']['level'], 'CAMPAIGN')
+        self.assertNotIn('conversion', app.get_plan(c, legacy['id'])['plan'])
 
     def test_malformed_contracts_are_refused(self):
         good = cc.resolve(self.f.c)

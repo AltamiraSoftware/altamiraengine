@@ -8,6 +8,8 @@ None        a different proposal.
 import re
 import unicodedata
 
+from altamira.measurement import conversion_contract
+
 STOP = frozenset('a al con de del el en la las lo los para por un una y'.split())
 OVERLAP = 0.5
 MONEY = 0.25          # Budget or bid changes above this ratio are another strategy.
@@ -47,7 +49,10 @@ def _landings(plan):
 def _goal(plan):
     """Meaning of the goal in Google Ads. Older drafts did not record it."""
     goal = plan.get('conversion')
-    return (goal.get('level'), tuple(sorted(map(tuple, goal.get('pairs') or [])))) if isinstance(goal, dict) and goal.get('status') != 'UNRESOLVED' else None
+    if not isinstance(goal, dict) or goal.get('status') == 'UNRESOLVED':
+        return None
+    actions = conversion_contract.action_identity(goal)
+    return goal.get('level'), sorted(goal.get('pairs') or []), goal.get('status'), actions
 
 
 def _exact(plan):
@@ -79,7 +84,7 @@ def differences(a, b):
         out.append('estrategia de puja distinta')
     if not _landings(a) & _landings(b):
         out.append('landings distintas')
-    if _goal(a) and _goal(b) and _goal(a) != _goal(b):
+    if _goal(a) != _goal(b):
         out.append('objetivo de conversión distinto')
     one, two = _matches(a), _matches(b)
     shared = _parts(a) & _parts(b)
@@ -98,7 +103,7 @@ def compare(a, b):
     if ('actions' in a) != ('actions' in b):
         return None
     shared = overlap(a, b)
-    if shared == 1 and _exact(a) == _exact(b) and not (_goal(a) and _goal(b) and _goal(a) != _goal(b)):
+    if shared == 1 and _exact(a) == _exact(b) and _goal(a) == _goal(b):
         return 'SAME'
     if shared < OVERLAP:
         return None

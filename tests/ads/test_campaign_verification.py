@@ -75,6 +75,17 @@ class Cycle(PilotHTTP):
         self.assertEqual(self.recheck()[1]['status'], 'VERIFIED_PAUSED')      # the next reading settles it, with nothing created again
         self.assertEqual(sum(not b['validateOnly'] for b in self.google.sent), 1)
 
+    def test_negative_match_and_location_exclusion_are_reported(self):
+        self.launch()
+        criteria = self.made()['criteria']
+        negative = next(x for x in criteria if x['type'] == 'KEYWORD')
+        negative['keyword']['matchType'] = 'EXACT'
+        location = next(x for x in criteria if x['type'] == 'LOCATION')
+        criteria.append({**location, 'negative': True})
+        status, rec = self.recheck()
+        self.assertEqual((status, rec['status']), (200, 'REVIEW_REQUIRED'))
+        self.assertEqual(rec['result']['verification']['different'], ['Ubicaciones', 'Negativas'])
+
     def test_own_goals_are_checked_after_the_creation(self):
         self.c.update(mg.declare(self.c, [BASE + '/conversionActions/900'], True))
         from altamira.measurement import conversion_contract as cc
@@ -85,6 +96,12 @@ class Cycle(PilotHTTP):
         self.assertEqual((rec['status'], row['ok'], row['found']), ('VERIFIED_PAUSED', True, [['SUBMIT_LEAD_FORM', 'WEBSITE']]))
         self.made()['goals'].clear()
         self.assertEqual(self.recheck()[1]['result']['verification']['different'], ['Objetivos de conversión'])
+        self.account.goals = [('PAGE_VIEW', 'WEBSITE', False), ('SUBMIT_LEAD_FORM', 'WEBSITE', True)]
+        status, rec = self.recheck()
+        self.assertEqual((status, rec['status']), (200, 'REVIEW_REQUIRED'))
+        self.assertEqual(rec['result']['verification']['different'], ['Objetivos de conversión'])
+        row = next(x for x in rec['result']['verification']['checks'] if x['item'] == 'Objetivos de conversión')
+        self.assertEqual((row['expected'], row['found']), ('Propios de la campaña', 'Heredados de la cuenta'))
 
     def test_uncertain_send_is_settled_by_reading(self):
         real = self.google.account.create

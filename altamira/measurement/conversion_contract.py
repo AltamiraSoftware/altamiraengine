@@ -51,7 +51,7 @@ def unresolved(reason):
     return {'version': VERSION, 'level': 'CUSTOMER', 'pairs': [], 'account': [], 'actions': [], 'status': 'UNRESOLVED', 'reason': str(reason)[:300]}
 
 
-def resolve(c, read=None):
+def resolve(c, read=None, *, inherit=False):
     """What a new campaign would optimize for, from live account data. Never raises for a bad read."""
     read = read or o.read
     try:
@@ -70,14 +70,14 @@ def resolve(c, read=None):
             reason = 'Las acciones certificadas en el perfil no son acciones principales habilitadas de la cuenta.'
         elif any(x.get('resourceName') not in approved and (x['category'], x['origin']) in wanted for x in actions):
             reason = 'Otra acción principal sin certificar comparte categoría y origen con las certificadas.'
-        elif wanted != inherited:
+        elif not inherit and wanted != inherited:
             level, pairs = 'CAMPAIGN', wanted
     used = [x for x in actions if (x['category'], x['origin']) in pairs]
     certified = bool(approved) and not reason and bool(used) and {x.get('resourceName') for x in used} <= approved and {(x['category'], x['origin']) for x in used} == pairs
     status = 'CERTIFIED' if certified else 'NOT_CERTIFIED' if used else 'NO_GOAL'
     return {'version': VERSION, 'level': level, 'pairs': sorted(map(list, pairs)), 'account': [list(x) for x in account],
             'actions': [{'resource': x.get('resourceName'), 'name': str(x.get('name') or '')[:120], 'category': x['category'], 'origin': x['origin'], 'type': str(x.get('type') or '')[:60],
-                         'ga4_event': events.get(x.get('resourceName')), 'certified': x.get('resourceName') in approved} for x in used][:30],
+                         'ga4_event': events.get(x.get('resourceName')), 'certified': x.get('resourceName') in approved} for x in used],
             'status': status, 'reason': reason or (None if certified else 'No hay acciones de lead certificadas en el perfil.' if used else 'No hay ninguna acción principal habilitada en los objetivos por los que puja la cuenta.')}
 
 
@@ -90,7 +90,7 @@ def clean(raw):
     def code(value):
         return value if isinstance(value, str) and _CODE.fullmatch(value) else fail()
     pairs, account = raw.get('pairs'), raw.get('account')
-    if not isinstance(pairs, list) or not isinstance(account, list) or len(pairs) > 100 or len(account) > 100 or not isinstance(raw.get('actions'), list) or len(raw['actions']) > 30:
+    if not isinstance(pairs, list) or not isinstance(account, list) or len(pairs) > 100 or len(account) > 100 or not isinstance(raw.get('actions'), list) or len(raw['actions']) >= 100:
         fail()
     try:
         pairs = sorted([code(a), code(b)] for a, b in pairs)
@@ -119,21 +119,22 @@ def operations(customer, campaign, contract):
             for a, b, _ in contract['account']]
 
 
+def action_identity(contract):
+    return sorted([x['resource'], x['category'], x['origin'], x['type'], x.get('ga4_event') or '', x['certified']] for x in contract['actions'])
+
+
 def check(c, contract, read=None):
     """Does the stored meaning still hold in the account? MATCH, CHANGED or UNKNOWN."""
-    now = resolve(c, read)
+    now = resolve(c, read, inherit=not contract or contract['level'] == 'CUSTOMER')
     if now['status'] == 'UNRESOLVED':
         return {'state': 'UNKNOWN', 'live': None, 'reason': now['reason']}
     if not contract or contract['status'] == 'UNRESOLVED':
         return {'state': 'NOT_RECORDED', 'live': now, 'reason': 'El borrador no registró objetivos: la campaña heredará los de la cuenta, que se muestran aquí.'}
-    if contract['level'] == 'CAMPAIGN':
-        # Changing the goals of a campaign rests on the operator's certification, so it must still stand.
-        same = all(now[k] == contract[k] for k in ('level', 'status', 'pairs', 'account')) and {x['resource'] for x in now['actions']} == {x['resource'] for x in contract['actions']}
-    else:
-        same = [[a, b] for a, b, on in now['account'] if on] == contract['pairs']
+    keys = ('level', 'status', 'pairs', 'account') if contract['level'] == 'CAMPAIGN' else ('level', 'status', 'pairs')
+    same = all(now[k] == contract[k] for k in keys) and action_identity(now) == action_identity(contract)
     if same:
         return {'state': 'MATCH', 'live': now, 'reason': None}
-    return {'state': 'CHANGED', 'live': now, 'reason': 'Los objetivos de conversión de la cuenta ya no son los del borrador. Actualiza el borrador antes de continuar.'}
+    return {'state': 'CHANGED', 'live': now, 'reason': 'Los objetivos o las acciones principales de conversión ya no son los del borrador. Actualiza el borrador antes de continuar.'}
 
 
 def gate(c, contract, seen=None, read=None):
@@ -141,11 +142,15 @@ def gate(c, contract, seen=None, read=None):
     found = check(c, contract, read)
     if found['state'] == 'CHANGED':
         raise e.Problem(found['reason'])
-    if found['state'] == 'UNKNOWN' and contract and contract['level'] == 'CAMPAIGN':
-        raise e.Problem('No se puede confirmar el objetivo propio de la campaña. ' + found['reason'])
+    if found['state'] == 'UNKNOWN' and contract:
+        if contract['level'] == 'CAMPAIGN':
+            raise e.Problem('No se puede confirmar el objetivo propio de la campaña. ' + found['reason'])
+        if seen is not None and contract['status'] != 'UNRESOLVED':
+            raise e.Problem('No se pueden confirmar los objetivos heredados antes de aplicar. ' + found['reason'])
     live = found['live'] or {}
-    now = {'state': found['state'], 'reason': found['reason'], 'level': live.get('level'), 'pairs': [[a, b] for a, b, on in live.get('account', []) if on]}
-    if seen and seen.get('state') != 'UNKNOWN' and now['state'] != 'UNKNOWN' and seen.get('pairs') != now['pairs']:
+    now = {'state': found['state'], 'reason': found['reason'], 'level': live.get('level'),
+           'pairs': live.get('pairs', []), 'actions': action_identity(live) if live else None}
+    if seen and any(seen.get(key) != now[key] for key in ('state', 'level', 'pairs', 'actions')):
         raise e.Problem('Los objetivos de conversión de la cuenta cambiaron después de validar. Valida de nuevo.')
     return now
 
@@ -157,6 +162,8 @@ def verify(c, contract, target, read=None):
     if len(config) != 1 or config[0].get('campaign') != target or config[0].get('goalConfigLevel') not in LEVELS:
         return {'ok': None, 'level': None, 'pairs': [], 'reason': 'Configuración de objetivos no disponible.'}
     level = config[0]['goalConfigLevel']
+    if contract and contract['status'] != 'UNRESOLVED' and level != contract['level']:
+        return {'ok': False, 'level': level, 'pairs': [], 'reason': 'El nivel de los objetivos es ' + level + ' y el borrador exige ' + contract['level'] + '.'}
     key, rows = ('customerConversionGoal', read(c, 'account_goals')) if level == 'CUSTOMER' else ('campaignConversionGoal', read(c, 'goals', campaign_id=cid))
     goals = [g for g in (r.get(key, {}) for r in rows) if level == 'CUSTOMER' or g.get('campaign') == target]
     if not mg.complete_goals(goals):
