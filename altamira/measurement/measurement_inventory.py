@@ -300,11 +300,14 @@ def _view(raw):
 
 
 def gtm_published(c):
-    raw = m.gtm_live(c)
+    # Version and inventory must come from the same atomic response. Two reads
+    # could straddle a publication and mis-bind the pilot to the old version.
     live = m.get(m.GTM + mc.parent(c) + '/versions:live')
+    if not isinstance(live, dict) or not re.fullmatch(r'[0-9]+', str(live.get('containerVersionId',''))):
+        raise e.Problem('Versión GTM publicada no verificable.')
     view = _view(live)
-    return {'state': 'published', 'version': str(raw.get('version', '')),
-            'name': str(raw.get('name', ''))[:120], **view,
+    return {'state': 'published', 'version': str(live['containerVersionId']),
+            'name': str(live.get('name', ''))[:120], **view,
             'note': 'Versión publicada. Inventario sin código ni parámetros; no prueba disparo, consentimiento ni recepción.'}
 
 

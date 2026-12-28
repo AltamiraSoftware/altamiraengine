@@ -21,6 +21,7 @@ from altamira.measurement import measurement_ads_conversions as ads_conversions
 from altamira.measurement import measurement_inventory as mi
 from altamira.measurement import measurement_workspace as mw
 from altamira.measurement import measurement_plan as mp
+from altamira.measurement import measurement_pilot as pilot
 from altamira.measurement import measurement_provision as provision
 from altamira.seo import seo_intelligence as seo_intel
 from altamira.ads import sem_intelligence as sem
@@ -779,6 +780,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not 1<=days<=90:raise e.Problem('Periodo fuera de rango (1-90 días).')
                 return self.send(ads_conversions.inventory(c,days))
             if u.path=='/api/measurement/plan/runs':return self.send({'items':provision.runs(db,c)})
+            if u.path=='/api/measurement/pilots':return self.send({'items':pilot.list_pilots(db,c,q.get('plan_id',[''])[0])})
             if u.path=='/api/measurement/plans':return self.send({'catalog':mp.catalog(),'items':mp.list_plans(db,c)})
             if u.path=='/api/measurement/plan':return self.send(mp.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
@@ -932,6 +934,21 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/measurement/organic':
                 from altamira.measurement import measurement_organic as organic
                 return self.send(organic.report(c,body.get('days',28)))
+            if path in ('/api/measurement/pilot/start','/api/measurement/pilot/revalidate','/api/measurement/pilot/result'):
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    if path.endswith('/start'):
+                        result=pilot.start(db,fresh,body.get('plan_id'),body.get('web_revision'),
+                                           reviewed=body.get('reviewed'),confirm=body.get('confirm'))
+                    elif path.endswith('/result'):
+                        result=pilot.record_result(db,fresh,body.get('id'),body.get('web_revision'),
+                                                   case_id=body.get('case_id'),verdict=body.get('verdict'),
+                                                   artifact_sha256=body.get('artifact_sha256'),
+                                                   reviewed=body.get('reviewed'),confirm=body.get('confirm'))
+                    else:
+                        result=pilot.revalidate(db,fresh,body.get('id'),body.get('web_revision'))
+                    audit(c['id'],'measurement.pilot.'+path.rsplit('/',1)[-1],result['id']+' '+result['status'])
+                    return self.send(result)
             if path=='/api/measurement/plan/progress':
                 from altamira.measurement import measurement_progress as progress
                 return self.send(progress.read(db,c,body.get('id'),body.get('days',30)))

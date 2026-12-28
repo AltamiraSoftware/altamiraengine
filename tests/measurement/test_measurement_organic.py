@@ -53,8 +53,9 @@ class OrganicTests(unittest.TestCase):
 
     def test_progress_does_not_certify_commercial_leads(self):
         plan = {'id':'p', 'plan':{'events':[{'id':'generate_lead'}]}}
-        evidence = {'scope':mp.scope(CLIENT), 'inventory':{}, 'ads_conversions':{'data':[]}}
-        out = progress.from_evidence(CLIENT, plan, evidence)['events'][0]
+        with patch.dict('os.environ', {'DEMO_ADS_CUSTOMER_ID':'1234567890'}):
+            evidence = {'scope':mp.scope(CLIENT), 'inventory':{}, 'ads_conversions':{'state':'READ','data':[]}}
+            out = progress.from_evidence(CLIENT, plan, evidence)['events'][0]
         self.assertEqual(out['runtime'], 'NOT_TESTED')
         self.assertEqual(out['business_conversion'], 'NOT_CERTIFIED')
         self.assertEqual(out['ads_state'], 'NOT_OBSERVED')

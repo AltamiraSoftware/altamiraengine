@@ -80,6 +80,34 @@ class MeasurementHTTP(unittest.TestCase):
         self.assertEqual(data['state'], 'candidate')
         self.assertEqual(data['observed_count'], 4)
 
+    def test_pilot_http_requires_operator_review_and_is_client_scoped(self):
+        from altamira.measurement import measurement_plan as mp
+        from altamira.measurement import measurement_pilot as pilot
+        ev={'scope':mp.scope(self.c),'inventory':{}}
+        plan=mp.save(app.db,self.c,['generate_lead'],ev)
+        body={'plan_id':plan['id'],'web_revision':'a'*40,'reviewed':True,'confirm':'INICIAR PILOTO '+plan['id']}
+        snap={'fingerprint':'b'*64,'gtm_version':'5','stream':'properties/1/dataStreams/2',
+              'measurement_id':'G-ABCD1234','web_revision_declared':'a'*40}
+        with patch.object(pilot,'capture',return_value=snap) as capture:
+            self.assertEqual(self.fx.req('/api/measurement/pilot/start',body,authorized=False)[0],400)
+            self.assertEqual(self.fx.req('/api/measurement/pilot/start',{**body,'reviewed':False})[0],400)
+            capture.assert_not_called()
+            status,data=self.fx.req('/api/measurement/pilot/start',body)
+            self.assertEqual(status,200,data)
+            self.assertEqual(data['certification'],'NOT_CERTIFIED')
+            ident=data['id']
+            result_body={'id':ident,'web_revision':'a'*40,'case_id':'privacy','verdict':'PASS',
+                         'artifact_sha256':'c'*64,'reviewed':True,'confirm':data['confirmation']}
+            self.assertEqual(self.fx.req('/api/measurement/pilot/result',result_body,client='borja')[0],400)
+            status,out=self.fx.req('/api/measurement/pilot/result',result_body)
+            self.assertEqual(status,200,out)
+            self.assertEqual(out['results'][0]['source'],'OPERATOR_ATTESTATION')
+            self.assertEqual(self.fx.req('/api/measurement/pilot/result',result_body)[0],400)
+            status,out=self.fx.req('/api/measurement/pilots?client=daniela&plan_id='+plan['id'])
+            self.assertEqual(status,200,out)
+            self.assertEqual(out['items'][0]['status'],'NOT_REVALIDATED')
+            self.assertEqual(self.fx.req('/api/measurement/pilots?client=borja&plan_id='+plan['id'])[0],400)
+
     def test_workspace_inspection_requires_workspace(self):
         get, request, report, token = self._patches()
         with get, request, report, token:

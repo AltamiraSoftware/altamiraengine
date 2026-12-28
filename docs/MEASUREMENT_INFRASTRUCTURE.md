@@ -102,3 +102,32 @@ La matriz permanece NOT_CERTIFIED. Aún falta captura y persistencia de evidenci
 runtime real con invalidación por cambios, y unirla a la puerta de delegación de
 Ads (actualmente declarada por el operador). El incremento no cambia esa puerta
 ni publica en Google. No constituye certificación de Google o de un auditor externo.
+
+## Incremento 6: registro persistente y caducidad de pilotos
+
+- Desde el plan maestro, abrir un piloto con confirmación exacta y SHA completo
+  del despliegue revisado. El SHA es una **declaración** del operador: todavía
+  no se obtiene del proveedor de despliegue.
+- Captura de lectura actual de GTM publicado, flujo GA4, inventario de eventos
+  clave, reglas de transformación, acciones Ads de origen GA4, vínculo, 
+  autoetiquetado, propiedad GSC y auditoría HTML autorizada. Se conserva solo
+  una huella y los identificadores necesarios, nunca las reglas crudas.
+- Protocolo fijo por evento y clasificación. Incluye consentimiento, privacidad,
+  interacción, deduplicación, para macro eventos éxito/fallo de negocio y
+  recepción/atribución Ads, y comprobación de objetivos de campaña.
+- Resultado PASS/FAIL por prueba, con hash SHA-256 de un artefacto externo
+  saneado. El artefacto no se adjunta ni se verifica en este incremento;
+  el resultado sigue siendo OPERATOR_ATTESTATION y es inmutable.
+- Relectura antes de registrar cada resultado. Si se observa un cambio de
+  ámbito, huella o revisión web declarada, se invalida el piloto; no revive al
+  volver a una configuración anterior. Lecturas inaccesibles bloquean
+  registros sin fingir cambios; una sesión caduca a los siete días.
+- Estados IN_PROGRESS, FAILED, REVIEWED_NOT_CERTIFIED, NOT_REVALIDATED,
+  UNVERIFIABLE, STALE, STALE_SCOPE y EXPIRED. Ni siquiera todos los PASS
+  convierten el piloto en una certificación independiente.
+
+Límite: la lectura no detecta necesariamente cambios de CMP o JavaScript,
+reglas no expuestas, objetivos efectivos de campaña o despliegue web real.
+Falta el adaptador de captura runtime, verificación independiente de los
+artefactos y correlación con entrega GA4/Ads. No hay escritura Google ni cambio
+de la puerta de delegación de Ads.
