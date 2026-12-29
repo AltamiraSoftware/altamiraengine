@@ -73,6 +73,7 @@ def main():
             card = page.locator(f'.proposal-card[data-proposal-id="{old["id"]}"]')
             card.get_by_role('button', name='Editar borrador').click()
             editor = card.locator('.revision-editor')
+            expect(editor.get_by_role('button', name='Quitar palabra clave')).to_have_count(3)
             editor.get_by_role('button', name='Quitar grupo 2', exact=True).click()
             expect(editor.get_by_role('button', name='Quitar grupo 1', exact=True)).to_be_disabled()
             editor.get_by_role('button', name='Quitar palabra clave 1', exact=True).click()

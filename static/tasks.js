@@ -81,7 +81,11 @@ function revisionEditor(host,cid,mine,reload,rec){
    const value=obj[key];
    if(value&&typeof value==='object'){
      const group=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;group.appendChild(legend);parent.appendChild(group);
-     const removeLabel=rec.kind==='plans'&&Array.isArray(value)?{groups:'Quitar grupo',keywords:'Quitar palabra clave'}[key]:null;
+     let removeLabel;
+     if(rec.kind==='plans'&&Array.isArray(value)){
+       if(key==='groups'&&obj===payload)removeLabel='Quitar grupo';
+       if(key==='keywords'&&payload.groups.includes(obj))removeLabel='Quitar palabra clave';
+     }
      const render=()=>{
        group.replaceChildren(legend);
        for(const k of Object.keys(value)){
