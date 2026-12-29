@@ -270,7 +270,7 @@ test('measurement inventory renders states and chain, and escapes external text'
     gtm:{account:'6000000001',container:'7000000001',
       published:{state:'published',version:'5',name:attack,counts:{tags:1,triggers:1,variables:1},
         tags:[{name:attack,type:'gaawe',type_label:'Etiqueta de evento GA4',paused:false,firingTriggerId:['2'],referenced_variables:['GA4 - Measurement ID']}],
-        triggers:[{name:'lead_form_success',type:'customEvent',type_label:'Evento personalizado',event_name:'lead_form_success'}],
+        triggers:[{name:'Formularios',type:'customEvent',type_label:'Evento personalizado',event_name:'free_call_form_success',event_names:['free_call_form_success','lead_form_success']}],
         variables:[{name:'GA4 - Measurement ID',type:'c',type_label:'Constante'}],truncated:false},
       workspaces:{rows:[{state:'workspace',workspace_id:'9',name:attack,counts:{tags:0,triggers:0,variables:0},tags:[],triggers:[],variables:[],truncated:false}],truncated:false},
       errors:{}},
@@ -285,6 +285,8 @@ test('measurement inventory renders states and chain, and escapes external text'
     note:attack, states:{published:'Versión publicada'}
   };
   const html = view.measurementInventory(data);
+  assert.match(html,/free_call_form_success, lead_form_success/);
+  assert.match(html,/Señal lead_form_success → evento GA4 generate_lead/);
   assert.ok(html.includes('Inventario de medición'));
   assert.ok(!html.includes('<img'));
   assert.ok(!html.includes('<script'));

@@ -629,7 +629,7 @@ def measurement_audit(c,days,*,ads_diagnosis=None,ads_config=None):
         a=row.get('conversionAction',{})
         key=a.get('resourceName') or 'customers/'+e.customer(c)+'/conversionActions/'+str(a.get('id'))
         actions.append({**a,'observed':totals.get(key)})
-    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'reused_config':reused,'reused_config_generated_at':ads_config.get('generated_at') if reused else None,'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. No modifica la certificación de medición.'}
+    return {'ads_period':list(ads_diagnosis['period']) if ads_diagnosis is not None else list(date_window(days)),'ga4_period':list(date_window(days)),'actions':actions[:100],'conversion_totals':totals,'data':data,'errors':errors,'verified_measurement':profile(c)['verified_measurement'],'verification_source':'operator_profile','reused_config':reused,'reused_config_generated_at':ads_config.get('generated_at') if reused else None,'note':'Auditoría de lectura. Verificar envío exitoso, deduplicación, objetivos primarios y atribución con pruebas reales; GSC no es requisito de medición. verified_measurement refleja la declaración previa del operador en el perfil. Esta lectura no certifica el recorrido ni modifica ese estado.'}
 def gsc(c,days):
     site=profile(c)['gsc_site']
     if not site:raise e.Problem('Configura propiedad GSC.')

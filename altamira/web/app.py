@@ -823,7 +823,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/measurement/plans':return self.send({'catalog':mp.catalog(),'items':mp.list_plans(db,c)})
             if u.path=='/api/measurement/plan':return self.send(mp.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
-            if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
+            if u.path=='/api/measurement/inventory':
+                return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),
+                    drafts=mc.list_changes(db,c), configured_event=cro.config(db,c).get('lead_event')))
             if u.path=='/api/measurement/ga4/audit':
                 try:days=int(q.get('days',['30'])[0] or '30')
                 except ValueError:raise e.Problem('Periodo inválido.') from None

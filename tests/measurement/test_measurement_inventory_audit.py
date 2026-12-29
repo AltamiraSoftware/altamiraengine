@@ -10,6 +10,29 @@ from tests.support import measurement_fixtures as fx
 
 
 class InventoryAudit(unittest.TestCase):
+    def test_existing_form_event_and_published_multi_event_trigger(self):
+        trigger = {'triggerId':'12', 'type':'customEvent',
+                   'event_names':['free_call_form_success','lead_form_success']}
+        tag = {'tagId':'13','type':'gaawe','event_name':'form_submit',
+               'measurement_id':'G-AAAA','firingTriggerId':['12']}
+        published = {'state':'published','tags':[tag],'triggers':[trigger]}
+        gtm = {'published':published,'workspaces':{'rows':[{**published,'state':'workspace'}]}}
+        ga4 = {'property':'99','stream':{'measurement_id':'G-AAAA'}}
+        action = {'resourceName':'customers/1234567890/conversionActions/1',
+                  'status':'ENABLED','primaryForGoal':True,'type':'GOOGLE_ANALYTICS_4_CUSTOM',
+                  'category':'SUBMIT_LEAD_FORM','ga4_property_id':'99','ga4_event_name':'form_submit'}
+        ads = {'customer':'1234567890','rows':[action]}
+        event, _ = mi._diagnostic_event(ga4, ads, None)
+        self.assertEqual(event, 'form_submit')
+        self.assertEqual(mi._diagnostic_event(ga4, ads, 'generate_lead')[0], 'generate_lead')
+        self.assertEqual(mi._diagnostic_event(ga4, {**ads, 'truncated':True}, None)[0], 'generate_lead')
+        for requested, expected in ((event, 'comprobado'), ('generate_lead', 'pendiente')):
+            steps = {s['key']:s for s in mi.diagnostic_chain(gtm,ga4,ads,destination_event=requested)['steps']}
+            self.assertEqual(steps['trigger']['state'], 'comprobado')
+            self.assertEqual(steps['tag']['state'], expected)
+        self.assertEqual(mi.diagnostic_chain(gtm,ga4,ads,destination_event=event)['steps'][3]['state'], 'comprobado')
+        self.assertEqual(mi._tag_meta({'type':'googtag','parameter':[{'key':'tagId','value':'G-AAAA'}]}, [])['measurement_id'], 'G-AAAA')
+
     def test_homonymous_non_ga4_ads_action_cannot_prove_event(self):
         ga4={'property':'99','stream':{'measurement_id':'G-AAAA'},
              'observed':{'status':'rows','rows':[{'event':'generate_lead','eventCount':1}]},

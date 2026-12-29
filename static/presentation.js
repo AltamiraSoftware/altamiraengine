@@ -211,7 +211,7 @@
       if (!object(snapshot)) return '<p class="warning">Sin datos de contenedor.</p>';
       let out = '';
       if (list(snapshot.tags).length) out += '<h5>Etiquetas</h5>'+table(['Nombre','Tipo','Estado','Activadores','Destino GA4','Variables'],list(snapshot.tags).map(t => [esc(t.name),esc(t.type_label||t.type),t.paused?'En pausa':'Activa',esc(list(t.firingTriggerId).join(', ')),esc(t.measurement_id||'—'),esc(list(t.referenced_variables).join(', '))]));
-      if (list(snapshot.triggers).length) out += '<h5>Activadores</h5>'+table(['Nombre','Tipo','Evento'],list(snapshot.triggers).map(t => [esc(t.name),esc(t.type_label||t.type),esc(t.event_name||'—')]));
+      if (list(snapshot.triggers).length) out += '<h5>Activadores</h5>'+table(['Nombre','Tipo','Eventos'],list(snapshot.triggers).map(t => [esc(t.name),esc(t.type_label||t.type),esc([...list(t.event_names),...list(t.regex_patterns)].join(', ')||t.event_name||'—')]));
       if (list(snapshot.variables).length) out += '<h5>Variables</h5>'+table(['Nombre','Tipo'],list(snapshot.variables).map(v => [esc(v.name),esc(v.type_label||v.type)]));
       if (snapshot.truncated) out += '<p class="muted">Lista parcial: se alcanzó el límite de lectura.</p>';
       return out || '<p class="muted">Sin etiquetas, activadores ni variables.</p>';
@@ -236,6 +236,7 @@
     html += section('Acciones de conversión Ads', list(ads.rows).length ? table(['Acción','Recurso','Categoría','Estado','Primaria'],list(ads.rows).map(a => [esc(a.name),esc(a.resourceName),esc(a.category),esc(a.status),a.primaryForGoal?'Sí':'No'])) : '<p class="muted">'+esc(ads.detail || 'Sin acciones legibles.')+'</p>');
     const chain = object(d.diagnostic_chain) ? d.diagnostic_chain : {};
     html += section('Cadena señal → activador → etiqueta → destino → observado → clave → Ads',
+      (chain.destination_event ? '<p>Señal '+esc(chain.event_name)+' → evento GA4 '+esc(chain.destination_event)+(chain.destination_event_source?' · '+esc(chain.destination_event_source):'')+'</p>' : '')+
       (list(chain.steps).length ? '<ol class="measurement-chain">'+list(chain.steps).map(s => '<li><strong>'+esc(s.name)+'</strong> <span class="chip">'+esc(stateNames[s.state]||s.state)+'</span><br><span class="muted">'+esc(s.detail)+'</span></li>').join('')+'</ol>' : '<p class="muted">Sin cadena disponible.</p>')+
       '<p class="muted">'+esc(chain.note || 'El inventario por sí solo no certifica el recorrido.')+'</p>');
     if (list(d.local_drafts).length) html += section('Borradores locales (sin escribir en Google)', table(['Tipo','Valor','Estado'],list(d.local_drafts).map(x => [esc(x.kind),esc(x.value),esc(x.status)])));

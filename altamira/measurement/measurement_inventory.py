@@ -75,6 +75,9 @@ def _referenced_variables(entity, known):
 
 
 def _tag_meta(entity, variables):
+    dest_keys = ('measurementIdOverride', 'tagId') if entity.get('type') in ('googtag', 'gaawc') else ('measurementIdOverride',)
+    measurement_id = next((v for key in dest_keys
+                           if isinstance(v := _param_value(entity, key), str) and v.startswith('G-')), None)
     return {'tagId': str(entity.get('tagId', '')),
             'name': str(entity.get('name', ''))[:120],
             'type': str(entity.get('type', '')),
@@ -83,7 +86,7 @@ def _tag_meta(entity, variables):
             'firingTriggerId': [str(x) for x in entity.get('firingTriggerId', []) or []][:25],
             'blockingTriggerId': [str(x) for x in entity.get('blockingTriggerId', []) or []][:25],
             'event_name': (lambda v: v if isinstance(v, str) and _EVENT_NAME.fullmatch(v) else None)(_param_value(entity, 'eventName')),
-            'measurement_id': (lambda v: v if isinstance(v, str) and v.startswith('G-') else None)(_param_value(entity, 'measurementIdOverride')),
+            'measurement_id': measurement_id,
             'referenced_variables': _referenced_variables(entity, variables)}
 
 
@@ -488,6 +491,29 @@ def _snapshot_destination(snapshot):
     return _tag_destination(bases[0], snapshot)
 
 
+def _ads_ga4_identity(action, property_id, customer):
+    resource = str(action.get('resourceName') or '')
+    owner = str(action.get('ownerCustomer') or '').removeprefix('customers/')
+    return (bool(property_id and customer)
+            and resource.startswith('customers/' + customer + '/conversionActions/')
+            and (not owner or owner == customer)
+            and action.get('type') in ('GOOGLE_ANALYTICS_4_CUSTOM', 'GOOGLE_ANALYTICS_4_PURCHASE')
+            and str(action.get('ga4_property_id') or '') == property_id)
+
+
+def _diagnostic_event(ga4, ads, configured_event):
+    if configured_event and _EVENT_NAME.fullmatch(configured_event):
+        return configured_event, 'perfil CRO'
+    candidates = [a['ga4_event_name'] for a in ads.get('rows', [])
+                  if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True
+                  and a.get('category') == 'SUBMIT_LEAD_FORM'
+                  and _ads_ga4_identity(a, ga4['property'], ads.get('customer'))
+                  and _EVENT_NAME.fullmatch(a.get('ga4_event_name') or '')]
+    if len(candidates) == 1 and not ads.get('truncated'):
+        return candidates[0], 'acción primaria de formulario en Ads'
+    return 'generate_lead', 'evento de referencia'
+
+
 def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destination_event='generate_lead'):
     """Chain signal -> trigger -> tag -> destination -> observed -> key -> Ads.
 
@@ -523,9 +549,14 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     chain = []
     chain.append(_step('web_signal', 'Señal web (capa de datos)', 'pendiente',
                        'La capa de datos de la web no es observable desde la API; requiere comprobación manual en la página.'))
-    if pub_match:
+    published_triggers = [t for t in published.get('triggers', []) if have_published
+                          and t.get('type') == 'customEvent' and covers_event_certain(t, event_name) is True]
+    if len(published_triggers) == 1:
         chain.append(_step('trigger', 'Activador GTM', 'comprobado',
                            'Activador de evento personalizado "' + event_name + '" en la versión publicada.'))
+    elif published_triggers:
+        chain.append(_step('trigger', 'Activador GTM', 'pendiente',
+                           'Varios activadores publicados cubren ' + event_name + '.'))
     elif ws_match:
         chain.append(_step('trigger', 'Activador GTM', 'pendiente',
                            'El activador "' + event_name + '" solo aparece en el workspace "' + ws_match[0] +
@@ -543,7 +574,7 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     if pub_match and pub_match['tags']:
         chain.append(_step('tag', 'Etiqueta GTM', 'comprobado',
                            'Etiqueta GA4 de evento disparada por el activador en la versión publicada: ' + pub_match['tags'][0].get('name', '')))
-    elif ws_match and ws_match[1] and ws_match[1]['tags']:
+    elif ws_match and ws_match[1] and ws_match[1]['tags'] and not (pub_check or {}).get('tag'):
         chain.append(_step('tag', 'Etiqueta GTM', 'pendiente',
                            'La etiqueta GA4 solo está en el workspace "' + ws_match[0] +
                            '" sin publicar (no cuenta una etiqueta pausada ni un borrador de otro workspace).'))
@@ -555,8 +586,11 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     if have_published:
         # Prefer the proven event tag's explicit destination over a container-wide
         # base; otherwise require exactly one active base tag.
-        dest_id, dest_src = ((pub_match['check'].get('destination'), pub_match['check'].get('destination_source'))
-                             if pub_match and pub_match['check'].get('destination') else _snapshot_destination(published))
+        checked = pub_check or {}
+        if checked.get('destination'):
+            dest_id, dest_src = checked['destination'], checked.get('destination_source')
+        elif not checked.get('tag'):
+            dest_id, dest_src = _snapshot_destination(published)
     elif ws_match and ws_match[1] and ws_match[1]['tags']:
         snap = next((ws for ws in workspaces if (ws.get('name') or ws.get('workspace_id')) == ws_match[0]), {})
         dest_id, dest_src = _snapshot_destination(snap)
@@ -592,17 +626,9 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
                        else destination_event + ' no figura entre los eventos clave registrados.'))
     property_id = str(ga4.get('property') or '')
     customer = str((ads or {}).get('customer') or '')
-    def corresponds(action):
-        resource = str(action.get('resourceName') or '')
-        owner = str(action.get('ownerCustomer') or '').removeprefix('customers/')
-        return (bool(property_id and customer)
-                and resource.startswith('customers/' + customer + '/conversionActions/')
-                and (not owner or owner == customer)
-                and action.get('type') in ('GOOGLE_ANALYTICS_4_CUSTOM', 'GOOGLE_ANALYTICS_4_PURCHASE')
-                and str(action.get('ga4_property_id') or '') == property_id
-                and str(action.get('ga4_event_name') or '') == destination_event)
     primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
-    corresponding = [a for a in primaries if corresponds(a)]
+    corresponding = [a for a in primaries if _ads_ga4_identity(a, property_id, customer)
+                     and a.get('ga4_event_name') == destination_event]
     if len(corresponding) == 1 and not (ads or {}).get('truncated'):
         chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado',
                            'Acción GA4 ' + destination_event + ' principal y habilitada de la propiedad y cuenta verificadas; no acredita atribución.'))
@@ -631,7 +657,7 @@ def _local_drafts(drafts):
     return rows
 
 
-def inventory(c, days=30, *, drafts=None):
+def inventory(c, days=30, *, drafts=None, configured_event=None):
     """Compose the read-only inventory. Never writes; never needs the AI provider."""
     gtm = {'account': str(c.get('gtm_account', '')), 'container': str(c.get('gtm_container', '')),
            'published': None, 'workspaces': None, 'errors': {}}
@@ -651,7 +677,8 @@ def inventory(c, days=30, *, drafts=None):
     # The property's own web stream is what the container destination must match.
     ga4['stream'] = _web_stream(c) if c.get('ga4_property') else {'status': 'error', 'measurement_id': '', 'detail': 'Configura GA4 Property ID.'}
     ads = ads_conversion_actions(c)
-    chain = diagnostic_chain(gtm, ga4, ads)
+    event, source = _diagnostic_event(ga4, ads, configured_event)
+    chain = {**diagnostic_chain(gtm, ga4, ads, destination_event=event), 'destination_event_source': source}
     drafts_rows = _local_drafts(drafts)
     return {'generated_at': _now(), 'period_days': days,
             'gtm': gtm, 'ga4': ga4, 'ads': ads, 'diagnostic_chain': chain,

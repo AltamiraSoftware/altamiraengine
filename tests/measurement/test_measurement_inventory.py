@@ -186,7 +186,8 @@ class InventoryUnit(unittest.TestCase):
              patch.object(e, 'request', side_effect=lambda *a, **k: observed):
             inv = mi.inventory(fx.CLIENT, 30)
         steps = {s['key']: s for s in inv['diagnostic_chain']['steps']}
-        self.assertEqual(steps['destination']['state'], 'comprobado')
+        self.assertEqual(steps['destination']['state'], 'pendiente')
+        # A base tag does not resolve the destination of an ambiguous event chain.
         # The imported action is form_submit, not the target generate_lead.
         # A same-name observation must not certify a different conversion.
         self.assertEqual(steps['ads_action']['state'], 'conflicto')
