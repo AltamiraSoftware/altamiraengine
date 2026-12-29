@@ -86,7 +86,7 @@ def main():
             select = page.locator('#measure-kind')
             expect(select).to_be_visible()
             values = select.locator('option').evaluate_all('nodes => nodes.map(n => n.value)')
-            assert values == ['ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link',
+            assert values == ['ga4_web_stream', 'ga4_event_rule', 'ga4_key_event', 'ga4_custom_dimension', 'ga4_ads_link',
                               'ads_ga4_conversion', 'gtm_publish'], values
 
             # 2. Choosing a kind updates the input hint instead of leaving the event one.

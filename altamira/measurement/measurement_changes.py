@@ -148,6 +148,8 @@ SCOPE_REQUIREMENTS = {
     'gtm_create_version': ('tagmanager.edit.containerversions',),
     'gtm_publish': ('tagmanager.publish',),
     'ga4_key_event': ('analytics.edit',),
+    'ga4_web_stream': ('analytics.edit',),
+    'ga4_event_rule': ('analytics.edit',),
     'ga4_custom_dimension': ('analytics.edit',),
     'ga4_ads_link': ('analytics.edit',),
     'ads_conversion_import': ('ads.edit',),
@@ -157,7 +159,7 @@ SCOPE_REQUIREMENTS = {
 # importing it into Ads are four different operations. A granted OAuth scope does
 # not by itself demonstrate effective permission over the resource.
 OPERATIONS = (
-    ('ga4_event_rule', 'Crear o ajustar una regla de evento en GA4', 'analytics.edit', 'Revisión separada; no incluida en el primer incremento.'),
+    ('ga4_event_rule', 'Crear o ajustar una regla de evento en GA4', 'analytics.edit', 'Propuesta supervisada para dos señales de éxito; alternativa a la emisión directa en GTM.'),
     ('web_delivery', 'Recibir el evento desde la web', 'Despliegue en la web', 'Requiere comprobar recepción real; un disparo no la demuestra.'),
     ('ga4_key_event', 'Marcar el evento como clave', 'analytics.edit', 'Reutiliza ga4_key_event y ALLOW_MEASUREMENT_WRITE.'),
     ('ads_import', 'Importar la conversión en Ads', 'ads.edit', 'Fuera de alcance en esta rama; no se cambian objetivos de Ads.'),
@@ -197,6 +199,10 @@ def preview(c,kind,value):
         detail=key_preview(c,value)
         # Recounts can increase naturally between validation and approval.
         bound={k:v for k,v in detail.items() if k!='observed_count'}
+    elif kind in ('ga4_web_stream','ga4_event_rule'):
+        from altamira.measurement import measurement_admin as admin
+        detail=admin.stream_preview(c,value) if kind=='ga4_web_stream' else admin.rule_preview(c,value)
+        bound={k:v for k,v in detail.items() if k!='source_observed'}
     elif kind=='gtm_publish':
         detail=compare_versions(c,value);bound=detail
     elif kind=='ga4_custom_dimension':
@@ -265,7 +271,7 @@ def ensure(db):
 def present(r):
     item=dict(r);item.pop('scope',None);item['diff']=json.loads(item['diff']);item['diff'].pop('remote_fingerprint',None)
     item['result']=json.loads(item['result']) if item['result'] else None
-    confirmations={'ga4_key_event':'CREAR EVENTO ','gtm_publish':'PUBLICAR VERSION ',
+    confirmations={'ga4_web_stream':'CREAR FLUJO ','ga4_event_rule':'CREAR REGLA ','ga4_key_event':'CREAR EVENTO ','gtm_publish':'PUBLICAR VERSION ',
                    'ga4_custom_dimension':'CREAR DIMENSION ','ga4_ads_link':'VINCULAR ADS ',
                    'ads_ga4_conversion':'CONVERSION ADS '}
     item['confirmation']=confirmations.get(item['kind'],'APLICAR ')+item['value']
@@ -278,8 +284,13 @@ def list_changes(db,c):
 
 def stage(db,c,kind,value):
     if not isinstance(value,str):raise e.Problem('Identificador inválido.')
+    ensure(db)
+    if kind in ('ga4_web_stream','ga4_event_rule'):
+        with closing(db()) as d:
+            if d.execute("SELECT 1 FROM measurement_changes WHERE client=? AND scope=? AND kind=? AND value=? AND status IN ('APPLYING','REVIEW_REQUIRED')",(c['id'],json.dumps(scope(c),sort_keys=True),kind,value)).fetchone():
+                raise e.Problem('Resultado anterior incierto: requiere reconciliación manual antes de repetir.')
     detail,fp=preview(c,kind,value)
-    ident=uuid.uuid4().hex;ensure(db)
+    ident=uuid.uuid4().hex
     status='BLOCKED' if detail.get('blockers') else 'VALIDATED'
     with closing(db()) as d,d:
         d.execute('INSERT INTO measurement_changes VALUES(?,?,?,?,?,?,?,?,?,NULL)',
@@ -290,7 +301,7 @@ def _state(db,ident,status,result=None):
     with closing(db()) as d,d:d.execute('UPDATE measurement_changes SET status=?,result=? WHERE id=?',(status,json.dumps(result,ensure_ascii=False) if result is not None else None,ident))
 
 # Each staged kind has exactly one write permission, all disabled by default.
-KIND_FLAGS={'ga4_key_event':'ALLOW_MEASUREMENT_WRITE','ga4_custom_dimension':'ALLOW_MEASUREMENT_WRITE',
+KIND_FLAGS={'ga4_web_stream':'ALLOW_MEASUREMENT_WRITE','ga4_event_rule':'ALLOW_MEASUREMENT_WRITE','ga4_key_event':'ALLOW_MEASUREMENT_WRITE','ga4_custom_dimension':'ALLOW_MEASUREMENT_WRITE',
             'ga4_ads_link':'ALLOW_MEASUREMENT_WRITE','gtm_publish':'ALLOW_GTM_PUBLISH',
             # Promoting or enabling a conversion changes bidding on real goals: it has
             # its own permission, separate from the general Ads write flag.
@@ -301,6 +312,9 @@ def _execute(c,item,detail):
     """Perform the approved remote write. Returns ``(verified, evidence)``."""
     prop=m.numeric(c.get('ga4_property',''),'GA4 Property ID')
     headers={'Authorization':'Bearer '+e.token()}
+    if item['kind'] in ('ga4_web_stream','ga4_event_rule'):
+        from altamira.measurement import measurement_admin as admin
+        return (admin.execute_stream if item['kind']=='ga4_web_stream' else admin.execute_rule)(c,detail,headers)
     if item['kind']=='ga4_key_event':
         e.request(m.ADMIN+'properties/'+prop+'/keyEvents',{'eventName':item['value'],'countingMethod':'ONCE_PER_EVENT'},headers)
         return any(x.get('eventName')==item['value'] for x in m.key_events(c)['rows']),{}
@@ -348,6 +362,10 @@ def approve(db,c,ident,fp,confirm,reviewed,invalidate):
     if not r or r['status']!='VALIDATED':raise e.Problem('Propuesta no validada para esta cuenta.')
     item=present(r)
     if not fp or fp!=item['fingerprint'] or confirm!=item['confirmation'] or reviewed is not True:raise e.Problem('Revisa el diff exacto y confirma la comprobación manual.')
+    if item['kind'] in ('ga4_web_stream','ga4_event_rule'):
+        with closing(db()) as d:
+            if d.execute("SELECT 1 FROM measurement_changes WHERE client=? AND scope=? AND kind=? AND value=? AND id<>? AND status IN ('APPLYING','REVIEW_REQUIRED')",(c['id'],json.dumps(scope(c),sort_keys=True),item['kind'],item['value'],ident)).fetchone():
+                raise e.Problem('Resultado anterior incierto: requiere reconciliación manual antes de repetir.')
     flag=KIND_FLAGS.get(item['kind'])
     if not flag:raise e.Problem('Tipo de cambio de medición no autorizado.')
     if e.env(flag).lower()!='true':raise e.Problem('Escritura deshabilitada: '+flag)

@@ -644,7 +644,7 @@ function measurementAuditView(r){
   '<p class="note">'+esc(r.note)+'</p>'+detailsJSON(r)
 }
 function measurementTitle(item){
- const titles={ga4_key_event:'Evento clave GA4: ',gtm_publish:'Publicar GTM versión ',
+ const titles={ga4_web_stream:'Flujo web GA4: ',ga4_event_rule:'Regla GA4: ',ga4_key_event:'Evento clave GA4: ',gtm_publish:'Publicar GTM versión ',
   ga4_custom_dimension:'Dimensión personalizada GA4: ',ga4_ads_link:'Vínculo con Google Ads: ',
   ads_ga4_conversion:'Conversión de Ads (GA4): '};
  return (titles[item.kind]||'Cambio de medición: ')+item.value
@@ -694,9 +694,90 @@ async function measurementPage(){
  content.innerHTML=title('Medición','Inventario de solo lectura, borrador de workspace GTM y cambios controlados.')+
  '<div class="card"><h2>Inventario de medición</h2><p class="muted">Qué está instalado, qué se ha observado y qué se propone. Solo lectura y sin proveedor de IA.</p><div class="row">'+button('Cargar inventario','measure-inventory')+button('Auditar medición','measure-audit','secondary')+button('Auditar GA4','measure-ga4-audit','secondary')+button('Conversiones Ads (GA4)','measure-ads-conversions','secondary')+button('Alta de cliente','measure-onboarding','secondary')+button('Versiones GTM','measure-versions','secondary')+button('Workspaces GTM','measure-workspaces','secondary')+'</div><div id="measure-result"></div></div>'+
  '<div class="pair section"><div class="card"><h2>Borrador en Tag Manager</h2><p class="muted">Plantilla tipada: etiqueta de evento GA4 disparada por una señal de éxito existente, reutilizando la etiqueta de Google. La señal de éxito y el nombre del evento GA4 son campos distintos. La escritura solo puede ir al sandbox declarado en la configuración del cliente (cuenta, contenedor, workspace de prueba y destino); no se puede saltar desde aquí.</p><form class="form" id="measure-ws-form"><label>Workspace de prueba (ID)<input id="measure-ws-id" required placeholder="1"></label><label>Nombre de la etiqueta<input id="measure-ws-tag" required placeholder="GA4 - generate_lead"></label><label>Señal de éxito (evento de capa de datos)<input id="measure-ws-signal" required placeholder="lead_form_success"></label><label>Nombre del evento GA4 que envía la etiqueta<input id="measure-ws-event" required placeholder="generate_lead"></label><button class="primary">Preparar borrador</button></form><div id="measure-ws-draft"></div></div>'+
- '<div class="card"><h2>Preparar cambio de medición</h2><form class="form" id="measure-form"><label>Acción<select id="measure-kind"><option value="ga4_key_event">Marcar evento de éxito como clave</option><option value="ga4_custom_dimension">Crear dimensión personalizada (lista permitida)</option><option value="ga4_ads_link">Vincular Google Ads sin personalización publicitaria</option><option value="ads_ga4_conversion">Habilitar o marcar como principal una conversión de Ads (GA4)</option><option value="gtm_publish">Publicar versión GTM existente</option></select></label><label id="measure-value-label">Nombre del evento o valor<input id="measure-value" required placeholder="generate_lead"></label><div class="row"><button type="button" class="secondary" id="measure-candidate">Comprobar candidato GA4</button><button class="primary">Preparar y verificar</button></div></form><div id="measure-candidate-out"></div><p class="muted">No se realizan cambios hasta aprobar la propuesta. Crear una regla de evento, recibir el evento desde la web, marcarlo como clave e importarlo en Ads son operaciones distintas.</p></div></div>'+
+ '<div class="card"><h2>Preparar cambio de medición</h2><form class="form" id="measure-form"><label>Acción<select id="measure-kind"><option value="ga4_web_stream">Crear primer flujo web GA4</option><option value="ga4_event_rule">Crear regla de evento GA4 (señal de éxito)</option><option value="ga4_key_event">Marcar evento de éxito como clave</option><option value="ga4_custom_dimension">Crear dimensión personalizada (lista permitida)</option><option value="ga4_ads_link">Vincular Google Ads sin personalización publicitaria</option><option value="ads_ga4_conversion">Habilitar o marcar como principal una conversión de Ads (GA4)</option><option value="gtm_publish">Publicar versión GTM existente</option></select></label><label id="measure-value-label">Nombre del evento o valor<input id="measure-value" required placeholder="generate_lead"></label><div class="row"><button type="button" class="secondary" id="measure-candidate">Comprobar candidato GA4</button><button class="primary">Preparar y verificar</button></div></form><div id="measure-candidate-out"></div><p class="muted">No se realizan cambios hasta aprobar la propuesta. Crear una regla de evento, recibir el evento desde la web, marcarlo como clave e importarlo en Ads son operaciones distintas.</p></div></div>'+
+ '<div class="card section"><h2>Plan maestro de medición</h2><p class="muted">Auditoría de infraestructura y selección explícita de eventos. Guardar el plan no modifica Google.</p><div class="row">'+button('Auditar infraestructura','measure-infra-audit','secondary')+button('Actualizar planes','measure-plan-list','secondary')+button('Cruce GSC + GA4','measure-organic','secondary')+'</div><form class="form" id="measure-plan-form"><div id="measure-plan-catalog"></div><button class="primary">Crear plan local</button></form><div id="measure-plan-history"></div><div id="measure-plan-out"></div></div>'+
  '<div class="card section" id="measure-changes"></div>';
  const result=$('#measure-result'),wsDraft=$('#measure-ws-draft'),host=$('#measure-changes');
+ const planOut=$('#measure-plan-out'),planHistory=$('#measure-plan-history'),planCatalog=$('#measure-plan-catalog');
+ const renderPlan=r=>{
+  if(mine!==seq||cid!==current)return;
+  planOut.innerHTML='<h3>Plan '+esc(r.id)+'</h3>'+rowsReadable(r.plan.events,[['Evento',x=>x.ga4_event],['Señal',x=>x.signal],['Clase',x=>x.classification],['Estado',x=>x.status],['Recibidos',x=>x.observed_count],['Objetivo',x=>x.objective],['Prueba',x=>x.condition]])+'<p class="note">'+esc(r.plan.note)+'</p>'+detailsJSON(r);
+  const check=document.createElement('button');check.type='button';check.className='secondary';check.textContent='Comprobar recorrido actual';check.onclick=()=>run(check,async()=>{const x=await api('/api/measurement/plan/progress',{client:cid,id:r.id,days:30});if(mine===seq&&cid===current){const c=x.certification;const cols=[['Comprobación',v=>v.label],['Evidencia',v=>v.status],['Siguiente paso',v=>v.next_step]];planOut.insertAdjacentHTML('beforeend',(c?'<section class="approval-card"><h3>Preparación para certificación · '+esc(c.status)+'</h3><p class="note">'+esc(c.note)+'</p>'+rowsReadable(c.checks,cols)+c.events.map(v=>'<h4>'+esc(v.event)+'</h4>'+rowsReadable(v.checks,cols)).join('')+'</section>':'')+detailsJSON(x))}});planOut.appendChild(check);
+  const pilot=document.createElement('section');pilot.className='approval-card';planOut.appendChild(pilot);
+  pilot.innerHTML='<h3>Piloto de medición · evidencia local</h3><p class="note">Usa un entorno de pruebas aislado. No envíes datos personales ni simules clics de anuncios. El SHA del despliegue y los hashes de artefactos son declaraciones del operador, no una certificación ni permiso de Ads.</p><label>SHA completo del despliegue web vigente (revisar antes de revalidar)<input class="pilot-rev" autocomplete="off" placeholder="40 o 64 caracteres hexadecimales"></label><label class="row"><input type="checkbox" class="pilot-review"> He revisado el entorno aislado y los activos.</label><label>Escribe INICIAR PILOTO '+esc(r.id)+'<input class="pilot-confirm" autocomplete="off"></label><div class="row"><button type="button" class="secondary pilot-start">Iniciar piloto</button><button type="button" class="secondary pilot-history">Ver historial</button></div><div class="pilot-list"></div><div class="pilot-out"></div>';
+  const pilotRev=()=>pilot.querySelector('.pilot-rev').value.trim(), pilotOut=pilot.querySelector('.pilot-out');
+  const currentPlan=()=>mine===seq&&cid===current&&pilot.isConnected;
+  const showPilot=x=>{
+   if(!currentPlan())return;
+   pilotOut.innerHTML='<h4>Piloto '+esc(x.id)+' · '+esc(x.status)+'</h4><p>Certificación: '+esc(x.certification)+' · caduca '+esc(x.expires)+'</p><p class="note">'+esc(x.note||'')+'</p>'+detailsJSON(x);
+   if(['STALE','STALE_SCOPE','EXPIRED'].includes(x.status)||!x.cases)return;
+   const captures=x.runtime||[];
+   if(captures.length)pilotOut.insertAdjacentHTML('beforeend','<h4>Capturas offline del navegador</h4>'+rowsReadable(captures,[['Evento',v=>v.event],['Resultado QA',v=>v.report.status],['Recepción Google',v=>v.report.google_receipt],['Certificación',v=>v.report.certification]])+captures.map(v=>'<p class="note">'+esc(v.report.note)+'</p>'+rowsReadable(v.report.scenarios,[['Escenario',y=>y.scenario],['Resultado',y=>y.status],['Intentos GA4 propios',y=>y.counts.correct],['Hallazgos',y=>y.findings.join(', ')]])).join(''));
+   pilotOut.insertAdjacentHTML('beforeend','<p class="note">Captura automática local: ejecuta el CLI de medición con una exportación estática de confianza y un perfil de selectores. No envía eventos a Google. Consulta el protocolo en docs/MEASUREMENT_INFRASTRUCTURE.md.</p>');
+   const existing=new Map((x.results||[]).map(v=>[v.case_id,v]));
+   pilotOut.insertAdjacentHTML('beforeend',rowsReadable(x.cases,[['Prueba',v=>v.label],['Resultado',v=>existing.get(v.id)?.verdict||'PENDIENTE'],['Fuente',v=>existing.get(v.id)?.source||'—']])+'<button type="button" class="secondary pilot-check">Revalidar configuración actual</button>');
+   const b=pilotOut.querySelector('.pilot-check');b.onclick=()=>run(b,async()=>showPilot(await api('/api/measurement/pilot/revalidate',{client:cid,id:x.id,web_revision:pilotRev()})));
+   const pending=x.cases.filter(v=>!existing.has(v.id));if(!pending.length)return;
+   pilotOut.insertAdjacentHTML('beforeend','<label>Prueba realizada<select class="pilot-case">'+pending.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('')+'</select></label><label>Resultado<select class="pilot-verdict"><option value="PASS">PASS</option><option value="FAIL">FAIL</option></select></label><label>SHA-256 del artefacto saneado<input class="pilot-hash" autocomplete="off"></label><label class="row"><input type="checkbox" class="pilot-result-reviewed"> He revisado evidencia sin PII y confirmo el resultado.</label><label>Escribe '+esc(x.confirmation)+'<input class="pilot-result-confirm" autocomplete="off"></label><button type="button" class="secondary pilot-record">Registrar resultado inmutable</button>');
+   const save=pilotOut.querySelector('.pilot-record');save.onclick=()=>run(save,async()=>showPilot(await api('/api/measurement/pilot/result',{client:cid,id:x.id,web_revision:pilotRev(),case_id:pilotOut.querySelector('.pilot-case').value,verdict:pilotOut.querySelector('.pilot-verdict').value,artifact_sha256:pilotOut.querySelector('.pilot-hash').value.trim(),reviewed:pilotOut.querySelector('.pilot-result-reviewed').checked,confirm:pilotOut.querySelector('.pilot-result-confirm').value})));
+  };
+  const startPilot=pilot.querySelector('.pilot-start');startPilot.onclick=()=>run(startPilot,async()=>showPilot(await api('/api/measurement/pilot/start',{client:cid,plan_id:r.id,web_revision:pilotRev(),reviewed:pilot.querySelector('.pilot-review').checked,confirm:pilot.querySelector('.pilot-confirm').value})));
+  const historyPilot=pilot.querySelector('.pilot-history');historyPilot.onclick=()=>run(historyPilot,async()=>{
+   const data=await api('/api/measurement/pilots?client='+encodeURIComponent(cid)+'&plan_id='+encodeURIComponent(r.id));if(!currentPlan())return;
+   const host=pilot.querySelector('.pilot-list');host.innerHTML='';
+   if(!(data.items||[]).length){host.textContent='No hay pilotos guardados.';return}
+   for(const x of data.items){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=x.started+' · '+x.status;b.onclick=()=>{pilot.querySelector('.pilot-rev').value='';showPilot(x)};host.appendChild(b)}
+  });
+  const batch=document.createElement('button');batch.type='button';batch.className='secondary';batch.textContent='Preparar diff GTM de todo el plan';
+  batch.onclick=()=>run(batch,async()=>{
+   const d=await api('/api/measurement/plan/gtm/diff',{client:cid,id:r.id,events:r.plan.events.map(x=>x.id)});
+   if(mine!==seq||cid!==current)return;
+   const box=document.createElement('section');box.className='approval-card';planOut.appendChild(box);
+   box.innerHTML='<h3>Diff GTM · '+esc(d.status)+'</h3><p>Workspace '+esc(d.workspace)+' · destino '+esc(d.destination)+'</p>'+rowsReadable(d.create,[['Entidad',x=>x.entity],['Nombre',x=>x.body.name],['Tipo',x=>x.body.type]])+
+    rowsReadable(d.reuse,[['Reutilizar',x=>x.name],['ID',x=>x.id]])+
+    (d.blockers||[]).map(x=>'<p class="warning">'+esc(x)+'</p>').join('')+(d.warnings||[]).map(x=>'<p class="note">'+esc(x)+'</p>').join('')+detailsJSON(d);
+   if(d.status==='DRAFT'){
+    box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="batch-review"> He revisado el diff exacto.</label><label class="row"><input type="checkbox" class="batch-signals"> He verificado las señales de la web y la ausencia de datos personales.</label><label class="row"><input type="checkbox" class="batch-consent"> He revisado el consentimiento y la ausencia de duplicidades.</label><label>Escribe '+esc(d.confirmation)+'<input class="batch-confirm" autocomplete="off"></label><button type="button" class="danger batch-create">Crear en workspace autorizado</button>');
+    const b=box.querySelector('.batch-create');
+    b.onclick=()=>run(b,async()=>{
+     const x=await api('/api/measurement/plan/gtm/create',{client:cid,id:r.id,events:d.events,fingerprint:d.fingerprint,confirm:box.querySelector('.batch-confirm').value,reviewed:box.querySelector('.batch-review').checked,signals_reviewed:box.querySelector('.batch-signals').checked,consent_reviewed:box.querySelector('.batch-consent').checked});
+     if(mine===seq&&cid===current){box.insertAdjacentHTML('beforeend','<p class="note">'+esc(x.status)+' · '+esc(x.note)+'</p>'+detailsJSON(x));b.disabled=true}
+    });
+   }
+  });planOut.appendChild(batch);
+  const compile=document.createElement('button');compile.type='button';compile.className='secondary';compile.textContent='Inspeccionar para compilación temporal';
+  compile.onclick=()=>run(compile,async()=>{
+   const d=await api('/api/measurement/plan/gtm/compile/inspect',{client:cid});if(mine!==seq||cid!==current)return;
+   const box=document.createElement('section');box.className='approval-card';planOut.appendChild(box);
+   box.innerHTML='<p class="note">'+esc(d.note)+'</p>'+detailsJSON(d);
+   if(!d.blocked){
+    box.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" class="compile-review"> He revisado el workspace.</label><label>Escribe '+esc(d.confirmation)+'<input class="compile-confirm" autocomplete="off"></label><button type="button" class="secondary compile-send">Compilar sin publicar</button>');
+    const b=box.querySelector('.compile-send');b.onclick=()=>run(b,async()=>{const x=await api('/api/measurement/plan/gtm/compile',{client:cid,fingerprint:d.fingerprint,confirm:box.querySelector('.compile-confirm').value,reviewed:box.querySelector('.compile-review').checked});if(mine===seq&&cid===current)box.insertAdjacentHTML('beforeend',detailsJSON(x))});
+   }
+  });planOut.appendChild(compile);
+  for(const event of r.plan.events.filter(x=>x.status==='PROPOSED')){
+   const btn=document.createElement('button');btn.type='button';btn.className='secondary';btn.textContent='Preparar '+event.ga4_event+' en editor GTM';
+   btn.onclick=()=>run(btn,async()=>{
+    const x=await api('/api/measurement/plan/event',{client:cid,id:r.id,event:event.id});
+    if(mine!==seq||cid!==current)return;
+    $('#measure-ws-id').value=x.spec.workspace_id;$('#measure-ws-tag').value=x.spec.tag_name;$('#measure-ws-signal').value=x.spec.signal_event;$('#measure-ws-event').value=x.spec.ga4_event_name;
+    planOut.insertAdjacentHTML('beforeend','<p class="note">Editor GTM rellenado. Revisa la señal en la web, el diff y el destino antes de crear.</p>'+detailsJSON(x.draft));
+    $('#measure-ws-form').scrollIntoView({block:'center'});
+   });planOut.appendChild(btn);
+  }
+ };
+ const refreshPlans=async()=>{
+  const r=await api('/api/measurement/plans?client='+encodeURIComponent(cid));if(mine!==seq||cid!==current)return;
+  if(!planCatalog.childElementCount)planCatalog.innerHTML=r.catalog.map(x=>'<label class="row"><input type="checkbox" name="measurement-event" value="'+esc(x.event)+'">'+esc(x.event)+' · '+esc(x.classification)+' · '+esc(x.objective)+'</label>').join('');
+  planHistory.replaceChildren();
+  for(const p of r.items){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=p.created.slice(0,16)+' · '+p.events.join(', ');b.onclick=()=>run(b,async()=>renderPlan(await api('/api/measurement/plan?client='+encodeURIComponent(cid)+'&id='+encodeURIComponent(p.id))));planHistory.appendChild(b)}
+ };
+ on('measure-plan-list',ev=>run(ev.currentTarget,refreshPlans));
+ on('measure-infra-audit',ev=>run(ev.currentTarget,async()=>{const r=await api('/api/measurement/infrastructure/audit',{client:cid,days:30});if(mine===seq&&cid===current)planOut.innerHTML='<h3>Infraestructura · solo lectura</h3>'+detailsJSON(r)}));
+ $('#measure-organic').onclick=ev=>run(ev.currentTarget,async()=>{const r=await api('/api/measurement/organic',{client:cid,days:28});if(mine===seq&&cid===current)planOut.innerHTML='<h3>Search Console + GA4</h3>'+rowsReadable(r.pages,[['Página',x=>x.url],['Clics',x=>x.gsc?.clicks??'—'],['Impresiones',x=>x.gsc?.impressions??'—'],['Sesiones',x=>x.ga4?.sessions??'—'],['Eventos clave',x=>x.ga4?.keyEvents??'—']])+ '<p class="note">'+esc(r.note)+'</p>'+detailsJSON(r)});
+ $('#measure-plan-form').onsubmit=ev=>{ev.preventDefault();run(ev.submitter,async()=>{const events=[...planCatalog.querySelectorAll('input:checked')].map(x=>x.value);const r=await api('/api/measurement/plan',{client:cid,events,days:30});if(mine===seq&&cid===current){renderPlan(r);await refreshPlans()}})};
+ try{await refreshPlans()}catch(e){if(mine===seq&&cid===current)planOut.textContent='Planes no disponibles; puedes continuar usando el editor de medición.'}
+ if(mine!==seq||cid!==current)return;
  let wsAuth={workspace_write:false,publish:false,test_workspace:''};
  try{wsAuth=await api('/api/measurement/workspace/authorization?client='+encodeURIComponent(cid))}catch(e){}
  if(mine!==seq||cid!==current)return;

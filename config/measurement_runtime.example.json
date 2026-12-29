@@ -1,0 +1,17 @@
+{
+  "entry": "/",
+  "accept": "#accept",
+  "reject": "#reject",
+  "withdraw": "#withdraw",
+  "submit": "#send",
+  "success": "#success",
+  "error": "#error",
+  "fields": {
+    "name": "#name",
+    "email": "#email"
+  },
+  "mock_path": "/api/test-lead",
+  "success_json": {"success": true},
+  "error_json": {"success": false},
+  "settle_ms": 500
+}

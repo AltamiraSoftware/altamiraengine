@@ -434,6 +434,7 @@ class ContextTests(unittest.TestCase):
             'list_research_archive', 'search_research_archive', 'get_research_section',
             'list_saved_diagnoses', 'get_diagnosis', 'list_proposals', 'get_proposal',
             'get_execution_result', 'list_delegations', 'get_client_context', 'search_research',
+            'list_measurement_plans', 'get_measurement_plan', 'read_organic_measurement',
             'list_review_runs', 'list_measurement_changes', 'list_client_documents', 'get_client_document', 'list_strategic_memory', 'get_strategic_memory', 'list_learning_evidence', 'get_learning_evidence', 'list_business_comparisons', 'get_business_comparison', 'list_business_days', 'list_seo_scans', 'get_seo_scan', 'list_cro_scans', 'get_cro_scan', 'list_experiments', 'get_experiment', 'list_official_knowledge', 'get_official_knowledge'})
         for tool in TOOLS:
             self.assertEqual(tool['type'], 'function')

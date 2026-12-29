@@ -24,6 +24,9 @@ from altamira.measurement import measurement_onboarding as onboarding
 from altamira.measurement import measurement_ads_conversions as ads_conversions
 from altamira.measurement import measurement_inventory as mi
 from altamira.measurement import measurement_workspace as mw
+from altamira.measurement import measurement_plan as mp
+from altamira.measurement import measurement_pilot as pilot
+from altamira.measurement import measurement_provision as provision
 from altamira.seo import seo_intelligence as seo_intel
 from altamira.ads import sem_intelligence as sem
 from altamira.evidence import learning
@@ -815,6 +818,10 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:raise e.Problem('Periodo inválido.') from None
                 if not 1<=days<=90:raise e.Problem('Periodo fuera de rango (1-90 días).')
                 return self.send(ads_conversions.inventory(c,days))
+            if u.path=='/api/measurement/plan/runs':return self.send({'items':provision.runs(db,c)})
+            if u.path=='/api/measurement/pilots':return self.send({'items':pilot.list_pilots(db,c,q.get('plan_id',[''])[0])})
+            if u.path=='/api/measurement/plans':return self.send({'catalog':mp.catalog(),'items':mp.list_plans(db,c)})
+            if u.path=='/api/measurement/plan':return self.send(mp.get(db,c,q.get('id',[''])[0]))
             if u.path=='/api/measurement/workspace/writes':return self.send({'items':mw.list_writes(db,c)})
             if u.path=='/api/measurement/inventory':return self.send(mi.inventory(c,int(q.get('days',['30'])[0] or '30'),drafts=mc.list_changes(db,c)))
             if u.path=='/api/measurement/ga4/audit':
@@ -963,6 +970,57 @@ class Handler(BaseHTTPRequestHandler):
                     result=mc.approve(db,c,body.get('id'),body.get('fingerprint'),body.get('confirm'),body.get('reviewed'),invalidate_measurement)
                     audit(c['id'],'measurement.approval',result['id']+' '+result['status'])
                     return self.send(result)
+            if path=='/api/measurement/organic':
+                from altamira.measurement import measurement_organic as organic
+                return self.send(organic.report(c,body.get('days',28)))
+            if path in ('/api/measurement/pilot/start','/api/measurement/pilot/revalidate','/api/measurement/pilot/result'):
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    if path.endswith('/start'):
+                        result=pilot.start(db,fresh,body.get('plan_id'),body.get('web_revision'),
+                                           reviewed=body.get('reviewed'),confirm=body.get('confirm'))
+                    elif path.endswith('/result'):
+                        result=pilot.record_result(db,fresh,body.get('id'),body.get('web_revision'),
+                                                   case_id=body.get('case_id'),verdict=body.get('verdict'),
+                                                   artifact_sha256=body.get('artifact_sha256'),
+                                                   reviewed=body.get('reviewed'),confirm=body.get('confirm'))
+                    else:
+                        result=pilot.revalidate(db,fresh,body.get('id'),body.get('web_revision'))
+                    audit(c['id'],'measurement.pilot.'+path.rsplit('/',1)[-1],result['id']+' '+result['status'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/progress':
+                from altamira.measurement import measurement_progress as progress
+                return self.send(progress.read(db,c,body.get('id'),body.get('days',30)))
+            if path=='/api/measurement/infrastructure/audit':return self.send(mp.discover(c,body.get('days',30)))
+            if path=='/api/measurement/plan':
+                values=mp.selected_events(body.get('events'))
+                evidence=mp.discover(c,body.get('days',30))
+                with mutation_lock():
+                    fresh=e.client(c['id'])
+                    result=mp.save(db,fresh,values,evidence)
+                    audit(c['id'],'measurement.plan',result['id'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/gtm/diff':return self.send(provision.preview(db,c,body.get('id'),body.get('events')))
+            if path=='/api/measurement/plan/gtm/create':
+                with mutation_lock():
+                    control.require(db)
+                    fresh=e.client(c['id'])
+                    result=provision.apply(db,fresh,body.get('id'),body.get('events'),fingerprint=body.get('fingerprint'),
+                         confirm=body.get('confirm'),reviewed=body.get('reviewed'),
+                         signals_reviewed=body.get('signals_reviewed'),consent_reviewed=body.get('consent_reviewed'))
+                    audit(c['id'],'measurement.plan.gtm',result['id']+' '+result['status'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/gtm/compile/inspect':return self.send(provision.inspect_compile(c))
+            if path=='/api/measurement/plan/gtm/compile':
+                with mutation_lock():
+                    control.require(db)
+                    result=provision.quick_preview(db,e.client(c['id']),fingerprint=body.get('fingerprint'),
+                                      confirm=body.get('confirm'),reviewed=body.get('reviewed'))
+                    audit(c['id'],'measurement.plan.compile',result['status'])
+                    return self.send(result)
+            if path=='/api/measurement/plan/event':
+                spec=mp.event_spec(db,c,body.get('id'),body.get('event'))
+                return self.send({'spec':spec,'draft':mw.draft(c,spec)})
             if path=='/api/measurement/workspace/draft':return self.send(mw.draft(c,{k:v for k,v in body.items() if k!='client'}))
             if path=='/api/measurement/workspace/inspection':return self.send(mw.inspection(c,body.get('workspace_id')))
             if path=='/api/measurement/workspace/create':

@@ -15,10 +15,12 @@
 // Synthetic implementation of the measurement contract. It records every
 // dataLayer push in window.__signals so a test can assert the contract:
 // form_submit_attempt never counts as a lead; lead_form_success is pushed only
-// after a confirmed submit; generate_lead is pushed once per successful request;
+// after a confirmed submit; simulated GA4 delivery is recorded separately;
 // payloads never carry form field values.
 window.dataLayer = window.dataLayer || [];
 window.__signals = [];
+window.__accepted = 0;
+window.__ga4 = [];
 window.__config = {failServer:false, consent:{analytics:true}, destination:{ga4:'G-TEST123', event:'generate_lead'}};
 function push(obj){ window.dataLayer.push(obj); window.__signals.push(obj); }
 const form = document.getElementById('lead'), status = document.getElementById('status');
@@ -28,20 +30,25 @@ form.addEventListener('submit', async ev => {
   if (sent) return; // one lead signal per successful request, even on double click/reload
   const name = document.getElementById('name').value.trim();
   const phone = document.getElementById('phone').value.trim();
-  if (!name || !phone) { status.textContent = 'Revisa los campos obligatorios'; push({event:'form_submit_attempt', form_id:'lead', valid:false}); return; }
-  if (window.__config.consent.analytics === false) { status.textContent = 'Sin consentimiento de analítica'; push({event:'form_submit_attempt', form_id:'lead', consent:false}); return; }
-  push({event:'form_submit_attempt', form_id:'lead', valid:true});
+  if (!name || !phone) { status.textContent = 'Revisa los campos obligatorios'; if (window.__config.consent.analytics === true) push({event:'form_submit_attempt', form_id:'lead', valid:false}); return; }
+  // A functional submission is independent of analytics consent.
+  const consent = window.__config.consent.analytics === true;
+  if (consent) push({event:'form_submit_attempt', form_id:'lead', valid:true});
   sent = true;
   try {
     if (window.__config.failServer) throw new Error('server');
     await new Promise(r => setTimeout(r, 20)); // simulated request; form values are never sent
+    window.__accepted += 1;
     status.textContent = 'Solicitud recibida';
-    push({event:'lead_form_success', form_id:'lead'}); // internal dataLayer signal, after confirmed submit
-    push({event: window.__config.destination.event, value:1, currency:'EUR'}); // no form fields
+    if (consent && window.__config.consent.analytics === true) {
+      push({event:'lead_form_success'}); // dataLayer signal, after confirmed submit
+      // Simulated GTM delivery; it is not a second dataLayer push and sends no network request.
+      window.__ga4.push({event:window.__config.destination.event, destination:window.__config.destination.ga4});
+    }
   } catch (err) {
     sent = false;
     status.textContent = 'Error, inténtalo de nuevo';
-    push({event:'form_submit_attempt', form_id:'lead', error:true});
+    if (consent && window.__config.consent.analytics === true) push({event:'form_submit_attempt', form_id:'lead', error:true});
   }
 });
 </script>

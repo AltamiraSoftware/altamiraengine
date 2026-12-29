@@ -10,7 +10,7 @@ CORE=frozenset({'get_client_context','check_connections'})
 GROUPS={
     'ads':frozenset({'read_ads','read_detail','diagnose_account','sem_quality','sem_monitor','review_ads_optimization','creative_audit','lookup_geo','campaign_settings_audit','list_saved_diagnoses','get_diagnosis'}),
     'campaigns':frozenset({'prepare_campaign','propose_changes','validate_draft','list_proposals','get_proposal','get_execution_result','list_delegations'}),
-    'measurement':frozenset({'measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes','measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace'}),
+    'measurement':frozenset({'list_measurement_plans','get_measurement_plan','read_organic_measurement','measurement_audit','read_ga4','read_ga4_admin','read_gtm','gtm_versions','gtm_workspaces','prepare_measurement','list_measurement_changes','measurement_ga4_audit','read_ads_conversions','prepare_gtm_workspace'}),
     'seo':frozenset({'read_gsc','inspect_index','seo_advanced','capture_seo_scan','list_seo_scans','get_seo_scan'}),
     'landing':frozenset({'browse_landing','check_landing','audit_landing','capture_cro_scan','list_cro_scans','get_cro_scan'}),
     'research':frozenset({'read_research','search_research','list_research_archive','search_research_archive','get_research_section','compare_research_ads','keyword_planner'}),

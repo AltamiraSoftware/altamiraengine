@@ -42,6 +42,15 @@ class InventoryUnit(unittest.TestCase):
         blob = json.dumps(pub, ensure_ascii=False)
         self.assertNotIn('PRIVATE-DL-KEY', blob)
 
+    def test_published_version_and_contents_use_one_response(self):
+        with patch.object(api,'get', return_value=copy.deepcopy(fx.PUBLISHED)) as get:
+            result=mi.gtm_published(fx.CLIENT)
+        get.assert_called_once()
+        self.assertEqual(result['version'],fx.PUBLISHED['containerVersionId'])
+        with patch.object(api,'get',return_value={'tag':[]}):
+            with self.assertRaises(e.Problem):
+                mi.gtm_published(fx.CLIENT)
+
     def test_referenced_variables_are_names_only(self):
         version = copy.deepcopy(fx.PUBLISHED)
         version['tag'].append({'tagId': '13', 'name': 'GA4 - lead', 'type': 'gaawe', 'firingTriggerId': ['2'],
