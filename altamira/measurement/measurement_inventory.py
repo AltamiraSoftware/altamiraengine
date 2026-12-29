@@ -189,9 +189,8 @@ def _tag_destination(tag, snapshot):
             if not isinstance(base, str) or not base.startswith('G-'):
                 base = next((v for key in ('tagId', 'measurementIdOverride')
                              if isinstance(v := _param_value(other, key), str) and v.startswith('G-')), None)
-            if base:
-                bases.append((base, str(other.get('name', ''))))
-    if len(bases) == 1:
+            bases.append((base, str(other.get('name', ''))))
+    if len(bases) == 1 and bases[0][0]:
         return bases[0][0], 'etiqueta base ' + bases[0][1]
     if len(bases) > 1:
         return None, 'destino ambiguo: varias etiquetas base activas'
@@ -243,6 +242,8 @@ def effective_check(snapshot, *, signal_event, event_name, expected_destination=
     destination, source = _tag_destination(tag, snapshot)
     if source and source.startswith('destino ambiguo'):
         return pending(source)
+    if destination is None:
+        return pending('No se pudo resolver el destino de la etiqueta GA4.', tag=tag, trigger=trigger)
     if expected_destination and destination is not None and destination != expected_destination:
         return {'state': 'conflicto', 'reason': 'La etiqueta envía a ' + destination + ' y el flujo web del cliente es '
                 + expected_destination + '.', 'tag': tag, 'trigger': trigger, 'destination': destination,

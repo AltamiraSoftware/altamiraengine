@@ -50,6 +50,17 @@ class InventoryAudit(unittest.TestCase):
                 {'status':'no_rows'})
             self.assertNotEqual(next(x for x in chain['steps'] if x['key']=='destination')['state'],'comprobado')
 
+    def test_unresolved_destinations_never_accredit_event_wiring(self):
+        tag = {'tagId':'9', 'type':'gaawe', 'event_name':'generate_lead', 'firingTriggerId':['1']}
+        trigger = {'triggerId':'1', 'type':'customEvent', 'event_name':'lead_form_success'}
+        known = {'tagId':'2', 'type':'googtag', 'measurement_id':'G-AAAA'}
+        unknown = {'tagId':'3', 'type':'googtag', 'parameter':[{'key':'tagId', 'value':'{{Destino}}'}]}
+        for bases in ([], [unknown], [known, unknown], [unknown, known]):
+            with self.subTest(bases=bases):
+                result = mi.effective_check({'tags':[tag, *bases], 'triggers':[trigger]},
+                    signal_event='lead_form_success', event_name='generate_lead', expected_destination='G-AAAA')
+                self.assertEqual((result['state'], result['destination']), ('pendiente', None))
+
     def test_ga4_more_than_display_limit_does_not_assert_absence(self):
         raw={'dimensionHeaders':[{'name':'eventName'}],
              'metricHeaders':[{'name':'eventCount'},{'name':'keyEvents'}],
