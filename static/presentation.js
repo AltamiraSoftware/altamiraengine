@@ -61,6 +61,8 @@
     const review = r.requires_diff_review === true || aa.some(a => ['set_manual_cpc','enable_ad_group','enable_keyword','enable_ad','set_group_cpc','set_keyword_cpc','add_group_negative','add_negative','edit_rsa','create_asset_link','link_asset','pause_asset_link','enable_asset_link','set_geo_presence','add_location','exclude_location','pause_location','enable_location','set_search_partners','add_schedule_windows','pause_schedule_window','enable_schedule_window','set_criterion_bid','set_campaign_lead_goals'].includes(a.type));
     let html = '<article class="approval-card proposal-card" data-proposal-id="'+esc(r.id ?? '')+'" data-proposal-kind="'+esc(r.kind ?? '')+'"><div class="section-head"><strong>'+esc(r.title ?? p.title ?? p.name ?? 'Propuesta')+'</strong>'+status(r.status)+'</div>';
     html += '<p class="muted">'+esc(when(r.created) ?? 'Sin fecha')+' · ID '+esc(r.id ?? '—')+'</p>';
+    const snapshot=list(p.evidence?.keywords).find(x=>x?.snapshot)?.snapshot;
+    if(snapshot)html+='<button type="button" class="secondary open-snapshot" data-snapshot="'+esc(snapshot)+'">Ver captura de esta revisión</button><div class="snapshot-result"></div>';
     if (p.revision_of) html += '<p class="muted">Revisión '+esc(p.revision)+' · sustituye '+esc(p.revision_of)+'</p>';
     if (r.status==='SUPERSEDED') html += '<p class="note">Sustituida por '+esc(result.superseded_by||'una revisión')+'; no ejecutable.</p>';
     if (p.objective != null) html += section('Objetivo', value(p.objective));
@@ -81,6 +83,7 @@
       html += section('Configuración de campaña', fields(p,['name','monthly_budget','max_cpc','landing','geo_ids','negatives']));
       html += list(p.groups).filter(object).map(g => section('Grupo: '+(g.name ?? 'Sin nombre'),fields({...g,keywords:list(g.keywords).map(k => object(k) ? k.text+' · '+({PHRASE:'frase',EXACT:'exacta',BROAD:'amplia'}[k.match] || k.match) : k)},['landing','keywords','headlines','descriptions']))).join('');
     }
+    if (list(facts.actions).length) html += '<details class="evidence"><summary>Acciones y requisitos</summary>'+lines(facts.actions.map(a=>[a.action,a.resource,a.expected,'Evidencia: '+(a.evidence.join(' · ')||'sin referencia'),...a.missing].join(' · ')))+'</details>';
     if (list(facts.goal_lines).length) html += section('Objetivos de conversión',lines(facts.goal_lines));
     if (list(facts.keyword_lines).length) html += '<details class="evidence"><summary>Por qué estas keywords ('+esc(facts.keyword_lines.length)+')</summary>'+lines(facts.keyword_lines.map(x => x.replaceAll('**','')))+(list(facts.excluded_lines).length ? '<p class="muted">El resto del estudio</p>'+lines(facts.excluded_lines) : '')+'</details>';
     if (diff.length) html += section('Diferencias validadas',table(['Acción','Campaña / recurso','Antes','Después','Justificación'],diff.map(d => [esc(actions[d.action] || d.action),value(d.campaign)+(d.campaign_status != null ? ' · '+value(d.campaign_status) : '')+'<br>'+value(d.target),value(d.before),value(d.after),value(d.reason)+(list(d.warnings).length ? value(d.warnings) : '')])));

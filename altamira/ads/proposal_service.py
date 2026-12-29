@@ -26,12 +26,30 @@ def _json(value, default):
         return default
 
 
-def _facts(kind, payload, result):
+def _actions(kind,payload,status):
+    pending = ['validateOnly','aprobación o delegación vigente'] if status=='DRAFT' else ['aprobación o delegación vigente'] if status=='VALIDATED' else []
+    if kind=='work':
+        return [{'action':x['type'],'resource':x.get('target'),'evidence':[x.get('reason')],
+                 'expected':payload.get('objective'),'missing':pending+(['consentimiento sobre el diff'] if x['type']=='increase_budget' and pending else [])}
+                for x in payload.get('actions',[]) if isinstance(x,dict) and x.get('type')]
+    result=[]
+    proof=payload.get('evidence') or {}
+    for x in proof.get('keywords',[]):
+        hypothesis=x.get('origin')!='ESTUDIO' or bool(x.get('against')) or any(n.startswith('política conocida:') for n in x.get('notes',[]))
+        citations=[v for v in (x.get('snapshot'),(proof.get('dataset') or {}).get('study_sha256'),x.get('ref'),x.get('rule')) if v]
+        result.append({'action':'hipótesis' if hypothesis else 'proponer_keyword','resource':x['text'],
+                       'evidence':citations,'expected':'Cubrir demanda en Search · '+x['match'],
+                       'missing':(['justificar fuera de la selección SEM'] if hypothesis else [])+pending})
+    return result or [{'action':'crear_en_pausa','resource':payload.get('name'),'expected':'Search en pausa',
+                       'evidence':[],'missing':['sin evidencia registrada']+pending}]
+
+
+def _facts(kind, payload, result, status):
     """Readable facts of a campaign draft. Broken or older records simply have fewer."""
-    if kind != 'plans':
-        return {}
     out = {}
     try:
+        out['actions'] = _actions(kind,payload,status)
+        if kind != 'plans':return out
         out['goal_lines'] = conversion_contract.describe(payload.get('conversion'))
         if payload.get('evidence'):
             out['keyword_lines'], out['excluded_lines'] = sem_candidates.describe(payload['evidence'])
@@ -98,7 +116,7 @@ class ProposalService:
             title = ''
         saved = _json(row['result'], None)
         return {
-            'facts': _facts(kind, payload, saved if isinstance(saved, dict) else None),
+            'facts': _facts(kind, payload, saved if isinstance(saved, dict) else None,row['status']),
             'verifiable': kind == 'plans' and row['status'] in cv.VERIFIABLE and not legacy,
             'id': row['id'], 'kind': kind, 'title': title,
             'status': row['status'], 'created': row['created'],
@@ -112,7 +130,7 @@ class ProposalService:
                 ' Histórico sin cuenta atribuida; no habilita acciones.' if legacy else ''),
         }
 
-    def _records(self, args):
+    def _records(self, args, *, ident=None):
         customer = self.customer
         items, legacy_excluded = [], 0
         with closing(self.db()) as connection:
@@ -124,6 +142,9 @@ class ProposalService:
                 if kind == 'work':
                     sql += " AND kind='optimization'"
                 params=(self.c['id'],)
+                if ident is not None:
+                    sql+=' AND id=?'
+                    params+=(ident,)
                 if args.get('status')=='PENDING':
                     from altamira.evidence.context_service import PENDING
                     sql+=' AND status IN ('+','.join('?' for _ in PENDING)+')'
@@ -164,7 +185,7 @@ class ProposalService:
         if not isinstance(id, str) or not id:
             raise e.Problem('ID de propuesta obligatorio.')
         args = self._args({} if kind is None else {'kind': kind})
-        rows, _ = self._records(args)
+        rows, _ = self._records(args,ident=id)
         matches = [item for item in rows if item['id'] == id and not item['legacy']]
         if len(matches) != 1:
             raise e.Problem('Propuesta no encontrada o ID ambiguo para este contexto.')

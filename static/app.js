@@ -74,6 +74,10 @@ function campaigns(){
 function renderProposals(host,items,cid,mine,reload){
  if(!host||mine!==seq||cid!==current)return;
  host.innerHTML=items.length?items.map((r,i)=>AltamiraView.proposal(r,{write:boot.write,index:i})).join(''):'<div class="empty">Las propuestas aparecerán aquí para validación y aprobación.</div>';
+ host.querySelectorAll('.open-snapshot').forEach(b=>b.onclick=()=>run(b,async()=>{
+  const r=await api('/api/research/compare',{client:cid,snapshot:b.dataset.snapshot});
+  if(mine===seq&&cid===current)renderSnapshot(b.nextElementSibling,r.snapshot);
+ }));
  const act=(selector,action)=>host.querySelectorAll(selector).forEach(b=>b.onclick=()=>run(b,async()=>{
   if(mine!==seq||cid!==current)return;const rec=items[Number(b.dataset.i)];
   try{

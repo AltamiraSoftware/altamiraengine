@@ -70,6 +70,18 @@ def _label(operation):
     return kind, _text(made.get('name'), 80) or kind or 'Operación sin identificar'
 
 
+def resource(operation, field):
+    path = field.lower().replace('_','')
+    if any(x in path for x in ('finalurl','destination','trackingurl')):return 'destino'
+    for key,body in operation.items():
+        if not isinstance(body,dict):continue
+        value = body.get('create') or body.get('update') or {}
+        if 'keyword' in value:return 'keyword'
+        if any(k in value for k in ('audience','userList','customAudience','combinedAudience')):return 'audiencia'
+        if key == 'adGroupAdOperation':return 'anuncio'
+    return 'sin identificar'
+
+
 def parse(error, payload):
     """Every GoogleAdsError as data, matched to the operation that caused it.
 
@@ -93,6 +105,7 @@ def parse(error, payload):
             kind, label = _label(ops[index]) if index is not None else ('', 'Operación sin identificar')
             row = {'code': next(iter(code), 'unknown'), 'reason': _text(next(iter(code.values()), ''), 80), 'operation': index, 'operation_type': kind, 'label': label,
                    'field': '.'.join(str(f.get('fieldName', '')) for f in path)[:160], 'policy': None, 'description': None, 'exemptible': None, 'protected': None}
+            row['resource'] = resource(ops[index],row['field']) if index is not None else 'sin identificar'
             details = item.get('details') if isinstance(item.get('details'), dict) else {}
             violation, finding = details.get('policyViolationDetails'), details.get('policyFindingDetails')
             if row['code'] == 'policyViolationError':
@@ -126,7 +139,7 @@ def explain(errors):
     names = sorted({x['policy'] for x in found})
     free = [x for x in found if not x['exemptible']]
     out = ['Google Ads rechaza ' + str(len(found)) + (' elementos' if len(found) > 1 else ' elemento') + ' por política: ' + '; '.join(names) + '.',
-           *('- ' + x['label'] + ' · ' + ('Google admite solicitar exención' if x['exemptible'] else 'sin exención posible') for x in found[:12])]
+           *('- Op. ' + str(x['operation']) + ' · ' + x.get('resource',x['operation_type']) + ' · ' + x['label'] + ' · ' + ('Google admite solicitar exención' if x['exemptible'] else 'sin exención posible') for x in found[:12])]
     if len(found) > 12:
         out.append('- y ' + str(len(found) - 12) + ' más en la tarjeta del borrador.')
     out.append('Hay que cambiar o quitar ' + str(len(free)) + ' antes de continuar.' if free else

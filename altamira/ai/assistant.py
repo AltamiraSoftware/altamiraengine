@@ -184,9 +184,11 @@ def validate_request(c,latest,context_service,validate_draft,record_tool,ident=N
     try:
         done=validate_draft(c,kind,row['id']);status='ok';detail=None
     except e.Problem as ex:
-        failure=ex;done=None;status='error';detail=sanitize(str(ex))[:600];rejected=policy.explain(getattr(ex,'errors',()))
+        done=None;status='error';detail=sanitize(str(ex))[:600]
+        issues=[policy.public(x) for x in getattr(ex,'errors',())]
+        rejected=policy.explain(issues)
     result['trace'].append({'tool':'validate_draft','status':status,**({'detail':detail} if detail else {})})
-    if record_tool:record_tool('validate_draft',status,{'id':row['id'],'kind':kind,**({'error':detail,'issues':[policy.public(x) for x in getattr(failure,'errors',())]} if detail else {'status':done['status']})})
+    if record_tool:record_tool('validate_draft',status,{'id':row['id'],'kind':kind,**({'error':detail,'issues':issues} if done is None else {'status':done['status']})})
     result['references'].append({'id':row['id'],'kind':row['kind'],'status':done['status'] if done else 'DRAFT','created':row['created']})
     if done:
         diff=(done.get('result') or {}).get('diff') or []
@@ -621,7 +623,10 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
             if fixes:text='**Datos comprobados que corrigen el texto siguiente:**\n'+'\n'.join('- '+x for x in fixes)+'\n\n'+text
             good,bad=answer_check.consulted(trace)
             if good and not planned:text+='\n\n**Fuentes consultadas en este turno:** '+', '.join(good)+('. Sin respuesta: '+', '.join(bad) if bad else '')+'.'
-        text+=engine_notes(text)
+        notes=engine_notes(text)
+        if completion in ('model','recovered'):
+            text=answer_check.grounded(text,evidence,saved=bool(changes or plans))
+        text+=notes
         if record_tool and (planned or proposal_sources):
             # Kept apart: what exists, what was read and what reached each draft.
             record_tool('evidence_stages','ok',{'discovered':planned.discovered if planned else {},'consulted':[t['tool'] for t in trace if t['status']=='ok'],
@@ -752,7 +757,9 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
         if desk.saved:(changes if action and task['kind']=='changes' else plans).append(desk.saved)
         if desk.existing:
             existing.append(desk.existing['id']);references.append({**context_service._reference(desk.existing),'relation':'existing'})
-        return answer(text,'campaign')
+        result=answer(text,'campaign')
+        if desk.preview_proof:result['preview_proof']=desk.preview_proof
+        return result
     if wanted['goal'] and context_service:
         # The minimum evidence is decided here, not by an optional tool call.
         planned=flow.collect(c,context_service,wanted['goal'],latest,groups=router.active,record=record_tool)
@@ -1011,7 +1018,9 @@ def _chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft,contex
                 else:raise e.Problem('Herramienta no autorizada.')
                 trace.append({'tool':name,'status':'ok'})
             except (e.Problem,ValueError,TypeError,KeyError,OSError,AttributeError) as ex:
+                issues=[policy.public(x) for x in getattr(ex,'errors',())] if name=='validate_draft' else []
                 out={'error':'La fuente devolvió datos con un formato inesperado ('+type(ex).__name__+'); sin conclusión.' if isinstance(ex,(TypeError,KeyError,AttributeError)) else str(ex)[:600]};trace.append({'tool':name,'status':'error','detail':out['error']})
+                if name=='validate_draft' and issues:out.update(issues=issues,id=a.get('id'))
                 if name in ('read_research','compare_research_ads','read_ga4','read_gsc','keyword_planner','read_ga4_admin','read_gtm','capture_cro_scan','capture_seo_scan','seo_advanced','sem_monitor','sem_quality','gtm_versions','gtm_workspaces','measurement_ga4_audit','read_ads_conversions'):failed_sources.add(name)
             out=sanitize(out) if name=='read_detail' and 'next_offset' in out else compact(sanitize(out))
             seen[ident]=out

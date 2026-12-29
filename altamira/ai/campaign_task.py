@@ -99,6 +99,7 @@ class Desk:
         self.c, self.ctx, self.db = c, ctx, ctx.db
         self.ask, self.collect, self.save, self.revise, self.probe, self.record = ask, collect, save, revise, probe, record
         self.trace, self.saved, self.existing = [], None, None
+        self.preview_proof = None
 
     def log(self, status, **detail):
         self.trace.append({'tool': 'campaign_task', 'status': status, **({'detail': detail['error']} if 'error' in detail else {})})
@@ -231,6 +232,7 @@ class Desk:
             return self.store(task)
         else:
             state = 'PREVIEW'
+        if state=='PREVIEW':self.preview_proof = view['plan'].get('evidence')
         reason = (view['stopped'] or {}).get('reason')
         tasks.move(self.db, task, state, payload=payload, detail=reason)
         self.log('ok' if state == 'PREVIEW' else 'error', id=task['id'], state=state, groups=len((view['plan'] or {}).get('groups', [])), **({'error': 'Diseño incompleto: ' + ', '.join(view['missing'] or ['respuesta del proveedor'])} if state == 'INTERRUPTED' else {'error': 'Faltan datos para poder guardar.'} if state == 'NEEDS_DATA' else {}))

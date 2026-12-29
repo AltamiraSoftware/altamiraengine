@@ -7,7 +7,7 @@ from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
 from altamira.core import file_lock
 from altamira.ads import campaign_verification as cv
-from altamira.ads import research_ads
+from altamira.ads import research_ads, sem_candidates
 from altamira.evidence import sem_snapshot
 from altamira.core import engine as e
 from altamira.ads import optimization as o
@@ -282,6 +282,7 @@ def revise_proposal(c,kind,ident,plan):
             # An edited form does not carry them; the meaning of the draft is kept, not lost.
             plan={**{k:previous[k] for k in ('conversion','evidence') if previous.get(k)},**plan}
         normalized=o.action_plan(c,plan) if kind=='work' else e.validate_plan(c,plan)
+        if kind=='plans':sem_candidates.check_alternatives(db,c,previous,normalized)
         new_id=uuid.uuid4().hex
         normalized.update(_context_customer=turns.customer(c),revision_of=ident,revision=int(previous.get('revision',1))+1)
         with closing(db()) as d,d:
@@ -359,7 +360,7 @@ def validate_saved(c,kind,rec):
             goals=conversion_contract.gate(c,rec['plan'].get('conversion'))
             exempt,fields=policy.authorized(db,c,rec,('AUTHORIZED','VALIDATED'))
             with control.exemption(exempt):e.validate_remote(c,rec['plan'],**({'exemption':fields} if exempt else {}))
-            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'landing':landing,'goals':goals}
+            validation={'message':'Validación API correcta; no se modificó Google Ads.','customer_id':e.customer(c),'schema_version':3,'validated_plan':policy.digest(rec['plan']),'landing':landing,'goals':goals}
             if exempt:
                 policy.advance(db,exempt,'VALIDATED')
                 validation['exemption']={'id':exempt['id'],'fingerprint':exempt['fingerprint'],'expires':exempt['expires']}
@@ -384,6 +385,8 @@ def apply_campaign(c,rec):
     if e.env('ALLOW_ADS_WRITE').lower()!='true':raise e.Problem('Escritura desactivada.')
     i=rec['id'];validation=rec.get('result') or {}
     if validation.get('customer_id')!=e.customer(c) or validation.get('schema_version')!=3:raise e.Problem('Cuenta cambiada o validación antigua; valida de nuevo.')
+    if validation.get('validated_plan') and validation['validated_plan']!=policy.digest(rec['plan']):
+        raise e.Problem('Cambió la revisión validada; valida de nuevo.')
     e.validate_plan(c,rec['plan'])
     landing=o.check_landing(c,rec['plan']['landing'])
     if landing['status']!=200:raise e.Problem('Landing final no disponible.')
@@ -502,6 +505,8 @@ def execute_chat_drafts(c,result):
                 rec=get_work(c,i) if kind=='work' else get_plan(c,i)
                 if rec['status'] not in ('DRAFT','VALIDATED'):continue
                 try:
+                    if kind=='plans' and any(x.get('origin')!='ESTUDIO' or x.get('against') for x in (rec['plan'].get('evidence') or {}).get('keywords',[])):
+                        raise e.Problem('Hipótesis fuera de la selección SEM. Revisa y confirma personalmente en la tarjeta.')
                     if kind=='work' and any(a['type']=='increase_budget' for a in rec['payload']['actions']):
                         done=validate_saved(c,kind,rec) if rec['status']=='DRAFT' else rec
                         outcomes.append({'id':i,'status':done['status'],'message':'Aumento validado, pendiente de consentimiento humano sobre el diff. No aplicado.'})
@@ -647,6 +652,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             # must not erase evidence or trigger a repeated mutation.
             turns.event(db,c,turn_id,'execution_result','ok',{'autonomous':result['autonomous']})
             stage='presentation'
+            turn_receipt.record_sem(db,c,turn_id,result.pop('preview_proof',None))
             if result['autonomous']:
                 result['answer']+='\n\n**Estado devuelto por el motor local** (no generado por la IA):\n'+'\n'.join(
                     '- '+str(r.get('id',''))+' · '+answer_check.state(r.get('status','REVIEW_REQUIRED'))+
@@ -679,6 +685,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                 if ref['kind'] in ('plans','campaign','optimization','work'):
                     try:record=ProposalService(db,c).get(ref['id'])
                     except e.Problem:continue
+                    if ref['kind'] in ('plans','campaign'):turn_receipt.record_sem(db,c,turn_id,record['payload'].get('evidence'))
                     ref.update(revision=record['payload'].get('revision',1),status=record['status'])
             result['turn_id']=turn_id
             assistant_id=add_chat(c,'assistant',result['answer'])
@@ -690,7 +697,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous'],'model_info':result.get('model_info',[])})
             turns.finish(db,c,turn_id,result.get('completion','model').upper(),references,assistant_id)
             result['receipt']=turn_receipt.export(turns.get(db,c,turn_id))
-            audit(c['id'],'ai.chat',json.dumps({'turn_id':turn_id,'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
+            audit(c['id'],'ai.chat',json.dumps({'turn_id':turn_id,'tools':[x['tool']+':'+x['status'] for x in result['trace']],'attempts':len(result.get('model_info',[]))},ensure_ascii=False))
             return result
         except Exception:
             # Best effort if SQLite itself failed. Do not mask the original error,

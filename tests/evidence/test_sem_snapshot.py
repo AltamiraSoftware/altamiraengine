@@ -25,6 +25,10 @@ class Snapshot(unittest.TestCase):
         replay = sem.load(app.db,fixture.C,result['id'])
         self.assertEqual(json.loads(json.dumps(result)),replay)
         self.assertEqual(sem.evaluate(replay['input']),replay['findings'])
+        share=sem.portable(result,['coaching de vida'])
+        x=share['observations'][0]
+        self.assertEqual(sem.decide(x['operands'],share['minimum'],share['complete']),(x['rule'],x['reason']))
+        self.assertNotIn('coaching',json.dumps(share))
         self.assertIn('DEMANDA', [x['rule'] for x in result['findings']])
         self.assertNotIn('BUSQUEDA-PRIVADA',json.dumps(result))
         with self.assertRaises(e.Problem):sem.load(app.db,{**fixture.C,'id':'other'},result['id'])

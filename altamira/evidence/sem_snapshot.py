@@ -25,6 +25,20 @@ def url_key(value):
     return None
 
 
+def decide(x,minimum,complete):
+    """All inputs to this rule are safe to share and can be replayed offline."""
+    if x['ambiguous']:return 'ABSTENER','Landing o filas de estudio ambiguas'
+    if not x['exact']:return 'ABSTENER','Coincidencia probable, no literal'
+    if not complete:return 'ABSTENER','Ads parcial o no disponible'
+    if x['blocked']:return 'NEGATIVA',None
+    if x['placements'] and x['clicks'] is None:return 'ABSTENER','Sin métricas completas de todas las colocaciones'
+    if (x['clicks'] or 0)>=minimum and x['conversions']==0:return 'SIN_CONVERSIONES',None
+    if x['excluded'] or x['channel'] in ('SEO','EXCLUDED'):return 'ABSTENER','Fuera del canal SEM'
+    organic=any((n or 0)>0 for n in x['organic_clicks'])
+    if (x['intent'] or 0)>=2 and (x['volume'] or 0)>0 and (organic or (x['conversions'] or 0)>0):return 'DEMANDA',None
+    return 'ABSTENER','Muestra insuficiente o demanda sin corroborar'
+
+
 def evaluate(data):
     if data['version'] != VERSION:raise e.Problem('Versión de reglas no disponible.')
     findings = []
@@ -37,24 +51,18 @@ def evaluate(data):
         clicks = sum(int(m['clicks']) for m in metrics) if observed else None
         conversions = sum(float(m['conversions']) for m in metrics) if observed else None
         urls = {url_key(x['url']) for x in row['organic']}
-        urls.update(url_key(x['landing']) for x in row['originals'] if x['landing'])
-        organic = any((x.get('clicks') or 0)>0 and kg.canonical(x.get('query',x['study_term'])) == kg.canonical(estimate['keyword']) for x in row['organic'])
-        reason = None
-        if len(urls)>1 or None in urls or len(row['originals'])>1:
-            reason = 'Landing o filas de estudio ambiguas'
-        elif not exact:reason = 'Coincidencia probable, no literal'
-        elif not data['ads']['complete']:reason = 'Ads parcial o no disponible'
-        elif row['negatives']:
-            rule = 'NEGATIVA'
-        elif paid and not observed:reason = 'Sin métricas completas de todas las colocaciones'
-        elif paid and clicks >= data['min_clicks'] and conversions == 0:
-            rule = 'SIN_CONVERSIONES'
-        elif estimate['excluded'] or estimate['recommended_channel'] in ('SEO','EXCLUDED'):
-            reason = 'Fuera del canal SEM'
-        elif (estimate['intent_level'] or 0)>=2 and (estimate['volume'] or 0)>0 and (organic or (conversions or 0)>0):
-            rule = 'DEMANDA'
-        else:reason = 'Muestra insuficiente o demanda sin corroborar'
-        findings.append({'key':key,'keyword':estimate['keyword'],'rule':'ABSTENER' if reason else rule,
+        for x in row['originals']:
+            link=x['landing']
+            if link:
+                if link.startswith('/') and not link.startswith('//'):link='https://'+data['domain']+link
+                urls.add(url_key(link))
+        operands = {'ambiguous':len(urls)>1 or None in urls or len(row['originals'])>1,
+                    'exact':exact,'placements':len(paid),'blocked':bool(row['negatives']),
+                    'clicks':clicks,'conversions':conversions,'intent':estimate['intent_level'],
+                    'volume':estimate['volume'],'excluded':estimate['excluded'],'channel':estimate['recommended_channel'],
+                    'organic_clicks':[q.get('clicks') for q in row['organic'] if kg.canonical(q.get('query',q['study_term']))==kg.canonical(estimate['keyword'])]}
+        rule,reason = decide(operands,data['min_clicks'],data['ads']['complete'])
+        findings.append({'key':key,'keyword':estimate['keyword'],'rule':rule,'operands':operands,
                          'reason':reason,'clicks':clicks,'conversions':conversions,
                          'match':('exacta' if exact else 'probable') if paid else 'sin compra observada',
                          'landing':next(iter(urls)) if len(urls)==1 else None})
@@ -69,7 +77,7 @@ def capture(db,c,days):
     profile = o.profile(c)
     period = list(o.date_window(days))
     data = {'version':VERSION,'captured':turn_store.now(),'market':c.get('location'),'study':before,
-            'min_clicks':profile['min_clicks'],'ads':{k:result[k] for k in ('currency','coverage','partial_sources','complete')},
+            'domain':c['domain'],'min_clicks':profile['min_clicks'],'ads':{k:result[k] for k in ('currency','coverage','partial_sources','complete')},
             'terms':{},'gsc':{'status':'NOT_CONFIGURED','period':list(o.date_window(days,3))},
             'ga4':{'status':'NOT_CONFIGURED','period':period}}
     data['ads'].update(period=period,errors=sorted(result['errors']))
@@ -123,6 +131,15 @@ def capture(db,c,days):
         d.execute('CREATE TABLE IF NOT EXISTS sem_snapshots(id TEXT PRIMARY KEY, client TEXT NOT NULL, customer TEXT NOT NULL, payload TEXT NOT NULL)')
         d.execute('INSERT INTO sem_snapshots VALUES(?,?,?,?)',(snapshot['id'],c['id'],account,json.dumps(snapshot,allow_nan=False)))
     return {**result,'snapshot':snapshot}
+
+
+def portable(snapshot,keywords):
+    data=snapshot['input']
+    selected={kg.accentless(k) for k in keywords}
+    rows=[{k:x[k] for k in ('rule','reason','operands')} for x in snapshot['findings'] if x['key'] in selected]
+    return {'version':data['version'],'captured':data['captured'],'period':data['ads']['period'],
+            'study':data['study']['study_sha256'],'minimum':data['min_clicks'],'complete':data['ads']['complete'],
+            'currency':data['ads']['currency'],'coverage':data['ads']['coverage'],'observations':rows}
 
 
 def load(db,c,ident=None):

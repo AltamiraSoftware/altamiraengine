@@ -62,6 +62,36 @@ def contradictions(text, *, known=None, ads=0, measured=False, sample=None):
     return list(dict.fromkeys(out))
 
 
+def grounded(text, evidence, *, saved=False):
+    """Only the engine may report local writes, remote execution or policy approval."""
+    secondary = set()
+    for key,source in evidence.items():
+        if not isinstance(source,dict):continue
+        if key.startswith('read_ads_conversions:'):rows=source.get('rows',[])
+        elif key.startswith('measurement_audit:'):rows=source.get('actions',[])
+        elif key.startswith('read_detail:conversions'):rows=source.get('rows',[])
+        else:continue
+        for row in rows or []:
+            if not isinstance(row,dict):continue
+            row=row.get('conversionAction',row)
+            if row.get('status')=='ENABLED' and row.get('primary_for_goal',row.get('primaryForGoal')) is False:
+                secondary.update(x for x in (row.get('event_name'),row.get('name')) if isinstance(x,str) and x)
+    def correct(hit):
+        part=hit.group()
+        plain=accentless(part)
+        for name in sorted(secondary):
+            if accentless(name) in plain:
+                return name+' existe en Ads como acción secundaria habilitada; no acredita solicitudes reales.'
+        if re.search(r'\b(?:aprobad[oa]s?|aptos? para publicarse|cumple(?:n)? (?:las )?politicas|sin problemas de politica)\b',plain):
+            return 'La validación no acredita aprobación de política.'
+        if re.search(r'\b(?:(?:he|hemos|se ha|se han|ya esta) (?:ya )?(?:ejecutado|aplicado|publicado|activado|enviado|validado)|campana (?:ya )?(?:ejecutada|publicada|aplicada))\b',plain):
+            return 'Consulta el resultado del motor para comprobar la ejecución.'
+        if re.search(r'\b(?:he guardado|se ha guardado|no (?:he|hemos) guardado|borrador (?:ya )?guardado|no se (?:ha )?guardo|no se ha guardado)\b',plain):
+            return 'Borrador guardado por el motor.' if saved else 'Sin nuevo borrador en este turno.'
+        return part
+    return re.sub(r'[^.!?\n]+[.!?]?',correct,text)
+
+
 def consulted(trace):
     """(sources read, sources that failed) in plain names, from the tool record."""
     good, bad = [], []

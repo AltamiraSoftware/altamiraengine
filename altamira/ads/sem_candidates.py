@@ -62,10 +62,43 @@ def build(c, db=None, days=30):
             notes.append('intención informativa')
         items.append({'key': key, 'keyword': row['keyword'], 'out': reason_out(row), 'channel': row['recommended_channel'], 'intent': row['intent_level'], 'service': service(row, services), 'landing': row['landing'] or None,
                       'volume': row['volume'], 'cpc': row['study_cpc'], 'currency': row['study_cpc_currency'], 'kd': row['kd'], 'priority': row['priority'], 'cluster': row['cluster'], 'in_ads': row['in_ads'], 'notes': notes})
-    items.sort(key=lambda x: (x['out'] is not None, x['channel'] == 'UNKNOWN', x['service'] is None, x['priority'].upper() != 'P1', -(x['intent'] or 0), x['in_ads'] == 'COVERED', -(x['volume'] or 0), x['keyword']))
+    # Advisory ranking only. Never reuse a snapshot from a different study version.
+    if db and dataset.get('study_sha256'):
+        from altamira.evidence import sem_snapshot
+        try:snapshot = sem_snapshot.load(db,c)
+        except e.Problem:snapshot = None
+        if snapshot and snapshot['input']['study'] == dataset:
+            findings = {x['key']:x for x in snapshot['findings']}
+            for x in items:
+                match = findings.get(x['key'])
+                if match:
+                    x.update(snapshot=snapshot['id'],rule=match['rule'])
+                    x['notes'].append(snapshot['input']['captured'][:10]+' · '+match['rule']+' · '+(match['reason'] or 'ver captura'))
+    items.sort(key=lambda x: (x['out'] is not None, x.get('rule')!='DEMANDA', x['channel'] == 'UNKNOWN', x['service'] is None, x['priority'].upper() != 'P1', -(x['intent'] or 0), x['in_ads'] == 'COVERED', -(x['volume'] or 0), x['keyword']))
     for n, x in enumerate(items, 1):
         x['ref'] = 'E' + str(n)
     return {'dataset': dataset, 'account': account, 'total': len(items), 'items': items}
+
+
+def admissible(sem):
+    """Candidates for a local Search draft, not permission to send mutations."""
+    return [{'resource':x['keyword'],'action':'proponer_keyword','evidence':x['ref'],
+             'expected':'Cubrir demanda en Search','missing':['validateOnly','aprobación']}
+            for x in candidates(sem) if not any(n.startswith('política conocida:') for n in x['notes'])]
+
+
+def check_alternatives(db,c,previous,plan):
+    def texts(p):return {kg.canonical(k['text']) for g in p['groups'] for k in g['keywords']}
+    additions = texts(plan)-texts(previous)
+    if not additions:return
+    known = policy.known(db,c)
+    if not any(kg.accentless(t) in known for t in texts(previous)):return
+    try:sem = build(c,db)
+    except e.Problem:sem = None
+    eligible = {kg.canonical(x['resource']) for x in admissible(sem)} if sem and sem['account']['complete'] else set()
+    if not additions <= eligible:
+        raise e.Problem('Alternativa tras rechazo sin evidencia suficiente. No pruebes sinónimos: quita la keyword o elige una candidata del estudio y vuelve a validar.')
+    plan['evidence'] = evidence(plan,sem)
 
 
 def counts(sem):
@@ -128,7 +161,9 @@ def enforce(outline, sem, request=''):
         kept = []
         for k in group['keywords']:
             row, _ = find(k['text'], index)
-            if row and row['out'] and not _asked(k['text'], request):
+            if row and any(n.startswith('política conocida:') for n in row['notes']):
+                notes.append('Keyword «'+k['text']+'» con rechazo registrado: revisa la operación original, sin generar sinónimos.')
+            elif row and row['out'] and not _asked(k['text'], request):
                 notes.append('Keyword «' + k['text'] + '» descartada: ' + OUT[row['out']])
             else:
                 kept.append(k)
@@ -148,14 +183,14 @@ def evidence(plan, sem):
             if row:
                 used.add(row['ref'])
                 item |= {'ref': row['ref'], 'term': row['keyword'], 'channel': row['channel'], 'intent': row['intent'], 'service': row['service'], 'landing': row['landing'], 'volume': row['volume'], 'cpc': row['cpc'], 'in_ads': row['in_ads'],
-                         'notes': row['notes'], 'against': row['out']}
+                         'notes': row['notes'], 'against': row['out'], **{k:row[k] for k in ('snapshot','rule') if k in row}}
             words.append(item)
     examples = {}
     for x in sem['items']:
         if x['out'] and len(examples.setdefault(x['out'], [])) < 3:
             examples[x['out']].append(x['keyword'])
     label = sem['dataset'] or {}
-    return {'dataset': {k: label.get(k) for k in ('title', 'version', 'sha256', 'imported_at') if label.get(k)} or None, 'keywords': words, 'excluded': counts(sem), 'examples': examples, 'study_rows': sem['total'],
+    return {'dataset': {k: label.get(k) for k in ('title', 'version', 'sha256', 'imported_at', 'study_sha256', 'state') if label.get(k)} or None, 'keywords': words, 'excluded': counts(sem), 'examples': examples, 'study_rows': sem['total'],
             'not_chosen': sum(not x['out'] and x['ref'] not in used for x in sem['items']), 'account_complete': sem['account']['complete']}
 
 
@@ -165,7 +200,7 @@ def clean(raw, groups):
         raise e.Problem('Evidencia del borrador no válida.')
     def flat(v):
         return v[:300] if isinstance(v, str) else v if v is None or type(v) in (bool, int, float) else [str(x)[:200] for x in v[:5]] if isinstance(v, list) else None
-    fields = ('text', 'match', 'origin', 'ref', 'term', 'channel', 'intent', 'service', 'landing', 'volume', 'cpc', 'in_ads', 'notes', 'against')
+    fields = ('text', 'match', 'origin', 'ref', 'term', 'channel', 'intent', 'service', 'landing', 'volume', 'cpc', 'in_ads', 'notes', 'against', 'snapshot', 'rule')
     known = {(x.get('text'), x.get('match')): {k: flat(x[k]) for k in fields if k in x} for x in raw['keywords'][:320] if isinstance(x, dict)}
     return {'dataset': {str(k)[:40]: flat(v) for k, v in raw['dataset'].items()} if isinstance(raw.get('dataset'), dict) else None,
             'keywords': [known.get((k['text'], k['match'])) or {'text': k['text'], 'match': k['match'], 'origin': 'HIPOTESIS'} for g in groups for k in g['keywords']],

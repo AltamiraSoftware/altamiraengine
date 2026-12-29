@@ -80,9 +80,10 @@ def build(c, request, planned, sem, contract):
                              ('apartados_estudio', 'research_sections', 'No hay apartados archivados del estudio.'), ('documentos', 'documents', 'No hay documentos compartidos.'), ('seo', 'seo', 'Search Console sin leer.')):
         found = [x for x in _source(packet, kind) if x[1]['data'] is not None]
         chosen[name] = _slim(found) if found else _missing(_source(packet, kind), text)
-    chosen['objetivos_conversion'] = {k: contract.get(k) for k in ('status', 'reason', 'level', 'pairs', 'actions')} | {'significado': conversion_contract.STATUS[contract['status']]}
+    chosen['objetivos_conversion'] = {k: contract.get(k) for k in ('status', 'reason', 'level', 'pairs', 'actions', 'secondary')} | {'significado': conversion_contract.STATUS[contract['status']]}
     if sem:
-        ready = sem_rules.candidates(sem)
+        allowed = {x['evidence'] for x in sem_rules.admissible(sem)}
+        ready = [x for x in sem_rules.candidates(sem) if x['ref'] in allowed]
         chosen['candidatas_sem'] = {'total_estudio': sem['total'], 'total_candidatas': len(ready), 'estado_en_ads_comprobado': sem['account']['complete'], 'columnas': list(sem_rules.COLUMNS), 'filas': [sem_rules.brief(x) for x in ready[:150]]}
         chosen['exclusiones_estudio'] = {'recuento': {sem_rules.OUT[k]: n for k, n in sem_rules.counts(sem).items()}, 'ejemplos': [{'keyword': x['keyword'], 'motivo': sem_rules.OUT[x['out']]} for x in sem['items'] if x['out']][:20]}
     else:

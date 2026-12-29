@@ -45,6 +45,16 @@ class Contract(Case):
         self.ident = self.f.chat('Guárdala')['plans'][0]
         return self.plan(self.ident)
 
+    def test_secondary_inventory_overrides_model_goal(self):
+        self.actions.append(action(F.BASE+'/conversionActions/903','CONTACT','click_whatsapp',primaryForGoal=False))
+        preview=self.design(outline=F.outline(conversion_goal='click_whatsapp no está configurada'))
+        self.assertIn('secundaria habilitada: click_whatsapp',preview['answer'])
+        self.assertNotIn('no está configurada',preview['answer'])
+        goal=self.plan(self.f.chat('Guárdala')['plans'][0])['conversion']
+        self.assertEqual(goal['secondary'],['click_whatsapp'])
+        self.assertNotIn('no está configurada',goal['business'])
+        self.assertNotIn('click_whatsapp',[x['name'] for x in goal['actions']])
+
     def test_without_certification_the_campaign_inherits_and_says_what(self):
         goal = cc.resolve(self.f.c)
         self.assertEqual((goal['level'], goal['status'], goal['pairs']), ('CUSTOMER', 'NOT_CERTIFIED', [['PAGE_VIEW', 'WEBSITE'], ['SUBMIT_LEAD_FORM', 'WEBSITE']]))

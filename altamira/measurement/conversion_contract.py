@@ -33,7 +33,8 @@ def _live(c, read):
     if goals and not mg.complete_goals(goals):
         raise e.Problem('los objetivos de la cuenta llegaron incompletos')
     actions = [x for x in (r.get('conversionAction', {}) for r in rows) if x.get('status') == 'ENABLED' and x.get('primaryForGoal') is True and mg.valid_goal_pair(x)]
-    return sorted((g['category'], g['origin'], g['biddable']) for g in goals), actions
+    secondary = [x for x in (r.get('conversionAction', {}) for r in rows) if x.get('status')=='ENABLED' and x.get('primaryForGoal') is False]
+    return sorted((g['category'], g['origin'], g['biddable']) for g in goals), actions, secondary
 
 
 def _events(c, actions):
@@ -55,10 +56,10 @@ def resolve(c, read=None, *, inherit=False):
     """What a new campaign would optimize for, from live account data. Never raises for a bad read."""
     read = read or o.read
     try:
-        account, actions = _live(c, read)
+        account, actions, secondary = _live(c, read)
     except (e.Problem, KeyError, TypeError) as ex:
         return unresolved('No se han podido leer los objetivos de la cuenta (' + str(ex)[:200] + '). ' + _DEPENDS)
-    events = _events(c, actions)
+    events = _events(c, actions + secondary)
     inherited = {(a, b) for a, b, on in account if on}
     ready = mg.ready(c)
     approved = set(c.get('approved_lead_actions', [])) if ready else set()
@@ -75,10 +76,18 @@ def resolve(c, read=None, *, inherit=False):
     used = [x for x in actions if (x['category'], x['origin']) in pairs]
     certified = bool(approved) and not reason and bool(used) and {x.get('resourceName') for x in used} <= approved and {(x['category'], x['origin']) for x in used} == pairs
     status = 'CERTIFIED' if certified else 'NOT_CERTIFIED' if used else 'NO_GOAL'
-    return {'version': VERSION, 'level': level, 'pairs': sorted(map(list, pairs)), 'account': [list(x) for x in account],
+    observed = [str(events.get(x.get('resourceName')) or x.get('name'))[:120] for x in secondary if events.get(x.get('resourceName')) or x.get('name')]
+    return {'version': VERSION, 'secondary': observed, 'level': level, 'pairs': sorted(map(list, pairs)), 'account': [list(x) for x in account],
             'actions': [{'resource': x.get('resourceName'), 'name': str(x.get('name') or '')[:120], 'category': x['category'], 'origin': x['origin'], 'type': str(x.get('type') or '')[:60],
                          'ga4_event': events.get(x.get('resourceName')), 'certified': x.get('resourceName') in approved} for x in used],
             'status': status, 'reason': reason or (None if certified else 'No hay acciones de lead certificadas en el perfil.' if used else 'No hay ninguna acción principal habilitada en los objetivos por los que puja la cuenta.')}
+
+
+def business_goal(value):
+    text = ' '.join(str(value or '').split())[:200]
+    if re.search(r'no (?:está |esta |se ha |hay |existe)|sin (?:config|medici)|configurad|secundari|primari|aprobado|rechazado|google ads|ga4',text,re.I):
+        return 'Objetivo comercial por confirmar; ver inventario de conversión'
+    return text
 
 
 def clean(raw):
@@ -106,7 +115,9 @@ def clean(raw):
             fail()
         actions.append({'resource': x['resource'], 'name': str(x.get('name') or '')[:120], 'category': code(x.get('category')), 'origin': code(x.get('origin')), 'type': str(x.get('type') or '')[:60],
                         'ga4_event': str(x['ga4_event'])[:80] if x.get('ga4_event') else None, 'certified': x.get('certified') is True})
-    return {'version': VERSION, 'business': ' '.join(str(raw.get('business') or '').split())[:200], 'level': raw['level'], 'pairs': pairs, 'account': account, 'actions': actions, 'status': raw['status'],
+    secondary = raw.get('secondary', [])
+    if not isinstance(secondary,list) or len(secondary)>100:fail()
+    return {'version': VERSION, 'secondary': [x[:120] for x in secondary if isinstance(x,str)], 'business': business_goal(raw.get('business')), 'level': raw['level'], 'pairs': pairs, 'account': account, 'actions': actions, 'status': raw['status'],
             'reason': str(raw['reason'])[:300] if raw.get('reason') else None}
 
 
@@ -186,6 +197,7 @@ def describe(contract):
     if contract['status'] == 'UNRESOLVED':
         return out + ['Objetivo en Google Ads: sin establecer. ' + str(contract['reason'])]
     out.append('Objetivo en Google Ads: ' + ('propio de la campaña' if contract['level'] == 'CAMPAIGN' else 'heredado de la cuenta') + ' · ' + ('; '.join(label(p) for p in contract['pairs']) or 'ninguno pujable'))
+    for name in contract.get('secondary',[]):out.append('Acción secundaria habilitada: '+name+' · no es objetivo principal.')
     for x in contract['actions'][:6]:
         out.append('Acción de conversión: «' + x['name'] + '»' + (' · evento GA4 ' + x['ga4_event'] if x['ga4_event'] else '') + (' · certificada' if x['certified'] else ' · sin certificar'))
     if contract['status'] != 'CERTIFIED':
