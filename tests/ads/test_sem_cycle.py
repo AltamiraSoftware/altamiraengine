@@ -41,7 +41,7 @@ class SemCycle(PilotHTTP):
         c=self.clients[0]
         self.stack.enter_context(patch.object(e,'ROOT',Path(self.tmp)))
         (e.ROOT/'research').mkdir()
-        (e.ROOT/'research'/'daniela.csv').write_text(STUDY)
+        (e.ROOT/'research'/'daniela.csv').write_text(STUDY,encoding='utf-8')
         with patch.object(optimization,'read',side_effect=lambda c,k,*a:ROWS[k]), patch.object(keyword_guard,'read_shared',return_value={'entries':[]}):
             capture=app.sem_snapshot.capture(app.db,c,30)['snapshot']
             sem=sem_candidates.build(c,app.db)

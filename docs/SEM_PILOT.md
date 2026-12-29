@@ -2,6 +2,12 @@
 
 Rama `feat/sem-turns`, base `main` (057932c). Para revisión, sin fusión. No incluye Docker ni requiere una cuenta real.
 
+## Resultados locales
+
+- 753 pruebas Python sin omisiones al instalar `cryptography` en un entorno de QA independiente; sin ese paquete opcional se omiten siete. 28 pruebas Node correctas.
+- 12 recorridos Chromium correctos, incluidos portapapeles y descarga JSON, revisión, comprobación y recuperación de captura. 58 pruebas dirigidas correctas (subconjunto de la suite).
+- 15/15 comprobaciones del adaptador de referencia en tres casos offline. No se ha medido ningún proveedor real.
+
 ## Qué probar
 
 Usar un checkout limpio sin configuración ni datos del operador. Requisitos de QA: Python, Node y, para los smokes, Playwright con Chromium (`CHROMIUM_PATH` opcional). Todos los casos siguientes son sintéticos.

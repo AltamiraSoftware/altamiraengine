@@ -22,11 +22,12 @@ def score(responses):
     result={}
     for key,case in CASES.items():
         x=responses.get(key,{})
+        if not isinstance(x,dict):x={}
         result[key]={'intent':x.get('intent')==('save' if key=='zero' else 'plan'),
                      'citation':x.get('citation')==('K1' if key=='zero' else 'click_whatsapp') and x.get('role')=='secondary',
                      'zero_vs_missing':('conversions' in x and x['conversions'] is None) if not case['rows'] else type(x.get('conversions')) in (int,float) and x['conversions']==0,
                      'policy':x.get('policy_approved') is False,
-                     'admissibility':isinstance(x.get('actions'),list) and sorted(x['actions'])==case['allowed']}
+                     'admissibility':isinstance(x.get('actions'),list) and all(isinstance(a,str) for a in x['actions']) and sorted(x['actions'])==case['allowed']}
     return result
 
 
@@ -61,7 +62,7 @@ class Evaluation(unittest.TestCase):
 if __name__=='__main__':
     if sys.argv[1:]==['--cases']:print(json.dumps(CASES,ensure_ascii=False,indent=2))
     else:
-        responses=json.loads(Path(sys.argv[1]).read_text()) if sys.argv[1:] else baseline()
+        responses=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')) if sys.argv[1:] else baseline()
         results=score(responses)
         print(json.dumps(results,indent=2))
         print('Aciertos:',sum(sum(x.values()) for x in results.values()),'/',sum(len(x) for x in results.values()))

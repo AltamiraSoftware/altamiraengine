@@ -69,7 +69,7 @@ def main():
             copied = page.evaluate('navigator.clipboard.readText()')
             with page.expect_download() as download:
                 card.get_by_text('Exportar turno').click()
-            receipt = json.loads(download.value.path().read_text())
+            receipt = json.loads(download.value.path().read_text(encoding='utf-8'))
             assert copied == receipt['summary'] and 'validateOnly' in copied and 'r1' in copied
             assert receipt['proposals'][0]['id'] == f.drafts()[0]['id']
             assert remote.call_args.args[2]['validateOnly'] is True
