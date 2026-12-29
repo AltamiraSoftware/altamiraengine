@@ -12,7 +12,7 @@ from altamira.core import engine as e
 from altamira.evidence import evidence_flow as flow
 from altamira.seo import cro_intelligence as cro
 
-VERSION = 'sem-1'
+VERSION = 'sem-2'
 
 
 def url_key(value):
@@ -30,6 +30,11 @@ def decide(x,minimum,complete):
     if x['ambiguous']:return 'ABSTENER','Landing o filas de estudio ambiguas'
     if not x['exact']:return 'ABSTENER','Coincidencia probable, no literal'
     if not complete:return 'ABSTENER','Ads parcial o no disponible'
+    # sem-1 receipts have no placement states and retain their original semantics.
+    states=set(x.get('placement_states',[]))
+    if 'UNKNOWN' in states:return 'ABSTENER','Estado de colocación sin confirmar'
+    if states=={'PAUSED'}:return 'HISTORICO','Solo colocaciones pausadas; métricas históricas, no gasto activo'
+    if len(states)>1:return 'ABSTENER','Historial mixto: separar colocaciones activas y pausadas'
     if x['blocked']:return 'NEGATIVA',None
     if x['placements'] and x['clicks'] is None:return 'ABSTENER','Sin métricas completas de todas las colocaciones'
     if (x['clicks'] or 0)>=minimum and x['conversions']==0:return 'SIN_CONVERSIONES',None
@@ -40,7 +45,7 @@ def decide(x,minimum,complete):
 
 
 def evaluate(data):
-    if data['version'] != VERSION:raise e.Problem('Versión de reglas no disponible.')
+    if data['version'] not in ('sem-1',VERSION):raise e.Problem('Versión de reglas no disponible.')
     findings = []
     for key, row in sorted(data['terms'].items()):
         estimate = row['estimate']
@@ -61,12 +66,17 @@ def evaluate(data):
                     'clicks':clicks,'conversions':conversions,'intent':estimate['intent_level'],
                     'volume':estimate['volume'],'excluded':estimate['excluded'],'channel':estimate['recommended_channel'],
                     'organic_clicks':[q.get('clicks') for q in row['organic'] if kg.canonical(q.get('query',q['study_term']))==kg.canonical(estimate['keyword'])]}
+        status={}
+        if data['version']==VERSION:
+            states=[p.get('state','ACTIVE' if p.get('active') else 'UNKNOWN') for p in paid]
+            operands['placement_states']=states
+            status['state']='NOT_BOUGHT' if not states else states[0] if len(set(states))==1 else 'MIXED'
         rule,reason = decide(operands,data['min_clicks'],data['ads']['complete'])
-        findings.append({'key':key,'keyword':estimate['keyword'],'rule':rule,'operands':operands,
+        findings.append({**status,'key':key,'keyword':estimate['keyword'],'rule':rule,'operands':operands,
                          'reason':reason,'clicks':clicks,'conversions':conversions,
                          'match':('exacta' if exact else 'probable') if paid else 'sin compra observada',
                          'landing':next(iter(urls)) if len(urls)==1 else None})
-    return sorted(findings,key=lambda x:('NEGATIVA','SIN_CONVERSIONES','DEMANDA','ABSTENER').index(x['rule']))
+    return sorted(findings,key=lambda x:('NEGATIVA','SIN_CONVERSIONES','DEMANDA','ABSTENER','HISTORICO').index(x['rule']))
 
 
 def capture(db,c,days):
@@ -94,7 +104,7 @@ def capture(db,c,days):
         paid, blocked = [], []
         for p in raw['bought'].get(key,[]):
             values = performance[p['resource']]
-            paid.append({k:p[k] for k in ('text','resource','match','active')} | {'metrics':values[0] if len(values)==1 else None})
+            paid.append({k:p[k] for k in ('text','resource','match','active','state')} | {'metrics':values[0] if len(values)==1 else None})
             for cid,gid,n in raw['negatives']:
                 if cid in ('*',p['campaign_id']) and gid in (None,p['ad_group_id']) and kg.blocks(n,p['keyword']):
                     blocked.append({'campaign':cid,'group':gid,'negative':n,'resource':p['resource']})

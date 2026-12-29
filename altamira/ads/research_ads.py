@@ -110,9 +110,11 @@ def compare(c,days=30,db=None,*,universe=None,capture=None):
         if k.get('negative'):
             negatives.append((cid,gid,k['keyword']));continue
         campaign=campaigns.get(cid,{});group=groups.get(gid,{})
+        states=(k.get('status'),campaign.get('status'),group.get('status'))
+        state='ACTIVE' if all(x=='ENABLED' for x in states) else 'PAUSED' if 'PAUSED' in states else 'UNKNOWN'
         item={'text':k['keyword']['text'],'match':k['keyword']['matchType'],'keyword':k['keyword'],'campaign_id':cid,'campaign':campaign.get('name'),
               'ad_group_id':gid,'ad_group':group.get('name'),
-              'active':k.get('status')==campaign.get('status')==group.get('status')=='ENABLED','resource':k['resourceName']}
+              'active':state=='ACTIVE','state':state,'resource':k['resourceName']}
         positives.append(item);bought.setdefault(kg.accentless(item['text']),[]).append(item)
     if capture is not None:capture['bought']=bought
     live=[p for p in positives if p['active']]
@@ -129,8 +131,8 @@ def compare(c,days=30,db=None,*,universe=None,capture=None):
                 if m:
                     for k,v in m.items():total[k]=total.get(k,0)+v
             observed=sum(p['resource'] in metrics for p in exact)
-            matched.append({**s,**_tidy(total if observed==len(exact) else {}),'metric_rows_observed':observed,'metric_placements':len(exact),'state':'ACTIVE' if any(p['active'] for p in exact) else 'PAUSED',
-                            'placements':[{k:p[k] for k in ('campaign','campaign_id','ad_group','ad_group_id','match','active')} for p in exact[:5]]})
+            matched.append({**s,**_tidy(total if observed==len(exact) else {}),'metric_rows_observed':observed,'metric_placements':len(exact),'all_active':all(p['active'] for p in exact),'state':'ACTIVE' if any(p['active'] for p in exact) else 'PAUSED' if all(p['state']=='PAUSED' for p in exact) else 'UNKNOWN',
+                            'placements':[{k:p[k] for k in ('campaign','campaign_id','ad_group','ad_group_id','match','active','state')} for p in exact[:5]]})
         # A negative matters only where the keyword is bought or covered.
         where=[p for p in exact+wide if any(cid in ('*',p['campaign_id']) and gid in (None,p['ad_group_id']) for cid,gid,n in stops)]
         if universe is not None:
@@ -147,7 +149,7 @@ def compare(c,days=30,db=None,*,universe=None,capture=None):
     active=[m for m in matched if m['state']=='ACTIVE']
     lists={
         'opportunities':opportunities,
-        'spend_without_conversions':sorted((m for m in matched if 'keyword_performance' not in partial and 'keyword_config' not in partial and m['clicks'] is not None and m['clicks']>=minimum and m['conversions']==0),key=lambda m:-m['cost']),
+        'spend_without_conversions':sorted((m for m in matched if m['all_active'] and 'keyword_performance' not in partial and 'keyword_config' not in partial and m['clicks'] is not None and m['clicks']>=minimum and m['conversions']==0),key=lambda m:-m['cost']),
         # Different or unknown currencies are never compared.
         'cpc_above_study':sorted(({**m,'ratio':round(m['cpc']/m['study_cpc'],2)} for m in matched if m['clicks'] is not None and m['clicks']>=10 and m['cpc'] is not None and m['study_cpc'] and currency
                                   and m['study_cpc_currency']==currency and m['cpc']>m['study_cpc']*1.5),key=lambda m:-m['cost']),

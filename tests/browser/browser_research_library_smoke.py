@@ -94,11 +94,16 @@ def main():
                 expect(item.locator('.library-activate')).to_have_count(1)
 
                 from altamira.ads import optimization, keyword_guard
-                with patch.object(optimization,'read',return_value=[]), patch.object(keyword_guard,'read_shared',return_value={'entries':[]}), patch.object(e,'report',return_value=[]):
+                from tests.ads.test_research_ads import ROWS, keyword, measured
+                source={**ROWS,'keyword_config':[keyword(1,'terapia de pareja'),keyword(2,'consulta online','EXACT','PAUSED')],
+                        'keyword_performance':[measured(i,80,40,0) for i in (1,2)]}
+                with patch.object(optimization,'read',side_effect=lambda c,k,*a:source[k]), patch.object(keyword_guard,'read_shared',return_value={'entries':[]}), patch.object(e,'report',return_value=[]):
                     page.locator('#semcapture').click()
-                    evidence=page.locator('.sem-list details').first
+                    expect(page.locator('.sem-list')).to_contain_text('Activa · Revisar medición y gasto')
+                    evidence=page.locator('.sem-list details').filter(has_text='Pausada · Evidencia histórica')
                     evidence.locator('summary').click(timeout=5000)
                     expect(evidence).to_contain_text('originales')
+                    expect(evidence).to_contain_text('Clics Ads: 80 · Conversiones: 0')
                     page.locator('#semreplay').click()
                     expect(page.locator('#researchresult')).to_contain_text('versión 2')
                 library.locator('[name=q]').fill('terapia de pareja')

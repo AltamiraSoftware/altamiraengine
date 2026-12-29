@@ -49,7 +49,8 @@ function libraryResults(r){
 // The comparison always names the archived version behind its rows.
 function renderSnapshot(host,snapshot){
  const {input:d,findings}=snapshot;
- const rules={NEGATIVA:'Revisar negativa en la misma ubicación',SIN_CONVERSIONES:'Revisar medición y gasto · ≥ '+d.min_clicks+' clics, 0 conversiones',DEMANDA:'Priorizar demanda · intención comercial, volumen y clic orgánico o conversión Ads',ABSTENER:'Falta evidencia'};
+ const states={ACTIVE:'Activa',PAUSED:'Pausada',MIXED:'Colocaciones mixtas',UNKNOWN:'Estado sin confirmar',NOT_BOUGHT:'Sin compra observada'};
+ const rules={HISTORICO:'Evidencia histórica',NEGATIVA:'Revisar negativa en la misma ubicación',SIN_CONVERSIONES:'Revisar medición y gasto · ≥ '+d.min_clicks+' clics, 0 conversiones',DEMANDA:'Priorizar demanda · intención comercial, volumen y clic orgánico o conversión Ads',ABSTENER:'Falta evidencia'};
  const detail=x=>'<pre>'+esc(JSON.stringify(x,null,2))+'</pre>';
  host.innerHTML='<section class="card"><h2>Evidencia SEM · '+esc(d.version)+'</h2>'+datasetLine(d.study)+
   '<p>'+esc(d.captured)+' · '+esc(d.market||'Mercado sin indicar')+' · '+esc(snapshot.id)+'</p><p>Ads: '+(d.ads.complete?'lectura completa':'parcial')+' · Search Console: '+esc(d.gsc.status)+' · GA4: '+esc(d.ga4.status)+' · Solicitudes: '+esc(d.business.status)+'</p>'+
@@ -61,7 +62,7 @@ function renderSnapshot(host,snapshot){
   const filtered=findings.filter(x=>[x.keyword,x.landing,d.terms[x.key].probable_service].join(' ').toLowerCase().includes(input.value.toLowerCase()));
   list.innerHTML='<p>'+filtered.length+' resultados · se muestran hasta 100</p>'+filtered.slice(0,100).map(x=>{
    const row=d.terms[x.key],landing=x.landing;
-   return '<details class="approval-card"><summary>'+esc(x.keyword)+' · '+esc(rules[x.rule])+'</summary><p>'+esc(x.reason||x.match)+' · Clics Ads: '+esc(x.clicks??'sin dato')+' · Conversiones: '+esc(x.conversions??'sin dato')+'</p><p>Servicio probable: '+esc(row.probable_service||'ambiguo o desconocido')+' · '+esc(landing||'sin landing única')+'</p>'+detail({estimación:row.estimate,originales:row.originals,compradas:row.bought,términos:row.search_terms,negativas:row.negatives,orgánicas:row.organic,GA4_landing:landing?d.ga4.by_landing?.[landing]??null:null})+'</details>';
+   return '<details class="approval-card"><summary>'+esc(x.keyword)+(states[x.state]?' · '+states[x.state]:'')+' · '+esc(rules[x.rule])+'</summary><p>'+esc(x.reason||x.match)+' · Clics Ads: '+esc(x.clicks??'sin dato')+' · Conversiones: '+esc(x.conversions??'sin dato')+'</p><p>Servicio probable: '+esc(row.probable_service||'ambiguo o desconocido')+' · '+esc(landing||'sin landing única')+'</p>'+detail({estimación:row.estimate,originales:row.originals,compradas:row.bought,términos:row.search_terms,negativas:row.negatives,orgánicas:row.organic,GA4_landing:landing?d.ga4.by_landing?.[landing]??null:null})+'</details>';
   }).join('');
  }
  input.oninput=draw;draw();

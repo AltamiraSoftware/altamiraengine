@@ -13,6 +13,30 @@ from pathlib import Path
 
 
 class SemCycle(PilotHTTP):
+    def test_two_rejections_share_only_safe_keyword_and_match(self):
+        c=self.clients[0]
+        draft=app.save_plan(c,SAFE)
+        with patch.object(fx,'KEYWORDS',['terapia online','consulta online']):
+            receipt=app.run_chat(c,'Valida el borrador '+draft['id'])['receipt']
+        self.assertEqual([(i['keyword'],i['match'],i['policy']) for i in receipt['issues']],
+                         [('terapia online','PHRASE',fx.POLICY),('consulta online','EXACT',fx.POLICY)])
+        for item in receipt['issues']:
+            self.assertIn(item['keyword']+' ('+item['match']+')',receipt['summary'])
+        for hidden in ('protected','CLAVE_INTERNA','TEXTO-CLAVE','violatingText','description','exemptPolicyViolationKeys'):
+            self.assertNotIn(hidden,json.dumps(receipt))
+
+    def test_sensitive_keyword_not_shared(self):
+        from altamira.ai import turn_receipt
+        from altamira.ads import policy
+        for text in ('ana@example.com','tel 600 123 456','paciente Ana','https://example.com/privado','token secreto'):
+            op={'adGroupCriterionOperation':{'create':{'keyword':{'text':text,'matchType':'EXACT'}}}}
+            issues=policy.parse({'details':[{'errors':[fx.violation(0,text)]}]},{'mutateOperations':[op]})
+            event={'tool':'validate_draft','status':'error','created':'now','evidence':{'issues':issues}}
+            receipt=turn_receipt.export(dict(client='a',customer='b',created='',completed='',id='t',references=[],tools=[event]))
+            self.assertNotIn('keyword',receipt['issues'][0])
+            self.assertNotIn(text,json.dumps(receipt,ensure_ascii=False))
+            self.assertIn('Op. 0',receipt['summary'])
+
     def test_ten_keywords_not_ads(self):
         c=self.clients[0]
         more=['consulta especial '+str(n) for n in range(3)]

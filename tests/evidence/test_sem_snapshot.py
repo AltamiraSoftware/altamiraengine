@@ -43,6 +43,38 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(json.dumps(data).count('all_key_events'),1)
         self.assertIn('probable',[x['match'] for x in data['findings']])
 
+    def test_identical_history_active_and_paused(self):
+        self.fx.rows['keyword_performance']=[fixture.measured(i,80,40,0) for i in (1,4)]
+        snapshot=self.capture()
+        for term,state,rule in [('coaching madrid','ACTIVE','SIN_CONVERSIONES'),('coach ejecutivo','PAUSED','HISTORICO')]:
+            x=next(f for f in snapshot['findings'] if f['key']==term)
+            self.assertEqual((x['state'],x['rule'],x['clicks'],x['conversions']),(state,rule,80,0))
+            packet=sem.portable(snapshot,[term])
+            operands=packet['observations'][0]['operands']
+            self.assertEqual(operands['placement_states'],[state])
+            self.assertEqual(sem.decide(operands,packet['minimum'],packet['complete']),(rule,x['reason']))
+        from altamira.ai import turn_receipt, turn_store
+        ident=turn_store.start(app.db,fixture.C,1)
+        proof={'keywords':[{'text':term,'snapshot':snapshot['id']} for term in ('coaching madrid','coach ejecutivo')]}
+        turn_receipt.record_sem(app.db,fixture.C,ident,proof)
+        shared=turn_receipt.export(turn_store.get(app.db,fixture.C,ident))
+        observations=shared['tools'][0]['result']['observations']
+        self.assertEqual({x['rule']:x['operands']['placement_states'] for x in observations},
+                         {'SIN_CONVERSIONES':['ACTIVE'],'HISTORICO':['PAUSED']})
+        result=fixture.ra.compare(fixture.C,30)
+        self.assertEqual(self.fx.names(result,'spend_without_conversions'),['coaching madrid'])
+        self.assertEqual(result['paused'][0]['clicks'],80)
+        legacy=sem.evaluate({**snapshot['input'],'version':'sem-1'})
+        self.assertEqual(next(x for x in legacy if x['key']=='coach ejecutivo')['rule'],'SIN_CONVERSIONES')
+
+    def test_mixed_placements_do_not_inflate_live_sample(self):
+        self.fx.rows['keyword_config'].append(fixture.keyword(6,'coaching madrid','EXACT','PAUSED'))
+        self.fx.rows['keyword_performance']=[fixture.measured(1,2,1,0),fixture.measured(6,80,40,0)]
+        x=next(x for x in self.capture()['findings'] if x['key']=='coaching madrid')
+        self.assertEqual((x['state'],x['rule']),('MIXED','ABSTENER'))
+        self.assertEqual(x['operands']['placement_states'],['ACTIVE','PAUSED'])
+        self.assertNotIn('coaching madrid',self.fx.names(fixture.ra.compare(fixture.C,30),'spend_without_conversions'))
+
     def test_missing_partial_zero(self):
         def rule():return next(x for x in self.capture()['findings'] if x['keyword']=='coaching madrid')['rule']
         self.fx.rows['keyword_performance']=[fixture.measured(1,80,40,0)]

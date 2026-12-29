@@ -1,4 +1,5 @@
 """Real clicks over the pilot draft: rejection, audit, request, authorization. Simulated Google."""
+import json
 import os
 import sys
 from pathlib import Path
@@ -56,6 +57,25 @@ def main():
             expect(card.locator('.chat-apply')).to_be_disabled()
             page.set_viewport_size({'width': 390, 'height': 844})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            from altamira.web import app
+            from tests.ads.test_campaign_verification import SAFE
+            draft=app.save_plan(fixture.clients[0],SAFE)
+            chat=browser.new_page(permissions=['clipboard-read','clipboard-write'])
+            chat.on('pageerror', lambda error: errors.append(str(error)))
+            chat.goto(f'http://127.0.0.1:{fixture.port}/')
+            chat.locator('#prompt').fill('Valida el borrador '+draft['id'])
+            with patch.object(fx,'KEYWORDS',['terapia online','consulta online']):
+                chat.locator('#send').click()
+                chat.get_by_text('Copiar resumen',exact=True).click(timeout=10000)
+            copied=chat.evaluate('navigator.clipboard.readText()')
+            with chat.expect_download() as download:
+                chat.get_by_text('Exportar turno',exact=True).click()
+            raw=download.value.path().read_text(encoding='utf-8')
+            receipt=json.loads(raw)
+            assert copied==receipt['summary'] and copied.count(fx.POLICY)==2
+            assert 'terapia online (PHRASE)' in copied and 'consulta online (EXACT)' in copied
+            assert not any(k in raw for k in ('TEXTO-CLAVE','CLAVE_INTERNA','violatingText','protected','description'))
+            assert all(b['validateOnly'] for b in fixture.google.sent)
             browser.close()
         assert not errors, errors
         print('OK browser_policy_smoke: rechazo, auditoría, solicitud y autorización sin envío prematuro')

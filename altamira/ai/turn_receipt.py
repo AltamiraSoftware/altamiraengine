@@ -36,6 +36,22 @@ def record_sem(db,c,turn_id,proof):
         turn_store.event(db,c,turn_id,'sem_rules','ok',{**packet,'observations':packet['observations'][n:n+20]})
 
 
+def shareable_keyword(issue):
+    """Only policy._label's local keyword format. Never Google's violatingText."""
+    from altamira.evidence.client_documents import _safe
+    if issue.get('resource')!='keyword' or issue.get('operation_type') not in ('adGroupCriterionOperation','campaignCriterionOperation'):
+        return {}
+    label=issue.get('label')
+    if not isinstance(label,str):return {}
+    parsed=re.fullmatch(r"([a-zA-ZáéíóúüñÁÉÍÓÚÜÑ0-9 '-]{1,80}) \((EXACT|PHRASE|BROAD)\)( negativa)?",label)
+    if not parsed:return {}
+    text,match,negative=parsed.groups()
+    if (_safe(text)!=text or not any(c.isalpha() for c in text) or sum(c.isdigit() for c in text)>4
+            or re.search(r'\b(?:paciente|dni|nif|historial|privad[oa]|confidencial|token|password|contraseña|clave|secret\w*|bearer|redacted|api key|me llamo)\b',text,re.I)):
+        return {}
+    return {'keyword':text,'match':match,'negative':bool(negative)}
+
+
 def export(turn):
     alias = hashlib.sha256((turn['client']+':'+turn['customer']).encode()).hexdigest()[:10]
     tools, facts, issues = [], [], []
@@ -63,8 +79,12 @@ def export(turn):
             for x in data.get('issues',[]):
                 issue = {k:x.get(k) for k in ('operation','operation_type','resource','code','policy','exemptible')}
                 issue['id'] = data.get('id')
+                issue.update(shareable_keyword(x))
                 issues.append(issue)
-                facts.append('Op. %s · %s · %s' % (x.get('operation'), x.get('resource') or x.get('operation_type'), x.get('policy') or x.get('code')))
+                resource=x.get('resource') or x.get('operation_type')
+                if 'keyword' in issue:
+                    resource+=' '+issue['keyword']+' ('+issue['match']+')'+(' negativa' if issue['negative'] else '')
+                facts.append('Op. %s · %s · %s' % (x.get('operation'), resource, x.get('policy') or x.get('code')))
         if name == 'execution_result':
             for row in data.get('autonomous',[]):
                 facts.append(str(row.get('id',''))+' · '+answer_check.state(row.get('status','REVIEW_REQUIRED')))
