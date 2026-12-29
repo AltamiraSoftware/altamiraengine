@@ -187,7 +187,9 @@ class InventoryUnit(unittest.TestCase):
             inv = mi.inventory(fx.CLIENT, 30)
         steps = {s['key']: s for s in inv['diagnostic_chain']['steps']}
         self.assertEqual(steps['destination']['state'], 'comprobado')
-        self.assertEqual(steps['ads_action']['state'], 'comprobado')
+        # The imported action is form_submit, not the target generate_lead.
+        # A same-name observation must not certify a different conversion.
+        self.assertEqual(steps['ads_action']['state'], 'conflicto')
 
     def test_missing_ads_does_not_block_gtm_and_ga4(self):
         os.environ.pop('DANIELA_ADS_CUSTOMER_ID', None)
