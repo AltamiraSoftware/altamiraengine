@@ -81,7 +81,29 @@ function revisionEditor(host,cid,mine,reload,rec){
    const value=obj[key];
    if(value&&typeof value==='object'){
      const group=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;group.appendChild(legend);parent.appendChild(group);
-     for(const k of Object.keys(value))bind(group,value,k,labels[k]||'Elemento '+(Number(k)+1));return;
+     const removeLabel=rec.kind==='plans'&&Array.isArray(value)?{groups:'Quitar grupo',keywords:'Quitar palabra clave'}[key]:null;
+     const render=()=>{
+       group.replaceChildren(legend);
+       for(const k of Object.keys(value)){
+         const item=bind(group,value,k,labels[k]||(Array.isArray(value)?'Elemento '+(Number(k)+1):k));
+         if(!removeLabel)continue;
+         const remove=document.createElement('button');
+         remove.type='button';
+         remove.className='secondary';
+         remove.textContent=removeLabel;
+         remove.setAttribute('aria-label',removeLabel+' '+(Number(k)+1));
+         remove.disabled=value.length===1;
+         remove.onclick=()=>{
+           value.splice(Number(k),1);
+           render();
+           const remaining=group.children[Math.min(Number(k)+1,value.length)];
+           remaining.querySelector('textarea').focus();
+         };
+         item.appendChild(remove);
+       }
+     };
+     render();
+     return group;
    }
    const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('textarea');input.rows=2;input.value=String(value??'');input.oninput=()=>{obj[key]=typeof value==='number'?Number(input.value):input.value};wrap.appendChild(input);parent.appendChild(wrap)
  };

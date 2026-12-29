@@ -67,6 +67,31 @@ def main():
             expect(again).to_contain_text('Ya tienes un borrador muy parecido')
             press('Actualizar el existente')
             assert sorted(d['status'] for d in f.drafts()) == ['DRAFT', 'SUPERSEDED'], f.drafts()
+
+            old = next(d for d in f.drafts() if d['status'] == 'DRAFT')
+            page.locator('#tab-actions').click()
+            card = page.locator(f'.proposal-card[data-proposal-id="{old["id"]}"]')
+            card.get_by_role('button', name='Editar borrador').click()
+            editor = card.locator('.revision-editor')
+            editor.get_by_role('button', name='Quitar grupo 2', exact=True).click()
+            expect(editor.get_by_role('button', name='Quitar grupo 1', exact=True)).to_be_disabled()
+            editor.get_by_role('button', name='Quitar palabra clave 1', exact=True).click()
+            expect(editor.get_by_role('button', name='Quitar palabra clave 1', exact=True)).to_be_disabled()
+            editor.get_by_role('button', name='Guardar revisión').click()
+            expect(card).to_have_count(0)
+            revised = next(d for d in f.drafts() if d['status'] == 'DRAFT')
+            assert revised['payload']['revision_of'] == old['id']
+            assert revised['payload']['groups'] == [{**old['payload']['groups'][0], 'keywords': old['payload']['groups'][0]['keywords'][1:]}]
+            assert app.get_plan(f.c, old['id'])['status'] == 'SUPERSEDED'
+            new_card = page.locator(f'.proposal-card[data-proposal-id="{revised["id"]}"]')
+            with patch.object(e, 'ads', return_value={}) as remote:
+                new_card.get_by_role('button', name='Validar en Google · sin cambios', exact=True).click()
+                expect(new_card).to_contain_text('Validada')
+            operations = remote.call_args.args[2]
+            assert operations['validateOnly'] is True
+            criteria = [op['adGroupCriterionOperation']['create']['keyword']
+                        for op in operations['mutateOperations'] if 'adGroupCriterionOperation' in op]
+            assert criteria == [dict(text='psicologo infantil', matchType='EXACT')], criteria
             browser.close()
         assert not errors, errors
         print('Campaign smoke: OK')
