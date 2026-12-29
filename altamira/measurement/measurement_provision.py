@@ -281,6 +281,7 @@ def build_diff(c, record, events, snap):
     fingerprint = mw.digest({'scope':mp.scope(c),'plan':record['fingerprint'],'events':chosen,
           'workspace':snap['workspace'],'workspace_fingerprint':snap['workspace_fingerprint'],
           'stream':snap['stream'],'target':_snapshot_digest(target),'live':_snapshot_digest(live),
+          'live_version':(live.get('containerVersionId'),live.get('fingerprint')),
           'other_dirty':snap['other_dirty'],'ga4_rule_destinations':snap.get('ga4_rule_destinations',[]),'create':add,'reuse':reuse,'blockers':sorted(set(blockers))})
     return {'plan_id':record['id'],'workspace':snap['workspace'],'events':chosen,'destination':mid,
             'create':add,'reuse':reuse,'blockers':list(dict.fromkeys(blockers)),'warnings':list(dict.fromkeys(warnings)),
@@ -384,7 +385,10 @@ def apply(db,c,ident,events,*,fingerprint,confirm,reviewed,signals_reviewed,cons
                 raise e.Problem('No coincide la entidad creada.')
         after = capture(c)
         # Ensure nothing else changed, including the published container.
-        if after['destination'] != before['destination'] or after['stream'] != before['stream'] or after['other_dirty'] or after.get('ga4_rule_destinations',[])!=before.get('ga4_rule_destinations',[]) or _snapshot_digest(after['live']) != _snapshot_digest(before['live']):
+        if (after['destination'] != before['destination'] or after['stream'] != before['stream']
+                or after['other_dirty'] or after.get('ga4_rule_destinations',[])!=before.get('ga4_rule_destinations',[])
+                or _snapshot_digest(after['live']) != _snapshot_digest(before['live'])
+                or any(after['live'].get(k) != before['live'].get(k) for k in ('containerVersionId','fingerprint'))):
             raise e.Problem('Cambió el entorno durante la creación.')
         for entity,(_,field) in TYPES.items():
             previous = {str(r[field]):_entity_digest(r) for r in before['target'][entity]}
@@ -417,6 +421,7 @@ def inspect_compile(c):
     snap = capture(c)
     fp = mw.digest({'scope':mp.scope(c),'workspace':snap['workspace'],'remote':snap['workspace_fingerprint'],
                    'target':_snapshot_digest(snap['target']),'live':_snapshot_digest(snap['live']),
+                   'live_version':(snap['live'].get('containerVersionId'),snap['live'].get('fingerprint')),
                    'other_dirty':snap['other_dirty']})
     return {'workspace':snap['workspace'],'fingerprint':fp,'blocked':bool(snap['other_dirty']),
             'confirmation':'COMPILAR WORKSPACE '+snap['workspace'],

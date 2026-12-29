@@ -182,12 +182,18 @@ def _tag_destination(tag, snapshot):
         value = _param_value(tag, param_key)
         if isinstance(value, str) and value.startswith('G-'):
             return value, 'parámetro ' + param_key + ' de ' + str(tag.get('name', ''))
+    bases = []
     for other in snapshot.get('tags', []):
-        if other.get('type') in ('googtag', 'gaawc'):
-            for key in ('tagId', 'measurementIdOverride'):
-                base = _param_value(other, key)
-                if isinstance(base, str) and base.startswith('G-'):
-                    return base, 'etiqueta base ' + str(other.get('name', ''))
+        if other.get('type') in ('googtag', 'gaawc') and other.get('paused') is not True:
+            base = other.get('measurement_id')
+            if not isinstance(base, str) or not base.startswith('G-'):
+                base = next((v for key in ('tagId', 'measurementIdOverride')
+                             if isinstance(v := _param_value(other, key), str) and v.startswith('G-')), None)
+            bases.append((base, str(other.get('name', ''))))
+    if len(bases) == 1 and bases[0][0]:
+        return bases[0][0], 'etiqueta base ' + bases[0][1]
+    if len(bases) > 1:
+        return None, 'destino ambiguo: varias etiquetas base activas'
     return None, None
 
 
@@ -234,6 +240,10 @@ def effective_check(snapshot, *, signal_event, event_name, expected_destination=
         return {'state': 'pendiente', 'reason': 'La etiqueta activa no envía el evento ' + event_name + '.',
                 'tag': tag, 'trigger': trigger, 'destination': None, 'certainty': 'exact'}
     destination, source = _tag_destination(tag, snapshot)
+    if source and source.startswith('destino ambiguo'):
+        return pending(source)
+    if destination is None:
+        return pending('No se pudo resolver el destino de la etiqueta GA4.', tag=tag, trigger=trigger)
     if expected_destination and destination is not None and destination != expected_destination:
         return {'state': 'conflicto', 'reason': 'La etiqueta envía a ' + destination + ' y el flujo web del cliente es '
                 + expected_destination + '.', 'tag': tag, 'trigger': trigger, 'destination': destination,
@@ -321,8 +331,8 @@ def _list(c, path):
         items.extend(x for x in (out.get(key, []) or []) if isinstance(x, dict))
         token = out.get('nextPageToken')
         if not token:
-            break
-    return items
+            return items
+    raise e.Problem('Inventario GTM incompleto: quedan páginas sin leer.')
 
 
 def gtm_workspace_contents(c, workspace_id):
@@ -396,7 +406,7 @@ def _ga4_observed(c, days):
         status = 'zero'
     return {'status': status, 'rows': events[:60], 'read_at': _now(),
             'row_count': raw.get('rowCount'),
-            'possibly_truncated': bool(raw.get('rowCount') and raw['rowCount'] > len(rows)) or len(rows) >= 200,
+            'possibly_truncated': len(events) > 60 or bool(raw.get('rowCount') and raw['rowCount'] > len(rows)) or len(rows) >= 200,
             'note': 'Eventos agregados por nombre; no son solicitudes únicas ni certifican leads.'}
 
 
@@ -425,6 +435,7 @@ def ga4_key_events(c):
 
 def ads_conversion_actions(c):
     try:
+        customer = e.customer(c)
         rows = e.report(c, 'conversions')
     except e.APIProblem as ex:
         return {'status': 'error', 'rows': [], 'detail': ex.reason, 'read_at': _now()}
@@ -433,13 +444,19 @@ def ads_conversion_actions(c):
     actions = []
     for row in rows[:100]:
         a = row.get('conversionAction', {})
+        settings = a.get('googleAnalytics4Settings') or {}
         actions.append({'resourceName': str(a.get('resourceName', ''))[:200],
                         'name': str(a.get('name', ''))[:120],
                         'category': str(a.get('category', '')),
                         'origin': str(a.get('origin', '')),
+                        'type': str(a.get('type', '')),
+                        'ownerCustomer': str(a.get('ownerCustomer', '')),
+                        'ga4_property_id': str(settings.get('propertyId', '')),
+                        'ga4_event_name': str(settings.get('eventName', ''))[:80],
                         'status': str(a.get('status', '')),
                         'primaryForGoal': a.get('primaryForGoal') is True})
-    return {'status': 'rows' if actions else 'no_rows', 'rows': actions, 'read_at': _now(),
+    return {'status': 'rows' if actions else 'no_rows', 'rows': actions,
+            'customer': customer, 'truncated': len(rows) >= 100, 'read_at': _now(),
             'note': 'Acciones de conversión Ads leídas. No acreditan recepción de leads.'}
 
 
@@ -463,12 +480,12 @@ def _match_in_snapshot(snapshot, event_name, *, event_tag='generate_lead', expec
 
 
 def _snapshot_destination(snapshot):
-    """GA4 destination (G-…) resolved from a compatible resource in this snapshot only."""
-    for tag in snapshot.get('tags', []):
-        value = tag.get('measurement_id')
-        if tag.get('type') in ('googtag', 'gaawc') and isinstance(value, str) and value.startswith('G-'):
-            return value, 'etiqueta ' + str(tag.get('name', ''))
-    return None, None
+    """Only one active base tag can establish an unambiguous container destination."""
+    bases = [t for t in snapshot.get('tags', [])
+             if t.get('type') in ('googtag', 'gaawc') and t.get('paused') is not True]
+    if len(bases) != 1:
+        return None, 'destino ambiguo: varias etiquetas base activas' if bases else None
+    return _tag_destination(bases[0], snapshot)
 
 
 def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destination_event='generate_lead'):
@@ -536,13 +553,17 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
                            else 'Ninguna etiqueta de evento GA4 activa dispara por ese activador dentro de la misma versión o workspace.'))
     dest_id = dest_src = None
     if have_published:
-        # The destination is a container-level fact: report it even when the tag
-        # wiring for this event is not accredited, so steps stay independent.
-        dest_id, dest_src = _snapshot_destination(published)
+        # Prefer the proven event tag's explicit destination over a container-wide
+        # base; otherwise require exactly one active base tag.
+        dest_id, dest_src = ((pub_match['check'].get('destination'), pub_match['check'].get('destination_source'))
+                             if pub_match and pub_match['check'].get('destination') else _snapshot_destination(published))
     elif ws_match and ws_match[1] and ws_match[1]['tags']:
         snap = next((ws for ws in workspaces if (ws.get('name') or ws.get('workspace_id')) == ws_match[0]), {})
         dest_id, dest_src = _snapshot_destination(snap)
-    if dest_id and expected_destination and dest_id != expected_destination:
+    if dest_id and not expected_destination:
+        chain.append(_step('destination', 'Destino GA4', 'pendiente',
+                           'No se pudo contrastar el Measurement ID con el flujo web del cliente.'))
+    elif dest_id and expected_destination and dest_id != expected_destination:
         chain.append(_step('destination', 'Destino GA4', 'conflicto',
                            'La etiqueta envía a ' + dest_id + ' (' + str(dest_src) + ') y el flujo web del cliente es '
                            + expected_destination + '.'))
@@ -560,6 +581,9 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
     elif destination_event in observed_rows and observed_rows[destination_event]['eventCount'] > 0:
         chain.append(_step('observed', 'Evento observado en GA4', 'comprobado',
                            destination_event + ': ' + str(observed_rows[destination_event]['eventCount']) + ' eventos en el periodo.'))
+    elif observed.get('possibly_truncated'):
+        chain.append(_step('observed', 'Evento observado en GA4', 'pendiente',
+                           'La lista de eventos es parcial; no se puede afirmar la ausencia de ' + destination_event + '.'))
     else:
         chain.append(_step('observed', 'Evento observado en GA4', 'conflicto',
                            'No se observó el evento ' + destination_event + ' en el periodo leído.'))
@@ -567,21 +591,31 @@ def diagnostic_chain(gtm, ga4, ads, *, event_name='lead_form_success', destinati
                        (destination_event + ' registrado como evento clave.') if destination_event in key_names
                        else destination_event + ' no figura entre los eventos clave registrados.'))
     property_id = str(ga4.get('property') or '')
-    def same_property(action):
-        return not property_id or str(action.get('ga4_property_id') or '') in ('', property_id)
-    primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True
-                 and same_property(a)]
-    corresponding = [a for a in primaries if a.get('name') in observed_rows]
-    if corresponding:
+    customer = str((ads or {}).get('customer') or '')
+    def corresponds(action):
+        resource = str(action.get('resourceName') or '')
+        owner = str(action.get('ownerCustomer') or '').removeprefix('customers/')
+        return (bool(property_id and customer)
+                and resource.startswith('customers/' + customer + '/conversionActions/')
+                and (not owner or owner == customer)
+                and action.get('type') in ('GOOGLE_ANALYTICS_4_CUSTOM', 'GOOGLE_ANALYTICS_4_PURCHASE')
+                and str(action.get('ga4_property_id') or '') == property_id
+                and str(action.get('ga4_event_name') or '') == destination_event)
+    primaries = [a for a in ads_rows if a.get('status') == 'ENABLED' and a.get('primaryForGoal') is True]
+    corresponding = [a for a in primaries if corresponds(a)]
+    if len(corresponding) == 1 and not (ads or {}).get('truncated'):
         chain.append(_step('ads_action', 'Acción de conversión Ads', 'comprobado',
-                           'Acción primaria "' + corresponding[0].get('name', '') + '" habilitada y corresponde a un evento observado en GA4.'))
-    elif primaries:
+                           'Acción GA4 ' + destination_event + ' principal y habilitada de la propiedad y cuenta verificadas; no acredita atribución.'))
+    elif len(corresponding) > 1 or (ads or {}).get('truncated'):
+        chain.append(_step('ads_action', 'Acción de conversión Ads', 'pendiente',
+                           'Inventario Ads incompleto o varias acciones coincidentes; no se puede acreditar una acción única.'))
+    elif primaries and property_id and customer:
         chain.append(_step('ads_action', 'Acción de conversión Ads', 'conflicto',
-                           'Acción primaria "' + primaries[0].get('name', '') + '" no corresponde a ningún evento observado; '
-                           'no demuestra atribución ni efectividad de campaña.'))
+                           'Las acciones principales leídas no acreditan el evento GA4 ' + destination_event
+                           + ' de esta propiedad y cuenta; no demuestra atribución.'))
     else:
         chain.append(_step('ads_action', 'Acción de conversión Ads', 'pendiente',
-                           'Sin acción primaria habilitada legible; la atribución pagada queda pendiente.'))
+                           'Sin acción GA4 principal habilitada con identidad de cuenta, propiedad y evento verificables.'))
     return {'event_name': event_name, 'destination_event': destination_event, 'steps': chain,
             'note': 'La cadena no certifica por sí sola la recepción de un lead; cada paso se comprueba dentro de una misma versión o workspace.'}
 

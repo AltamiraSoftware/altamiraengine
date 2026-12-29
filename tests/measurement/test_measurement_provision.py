@@ -81,6 +81,37 @@ class ProvisionTests(unittest.TestCase):
         self.assertNotEqual(p.build_diff(CLIENT,record(),EVENTS,a)['fingerprint'],
                             p.build_diff(CLIENT,record(),EVENTS,b)['fingerprint'])
 
+    def test_published_version_change_invalidates_review_even_when_entities_match(self):
+        old=snapshot()
+        old['live'].update(containerVersionId='10',fingerprint='old-version')
+        new=copy.deepcopy(old)
+        new['live'].update(containerVersionId='11',fingerprint='new-version')
+        self.assertNotEqual(p.build_diff(CLIENT,record(),EVENTS,old)['fingerprint'],
+                            p.build_diff(CLIENT,record(),EVENTS,new)['fingerprint'])
+
+    def test_published_version_change_during_apply_requires_review(self):
+        old=snapshot()
+        old['live'].update(containerVersionId='10',fingerprint='old-version')
+        new=copy.deepcopy(old)
+        new['live'].update(containerVersionId='11',fingerprint='new-version')
+        r=record()
+        diff=p.build_diff(CLIENT,r,EVENTS,old)
+        remote={}
+        counter=[0]
+        def post(url,body):
+            counter[0]+=1
+            entity=next(k for k,(collection,_) in p.TYPES.items() if url.endswith('/'+collection))
+            collection,id_field=p.TYPES[entity]
+            ident=str(counter[0])
+            raw={**copy.deepcopy(body),id_field:ident,'path':p._path(CLIENT,'3')+'/'+collection+'/'+ident}
+            remote[url+'/'+ident]=raw
+            old['target'][entity].append(raw)
+            new['target'][entity].append(copy.deepcopy(raw))
+            return raw
+        with patch.object(p.mw,'_flag',return_value=True),patch.object(p.control,'require'),patch.object(mp,'get',return_value=r),patch.object(p,'capture',side_effect=[copy.deepcopy(old),new]),patch.object(p.mw,'_gtm_post',side_effect=post),patch.object(p.m,'get',side_effect=lambda url:remote[url]):
+            result=p.apply(self.db,CLIENT,'local',EVENTS,fingerprint=diff['fingerprint'],confirm=diff['confirmation'],reviewed=True,signals_reviewed=True,consent_reviewed=True)
+        self.assertEqual(result['status'],'REVIEW_REQUIRED')
+
     def test_apply_requires_flag_review_and_current_diff(self):
         s=snapshot()
         r=record()
@@ -111,6 +142,8 @@ class ProvisionTests(unittest.TestCase):
             return raw
         with patch.object(p.mw,'_flag',return_value=True),patch.object(p.control,'require'),patch.object(mp,'get',return_value=r),patch.object(p,'capture',side_effect=lambda c:copy.deepcopy(s)),patch.object(p.mw,'_gtm_post',side_effect=post),patch.object(p.m,'get',side_effect=lambda url:remote[url]):
             result=p.apply(self.db,CLIENT,'local',EVENTS,fingerprint=diff['fingerprint'],confirm=diff['confirmation'],reviewed=True,signals_reviewed=True,consent_reviewed=True)
+            with self.assertRaises(e.Problem):
+                p.apply(self.db,CLIENT,'local',EVENTS,fingerprint=diff['fingerprint'],confirm=diff['confirmation'],reviewed=True,signals_reviewed=True,consent_reviewed=True)
         self.assertEqual(result['status'],'WORKSPACE_CREATED')
         self.assertEqual(len(posts),7)
         self.assertFalse(result['published'])
@@ -137,3 +170,13 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(len(req.call_args.args),1)
         self.assertTrue(req.call_args.args[0].endswith('/workspaces/3:quick_preview'))
         self.assertEqual(out['runtime'],'NOT_TESTED')
+
+    def test_compile_approval_changes_when_published_version_changes(self):
+        old=snapshot()
+        old['live'].update(containerVersionId='10',fingerprint='old-version')
+        new=copy.deepcopy(old)
+        new['live'].update(containerVersionId='11',fingerprint='new-version')
+        with patch.object(p,'capture',side_effect=[old,new]):
+            first=p.inspect_compile(CLIENT)
+            second=p.inspect_compile(CLIENT)
+        self.assertNotEqual(first['fingerprint'],second['fingerprint'])
