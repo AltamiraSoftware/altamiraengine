@@ -48,7 +48,7 @@ from altamira.ads import draft_store
 from altamira.evidence import evidence_flow
 from altamira.evidence import evidence_policy
 from altamira.evidence.context_service import ContextService, sanitize
-from altamira.ai import turn_store as turns
+from altamira.ai import turn_store as turns, turn_receipt
 from altamira.evidence import context_legacy as legacy
 from altamira.ads.proposal_service import ProposalService
 ROOT=e.ROOT
@@ -636,7 +636,7 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
             if document_turn:
                 turns.event(db,c,turn_id,'evidence_gate','ok',{'review_required':True,'sources':review_sources})
             memory_turn=any(x.get('tool') in ('prepare_strategic_memory','prepare_experiment') for x in result.get('trace',[]))
-            read_only_turn=ai.integrated.read_only(message) or result.get('read_only') is True
+            read_only_turn=ai.flow.preview_only(message) or ai.integrated.read_only(message) or result.get('read_only') is True
             write_permitted=control.permitted(db)
             eligible=write_permitted and not read_only_turn and not document_turn and not memory_turn and (result.get('completion')=='model' or (not scheduled and result.get('completion')=='local'))
             result['autonomous']=(auto_apply(c,result['changes'],authorization_check=authorization_check,scheduled=scheduled) if scheduled or authorization_check else auto_apply(c,result['changes'])) if apply_authorized and eligible else []
@@ -674,6 +674,11 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                 key=(ref.get('kind'),ref.get('id'))
                 if all(key):unique[key]={**unique.get(key,{}),**ref}
             references[:]=list(unique.values())
+            for ref in references:
+                if ref['kind'] in ('plans','campaign','optimization','work'):
+                    try:record=ProposalService(db,c).get(ref['id'])
+                    except e.Problem:continue
+                    ref.update(revision=record['payload'].get('revision',1),status=record['status'])
             result['turn_id']=turn_id
             assistant_id=add_chat(c,'assistant',result['answer'])
             result['usage']=ai_usage.summary(result.get('model_info',[]))
@@ -683,7 +688,8 @@ def run_chat(c,message,*,execute_validated=False,apply_authorized=True,scheduled
                             'tools_offered_per_call':[m.get('tools_offered') for m in model_info]})
             turns.event(db,c,turn_id,'turn_result','ok',{'references':references,'autonomous':result['autonomous'],'model_info':result.get('model_info',[])})
             turns.finish(db,c,turn_id,result.get('completion','model').upper(),references,assistant_id)
-            audit(c['id'],'ai.chat',json.dumps({'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
+            result['receipt']=turn_receipt.export(turns.get(db,c,turn_id))
+            audit(c['id'],'ai.chat',json.dumps({'turn_id':turn_id,'tools':[x['tool']+':'+x['status'] for x in result['trace']],'model_info':result.get('model_info',[])},ensure_ascii=False))
             return result
         except Exception:
             # Best effort if SQLite itself failed. Do not mask the original error,
@@ -783,7 +789,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/work':
                 with closing(db()) as d,d:rows=[work_row(r) for r in d.execute('SELECT * FROM work_items WHERE client=? ORDER BY created DESC,rowid DESC',(c['id'],)) if not json.loads(r['payload']).get('_context_customer') or json.loads(r['payload'])['_context_customer']==turns.customer(c)][:50]
                 return self.send(rows)
-            if u.path=='/api/chat/history':return self.send(get_chat(c))
+            if u.path=='/api/chat/history':return self.send(turn_receipt.history(db,c))
             if u.path=='/api/chat/task':return self.send(tasks.public(tasks.latest(db,c)))
             if u.path=='/api/measurement/changes':return self.send({'items':mc.list_changes(db,c),'ga4_write':e.env('ALLOW_MEASUREMENT_WRITE').lower()=='true' and control.permitted(db),'gtm_create_version':e.env('ALLOW_GTM_CREATE_VERSION').lower()=='true' and control.permitted(db),'gtm_publish':e.env('ALLOW_GTM_PUBLISH').lower()=='true' and control.permitted(db),'ads_write':e.env('ALLOW_ADS_WRITE').lower()=='true' and control.permitted(db),'ads_conversion_write':e.env('ALLOW_ADS_CONVERSION_WRITE').lower()=='true' and control.permitted(db)})
             if u.path=='/api/measurement/onboarding':

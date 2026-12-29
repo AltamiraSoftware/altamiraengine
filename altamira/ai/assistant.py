@@ -184,9 +184,9 @@ def validate_request(c,latest,context_service,validate_draft,record_tool,ident=N
     try:
         done=validate_draft(c,kind,row['id']);status='ok';detail=None
     except e.Problem as ex:
-        done=None;status='error';detail=sanitize(str(ex))[:600];rejected=policy.explain(getattr(ex,'errors',()))
+        failure=ex;done=None;status='error';detail=sanitize(str(ex))[:600];rejected=policy.explain(getattr(ex,'errors',()))
     result['trace'].append({'tool':'validate_draft','status':status,**({'detail':detail} if detail else {})})
-    if record_tool:record_tool('validate_draft',status,{'id':row['id'],'kind':kind,**({'error':detail} if detail else {'status':done['status']})})
+    if record_tool:record_tool('validate_draft',status,{'id':row['id'],'kind':kind,**({'error':detail,'issues':[policy.public(x) for x in getattr(failure,'errors',())]} if detail else {'status':done['status']})})
     result['references'].append({'id':row['id'],'kind':row['kind'],'status':done['status'] if done else 'DRAFT','created':row['created']})
     if done:
         diff=(done.get('result') or {}).get('diff') or []
@@ -250,6 +250,12 @@ def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,co
         return result
     infos=[]
     latest=messages[-1].get('content') if isinstance(messages,list) and messages and isinstance(messages[-1],dict) else None
+    if isinstance(latest, str) and flow.preview_only(latest):
+        def denied(*args, **kwargs):
+            raise e.Problem('Vista previa: no se permite guardar, sustituir ni validar.')
+        save_plan = save_changes = denied
+        if revise:revise = denied
+        validate_draft = prepare_memory = prepare_experiment = prepare_measurement = None
     if not (context_service and revise and isinstance(latest,str) and latest.strip()):return turn(messages)
     db=context_service.db
     previous=next((m['content'] for m in reversed(messages[:-1]) if isinstance(m,dict) and m.get('role')=='assistant' and isinstance(m.get('content'),str)),'')
@@ -259,6 +265,9 @@ def chat(c,messages,save_plan,save_changes,save_diagnosis,validate_draft=None,co
         if not task:continue
         action=campaign_task.command(latest,task,previous,classify)
         if not action:continue
+        if flow.preview_only(latest):
+            action.then_save = action.then_validate = False
+            if action.action not in ('change','show','compare','keep','clarify'):continue
         if task['kind'] in ('report','proposal') and action.action=='continue':
             # The original request runs again: reads are repeated, nothing was saved.
             messages=messages[:-1]+[{**messages[-1],'content':task['request']}];latest=task['request']

@@ -38,6 +38,10 @@ def normalize(text):
     return unicodedata.normalize('NFKD', text.lower()).encode('ascii', 'ignore').decode()
 
 
+def preview_only(text):
+    return bool(re.search(r'\b(?:(?:no|sin|ni) (?:quiero que |quiero |la |lo |se |me |vayas a |llegar a )*(?:guard\w*|persist\w*|almacen\w*|sustituy\w*|cre\w* (?:un |el )?borrador)|(?:solo|solamente|unicamente) (?:una |la )?vista previa)\b', ' '.join(normalize(text).split())))
+
+
 def intent(text):
     """Explicit operator intent. Only `save` may leave a local draft behind."""
     n = normalize(text)
@@ -45,6 +49,8 @@ def intent(text):
     save = bool(re.search(r'\b' + _SAVE + r'\b', denied))
     validate = bool(re.match(r'\s*valida(?:r|me)?\b', n)) and bool(re.search(r'\b(?:borrador|propuesta)\b', n))
     mode = 'validate' if validate else 'save' if save else 'plan' if re.search(_PLAN, n) else 'open'
+    if preview_only(text):
+        mode, save = 'plan', False
     goal = None
     if re.search(_FOLLOW, n):
         goal = 'followup'

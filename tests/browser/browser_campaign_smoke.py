@@ -2,6 +2,7 @@
 
 Synthetic account and scripted provider; no real Ads read, validation or change.
 """
+import json
 import os
 import sys
 import threading
@@ -62,6 +63,15 @@ def main():
             expect(strip).to_be_hidden()
             with patch.object(e, 'ads', return_value={}) as remote:
                 expect(ask('Valida el borrador')).to_contain_text('sin crear ni modificar recursos')
+            card = page.locator('.message.bot:not(.pending)').last
+            page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+            card.get_by_text('Copiar resumen').click()
+            copied = page.evaluate('navigator.clipboard.readText()')
+            with page.expect_download() as download:
+                card.get_by_text('Exportar turno').click()
+            receipt = json.loads(download.value.path().read_text())
+            assert copied == receipt['summary'] and 'validateOnly' in copied and 'r1' in copied
+            assert receipt['proposals'][0]['id'] == f.drafts()[0]['id']
             assert remote.call_args.args[2]['validateOnly'] is True
             again = ask(F.REQUEST + ', y guarda un borrador', F.compose(F.outline(monthly_budget=180)), F.compose(F.ads()))
             expect(again).to_contain_text('Ya tienes un borrador muy parecido')

@@ -125,8 +125,12 @@ async function showLegacyContext(cid,mine,cursor=0){
  }));
  on('legacy-next',ev=>run(ev.currentTarget,()=>showLegacyContext(cid,mine,result.next_cursor)));
 }
+function receiptCard(receipt){
+ if(!receipt)return '';
+ return '<section class="note"><strong>Resultado del motor · '+esc(c().name)+'</strong><p>'+esc(receipt.summary).replaceAll('\n','<br>')+'</p><div class="row"><button class="secondary" data-copy-turn>Copiar resumen</button><button class="secondary" data-export-turn>Exportar turno</button></div></section>';
+}
 function referenceCards(refs=[]){
- return refs.filter(r=>['diagnosis','work','optimization','plans','campaign','document','memory','learning_scan','learning_change','business_comparison','seo_scan','cro_scan'].includes(r.kind)).map(r=>'<details class="approval-card reference-card"><summary>'+esc(r.kind==='cro_scan'?'Análisis de captación':r.kind==='seo_scan'?'Monitor SEO':r.kind==='business_comparison'?'Conciliación comercial':r.kind==='learning_scan'?'Oportunidades guardadas':r.kind==='learning_change'?'Impacto observado':r.kind==='memory'?'Memoria estratégica':r.kind==='document'?'Referencia de texto':r.kind==='diagnosis'?'Diagnóstico':r.kind==='plans'||r.kind==='campaign'?'Campaña propuesta':'Optimización')+' <small>'+esc(AltamiraView.when(r.created)||'sin fecha')+(['COMPLETE','ACTIVE',undefined,null,''].includes(r.status)?'':' · '+esc(AltamiraView.stateName(r.status)))+'</small></summary><p class="muted">Fuente local · '+esc(r.id)+(r.period?' · '+esc(r.period.join(' → ')):'')+' · Estado referenciado al responder; consulta el detalle para comprobar el estado actual. No acredita vigencia ni autorización.</p><button type="button" class="secondary" data-context-id="'+esc(r.id)+'" data-context-kind="'+esc(r.kind)+'">Ver evidencia guardada</button><div class="evidence-content"></div></details>').join('');
+ return refs.filter(r=>['diagnosis','work','optimization','plans','campaign','document','memory','learning_scan','learning_change','business_comparison','seo_scan','cro_scan'].includes(r.kind)).map(r=>'<details class="approval-card reference-card"><summary>'+(r.revision?esc((r.relation==='latest'?'Vigente · ':'')+'r'+r.revision+' · '+r.id+' · '):'')+esc(r.kind==='cro_scan'?'Análisis de captación':r.kind==='seo_scan'?'Monitor SEO':r.kind==='business_comparison'?'Conciliación comercial':r.kind==='learning_scan'?'Oportunidades guardadas':r.kind==='learning_change'?'Impacto observado':r.kind==='memory'?'Memoria estratégica':r.kind==='document'?'Referencia de texto':r.kind==='diagnosis'?'Diagnóstico':r.kind==='plans'||r.kind==='campaign'?'Campaña propuesta':'Optimización')+' <small>'+esc(AltamiraView.when(r.created)||'sin fecha')+(['COMPLETE','ACTIVE',undefined,null,''].includes(r.status)?'':' · '+esc(AltamiraView.stateName(r.status)))+'</small></summary><p class="muted">Fuente local · '+esc(r.id)+(r.period?' · '+esc(r.period.join(' → ')):'')+' · Estado referenciado al responder; consulta el detalle para comprobar el estado actual. No acredita vigencia ni autorización.</p><button type="button" class="secondary" data-context-id="'+esc(r.id)+'" data-context-kind="'+esc(r.kind)+'">Ver evidencia guardada</button><div class="evidence-content"></div></details>').join('');
 }
 function wireDiagnosis(host,result,cid,mine){
  const target=document.createElement('div');target.className='diagnosis-dataset';host.appendChild(target);
@@ -223,7 +227,17 @@ async function assistant(){
   // Same conversation: keep opened cards and the reading position.
   const snapshot=JSON.stringify(rows);if(snapshot===drawn)return pending();drawn=snapshot;
   el.parentElement.classList.toggle('is-empty',!rows.length);
-  el.innerHTML=rows.length?rows.map(x=>'<div class="message '+(x.role==='user'?'user':'bot')+'"><div class="msg-label">'+(x.role==='user'?'Tú':'Altamira')+'</div>'+(x.role==='assistant'?'<div class="answer-text">'+AltamiraView.chatText(x.content)+'</div>':'<div class="user-text">'+esc(x.content)+'</div>')+referenceCards(x.references)+(x.turn_id?'<details><summary>Trazabilidad del turno</summary><button type="button" class="secondary" data-turn-id="'+esc(x.turn_id)+'">Ver fuentes y herramientas</button><div class="evidence-content"></div></details>':'')+'</div>').join(''):'<div class="chat-welcome"><h2>¿Qué revisamos en '+esc(c().name)+'?</h2><p>Escribe tu petición o parte de una de estas. Ningún cambio llega a Google Ads sin tu aprobación o una delegación tuya.</p></div>';
+  el.innerHTML=rows.length?rows.map(x=>'<div class="message '+(x.role==='user'?'user':'bot')+'"><div class="msg-label">'+(x.role==='user'?'Tú':'Altamira')+'</div>'+(x.role==='assistant'?receiptCard(x.receipt)+'<div class="answer-text">'+AltamiraView.chatText(x.content)+'</div>':'<div class="user-text">'+esc(x.content)+'</div>')+referenceCards(x.references)+(x.turn_id?'<details><summary>Trazabilidad del turno</summary><button type="button" class="secondary" data-turn-id="'+esc(x.turn_id)+'">Ver fuentes y herramientas</button><div class="evidence-content"></div></details>':'')+'</div>').join(''):'<div class="chat-welcome"><h2>¿Qué revisamos en '+esc(c().name)+'?</h2><p>Escribe tu petición o parte de una de estas. Ningún cambio llega a Google Ads sin tu aprobación o una delegación tuya.</p></div>';
+  el.querySelectorAll('.message').forEach((node,index)=>{
+   const receipt=rows[index].receipt;if(!receipt)return;
+   const copy=node.querySelector('[data-copy-turn]');
+   copy.onclick=()=>run(copy,async()=>{await navigator.clipboard.writeText(receipt.summary);notify('Resumen copiado')});
+   node.querySelector('[data-export-turn]').onclick=()=>{
+    const link=document.createElement('a');link.download='turno-'+receipt.turn_id+'.json';
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}));
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+   };
+  });
   wireEvidence(el,cid,mine);pending();
   const asked=el.querySelectorAll('.message.user');el.scrollTop=asked.length?asked[asked.length-1].offsetTop:0
  }

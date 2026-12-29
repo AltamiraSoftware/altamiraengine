@@ -1,0 +1,84 @@
+"""Shareable projection, never serialize a message, payload or provider response."""
+import hashlib
+import re
+from altamira.ai import answer_check, turn_store
+from altamira.ads.proposal_service import ProposalService
+from altamira.core import engine as e
+
+
+COUNTS = ('rows', 'rows_received', 'rows_to_model', 'shown', 'total', 'limit', 'offset',
+          'partial', 'complete', 'truncated', 'source_limit_may_be_reached', 'clicks',
+          'impressions', 'conversions', 'groups', 'cost', 'count', 'available')
+
+
+def observation(data):
+    if not isinstance(data, dict):return {}
+    result = {k:data[k] for k in COUNTS if type(data.get(k)) in (int,float,bool)}
+    period = data.get('period')
+    if isinstance(period,list) and all(re.fullmatch(r'\d{4}-\d{2}-\d{2}',str(day)) for day in period):
+        result['period'] = period
+    if isinstance(data.get('coverage'),dict):
+        result['coverage'] = observation(data['coverage'])
+    if re.fullmatch('[A-Z_]{2,32}', str(data.get('status',''))):result['status'] = data['status']
+    return result
+
+
+def export(turn):
+    alias = hashlib.sha256((turn['client']+':'+turn['customer']).encode()).hexdigest()[:10]
+    tools, facts, issues = [], [], []
+    for event in turn['tools']:
+        name, data = event['tool'], event['evidence']
+        if name in ('provider_usage','turn_result') or not isinstance(data,dict):continue
+        item = {key:event[key] for key in ('tool','status','created')}
+        item['result'] = observation(data)
+        if name == 'evidence_stages':
+            item['sources'] = [{'source':key.split(':')[0], **observation(value)}
+                               for key,value in data.get('sources',{}).items()]
+        if name == 'campaign_task' and not data.get('action'):
+            state = data.get('state')
+            if state == 'PREVIEW':facts.append('Vista previa · sin guardar')
+            elif state in ('INTERRUPTED','NEEDS_DATA','NEEDS_DECISION'):facts.append(state)
+        if name == 'validate_draft':
+            facts.append('validateOnly · '+('sin cambios' if event['status']=='ok' else 'falló la validación'))
+            for x in data.get('issues',[]):
+                issue = {k:x.get(k) for k in ('operation','operation_type','resource','code','policy','exemptible')}
+                issue['id'] = data.get('id')
+                issues.append(issue)
+                facts.append('Op. %s · %s · %s' % (x.get('operation'), x.get('resource') or x.get('operation_type'), x.get('policy') or x.get('code')))
+        if name == 'execution_result':
+            for row in data.get('autonomous',[]):
+                facts.append(str(row.get('id',''))+' · '+answer_check.state(row.get('status','REVIEW_REQUIRED')))
+        tools.append(item)
+    proposals = []
+    for ref in turn['references']:
+        if ref.get('kind') not in ('plans','work','campaign','optimization'):continue
+        proposals.append({k:ref.get(k) for k in ('kind','id','revision','status','relation','created')})
+        status = ref.get('status') or 'UNKNOWN'
+        facts.append('%s · r%s · %s (%s)' % (ref['id'],ref.get('revision','?'),status,answer_check.state(status)))
+    if not facts:facts.append('Consulta · '+turn['status'])
+    return {'version':1,'turn_id':turn['id'],'client':alias,'created':turn['created'],'completed':turn['completed'],
+            'summary':'Cliente '+alias+' · '+'\n'.join(facts),'tools':tools,'proposals':proposals,'issues':issues}
+
+
+def history(db,c):
+    rows = turn_store.history(db,c)
+    cache = {}
+    for row in rows:
+        if row['role'] != 'assistant':continue
+        row['receipt'] = export(turn_store.get(db,c,row['turn_id']))
+        for ref in list(row['references']):
+            if ref.get('kind') not in ('plans','work','campaign','optimization'):continue
+            ident, seen = ref['id'], set()
+            while ident and ident not in seen:
+                seen.add(ident)
+                if ident not in cache:
+                    try:cache[ident] = ProposalService(db,c).get(ident)
+                    except e.Problem:break
+                record = cache[ident]
+                if record['status'] != 'SUPERSEDED':
+                    if ident != ref['id']:
+                        row['references'].append({'id':ident,'kind':record['kind'],'status':record['status'],
+                            'created':record['created'],'revision':record['payload'].get('revision',1),'relation':'latest'})
+                    break
+                ident = (record.get('result') or {}).get('superseded_by')
+    return rows

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from altamira.core import engine as e
-from altamira.evidence.evidence_flow import normalize
+from altamira.evidence.evidence_flow import normalize, preview_only
 
 _CLITIC = r'(?:me|nos|te|se)?(?:lo|la|los|las)?'
 _OBJECT = r'(?:campanas?|disenos?|vistas? previas?|propuestas?|borrador(?:es)?|estructuras?|version(?:es)?|plan)'
@@ -154,6 +154,8 @@ def resolve(text, task, *, shown, new_campaign, classify=None):
     campaign = task['kind'] == 'campaign'
     has_design = campaign and bool((task['payload'].get('work') or {}).get('outline'))
     part = bool(PART.search(plain) or ADS_PART.search(plain))
+    if preview_only(text) and (shown or about) and not new_campaign and not conditional:
+        return Intent('change' if has_design and part and 'change' in orders else 'keep', denied=frozenset({'save'}))
     # «actualiza el existente» and «modifica el presupuesto» share a verb; the object decides.
     if 'update' in orders and not (EXISTING.search(plain) and task['state'] == 'NEEDS_DECISION'):
         orders.remove('update')
