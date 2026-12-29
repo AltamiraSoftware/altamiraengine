@@ -93,6 +93,14 @@ def main():
                 expect(line).to_contain_text('versión 2')
                 expect(item.locator('.library-activate')).to_have_count(1)
 
+                from altamira.ads import optimization, keyword_guard
+                with patch.object(optimization,'read',return_value=[]), patch.object(keyword_guard,'read_shared',return_value={'entries':[]}), patch.object(e,'report',return_value=[]):
+                    page.locator('#semcapture').click()
+                    evidence=page.locator('.sem-list details').first
+                    evidence.locator('summary').click(timeout=5000)
+                    expect(evidence).to_contain_text('originales')
+                    page.locator('#semreplay').click()
+                    expect(page.locator('#researchresult')).to_contain_text('versión 2')
                 library.locator('[name=q]').fill('terapia de pareja')
                 library.locator('.library-search').get_by_role('button', name='Buscar').click()
                 expect(library.locator('.library-differs').first).to_contain_text('170 (v1)')

@@ -8,6 +8,7 @@ from pathlib import Path
 from altamira.core import file_lock
 from altamira.ads import campaign_verification as cv
 from altamira.ads import research_ads
+from altamira.evidence import sem_snapshot
 from altamira.core import engine as e
 from altamira.ads import optimization as o
 from altamira.ai import answer_check
@@ -1051,7 +1052,10 @@ class Handler(BaseHTTPRequestHandler):
                     result=research_archive.resolve(db,e.client(c['id']),body)
                     audit(c['id'],'research.resolve',str(body.get('artifact_id'))+' '+str(body.get('field'))[:80])
                 return self.send(result)
-            if path=='/api/research/compare':return self.send(research_ads.compare(c,body.get('days',30),db))
+            if path=='/api/research/compare':
+                if 'snapshot' in body:return self.send({'snapshot':sem_snapshot.load(db,c,body['snapshot'])})
+                if body.get('evidence') is True:return self.send(sem_snapshot.capture(db,c,body.get('days',30)))
+                return self.send(research_ads.compare(c,body.get('days',30),db))
             if path=='/api/proposals/revise':return self.send(revise_proposal(c,body.get('kind'),body.get('id'),body.get('plan')))
             if path=='/api/work/create':return self.send(save_changes(c,o.action_plan(c,body.get('plan')),separate=body.get('separate') is True))
             if path=='/api/work/validate':

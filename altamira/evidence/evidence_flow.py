@@ -130,7 +130,7 @@ def _metrics(rows):
     return {'state': 'CON_DATOS', 'metrics': o.metrics(rows)} if rows else {'state': 'SIN_FILAS', 'metrics': None}
 
 
-def search_console(c, days, terms):
+def search_console(c, days, terms, *, snapshot=False):
     """Page and page+query reports, paginated. Raw user queries never leave here:
     only literal study terms are named; the rest is counted per page.
     """
@@ -171,13 +171,13 @@ def search_console(c, days, terms):
         if link in result:
             result[link]['queries_seen'] += 1
         if link and term:
-            matched.append({'study_term': term, 'url': link, 'clicks': row.get('clicks'), 'impressions': row.get('impressions'), 'position': round(float(row.get('position') or 0), 1)})
+            matched.append({**({'query':row['keys'][0]} if snapshot else {}),'study_term': term, 'url': link, 'clicks': row.get('clicks'), 'impressions': row.get('impressions'), 'position': round(float(row.get('position') or 0), 1)})
     top = sorted(result.values(), key=lambda r: -(r['impressions'] or 0))
     matched.sort(key=lambda r: -(r['impressions'] or 0))
     return {'status': 'OK' if pages else 'NO_ROWS', 'period': list(period), 'rows': len(pages),
             'coverage': {'pages_received': len(pages), 'query_rows_received': len(queries), 'study_terms_matched': len(matched), 'pages_outside_domain': outside,
                          'page_limit_reached': pages_cut or queries_cut, 'pages_to_model': min(20, len(top)), 'exhaustive': False},
-            'data': {'pages': top[:20], 'study_terms': matched[:25]},
+            'data': {'pages': top if snapshot else top[:20], 'study_terms': matched if snapshot else matched[:25]},
             'note': 'Google no garantiza un inventario exhaustivo de consultas; una consulta ausente no equivale a cero. Las búsquedas ajenas al estudio solo se cuentan.'}
 
 

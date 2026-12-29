@@ -73,7 +73,7 @@ def _tidy(m):
     return {'impressions':int(m['impressions']),'clicks':int(m['clicks']),'cost':round(m['cost'],2),'conversions':round(m['conversions'],2),
             'cpc':round(m['cost']/m['clicks'],2) if m['clicks'] else None,'cpa':round(m['cost']/m['conversions'],2) if m['conversions'] else None}
 
-def compare(c,days=30,db=None,*,universe=None):
+def compare(c,days=30,db=None,*,universe=None,capture=None):
     """`universe`, when given, receives every study row with its live state."""
     if type(days)!=int or not 7<=days<=90:raise e.Problem('Días entre 7 y 90.')
     rows=study(c);errors={};partial=[]
@@ -96,7 +96,14 @@ def compare(c,days=30,db=None,*,universe=None):
     except e.Problem:currency=None
 
     metrics={}
-    for r in performance:_add(metrics.setdefault(r['adGroupCriterion']['resourceName'],{}),r)
+    missing=set()
+    for r in performance:
+        if any(r.get('metrics',{}).get(k) is None for k in ('clicks','conversions')):
+            missing.add(r['adGroupCriterion']['resourceName'])
+        _add(metrics.setdefault(r['adGroupCriterion']['resourceName'],{}),r)
+    for resource in missing:metrics.pop(resource,None)
+    if capture is not None:
+        capture.update(study=rows,terms=terms,performance=performance,negatives=negatives)
     bought={};positives=[]
     for r in config:
         k=r['adGroupCriterion'];cid=str(r['campaign']['id']);gid=str(r['adGroup']['id'])
@@ -107,6 +114,7 @@ def compare(c,days=30,db=None,*,universe=None):
               'ad_group_id':gid,'ad_group':group.get('name'),
               'active':k.get('status')==campaign.get('status')==group.get('status')=='ENABLED','resource':k['resourceName']}
         positives.append(item);bought.setdefault(kg.accentless(item['text']),[]).append(item)
+    if capture is not None:capture['bought']=bought
     live=[p for p in positives if p['active']]
 
     opportunities=[];matched=[];blocked=[]
@@ -139,7 +147,7 @@ def compare(c,days=30,db=None,*,universe=None):
     active=[m for m in matched if m['state']=='ACTIVE']
     lists={
         'opportunities':opportunities,
-        'spend_without_conversions':sorted((m for m in matched if m['clicks'] is not None and m['clicks']>=minimum and m['conversions']==0),key=lambda m:-m['cost']),
+        'spend_without_conversions':sorted((m for m in matched if 'keyword_performance' not in partial and 'keyword_config' not in partial and m['clicks'] is not None and m['clicks']>=minimum and m['conversions']==0),key=lambda m:-m['cost']),
         # Different or unknown currencies are never compared.
         'cpc_above_study':sorted(({**m,'ratio':round(m['cpc']/m['study_cpc'],2)} for m in matched if m['clicks'] is not None and m['clicks']>=10 and m['cpc'] is not None and m['study_cpc'] and currency
                                   and m['study_cpc_currency']==currency and m['cpc']>m['study_cpc']*1.5),key=lambda m:-m['cost']),

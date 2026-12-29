@@ -47,6 +47,26 @@ function libraryResults(r){
  return '<p class="muted">'+esc(r.total)+' resultados. Estimaciones y observaciones de su fecha, no datos en vivo.</p><div class="tablewrap"><table><thead><tr><th scope="col">Elemento</th><th scope="col">Tipo</th><th scope="col">Datos</th><th scope="col">Procedencia</th></tr></thead><tbody>'+r.items.map(x=>'<tr><td class="wide"><strong>'+esc(x.label)+'</strong>'+(x.observed_in?'<br><small>De '+esc(entityNames[x.observed_in.kind][0])+' «'+esc(x.observed_in.label)+'», no del cliente</small>':'')+(x.phase?'<br><small>Fase '+esc(x.phase)+'</small>':'')+(x.other_observations||[]).map(o=>'<br><small class="library-differs">'+esc(o.field)+': '+esc(o.observations.map(z=>z.value+' (v'+z.version+')').join(' / '))+'</small>').join('')+'</td><td>'+esc(entityNames[x.kind]?.[0]||x.kind)+'</td><td class="wide">'+esc(Object.entries(x.data).filter(([,v])=>v===null||typeof v!=='object').slice(0,8).map(([k,v])=>k+': '+(v??'desconocido')).join(' · '))+'</td><td>'+esc(x.reference.title)+' v'+esc(x.reference.version)+'<br><small>'+esc(x.reference.obtained_at?AltamiraView.when(x.reference.obtained_at):'Sin fecha')+' · <code>'+esc(x.reference.source_pointer)+'</code></small></td></tr>').join('')+'</tbody></table></div>'+(r.next_cursor!==null?'<button type="button" class="secondary library-more">Más resultados</button>':'');
 }
 // The comparison always names the archived version behind its rows.
+function renderSnapshot(host,snapshot){
+ const {input:d,findings}=snapshot;
+ const rules={NEGATIVA:'Revisar negativa en la misma ubicación',SIN_CONVERSIONES:'Revisar medición y gasto · ≥ '+d.min_clicks+' clics, 0 conversiones',DEMANDA:'Priorizar demanda · intención comercial, volumen y clic orgánico o conversión Ads',ABSTENER:'Falta evidencia'};
+ const detail=x=>'<pre>'+esc(JSON.stringify(x,null,2))+'</pre>';
+ host.innerHTML='<section class="card"><h2>Evidencia SEM · '+esc(d.version)+'</h2>'+datasetLine(d.study)+
+  '<p>'+esc(d.captured)+' · '+esc(d.market||'Mercado sin indicar')+' · '+esc(snapshot.id)+'</p><p>Ads: '+(d.ads.complete?'lectura completa':'parcial')+' · Search Console: '+esc(d.gsc.status)+' · GA4: '+esc(d.ga4.status)+' · Solicitudes: '+esc(d.business.status)+'</p>'+
+  '<p>GA4 corresponde a la landing y al canal; las solicitudes, a la cuenta. No se asignan a una keyword. Los periodos pueden diferir.</p>'+
+  '<details><summary>Fuentes, periodos y cobertura</summary>'+detail({Ads:d.ads,GSC:d.gsc,GA4:d.ga4,solicitudes:d.business})+'</details>'+
+  '<label>Buscar consulta, servicio o landing<input type="search"></label><div class="sem-list"></div></section>';
+ const input=host.querySelector('input'),list=host.querySelector('.sem-list');
+ function draw(){
+  const filtered=findings.filter(x=>[x.keyword,x.landing,d.terms[x.key].probable_service].join(' ').toLowerCase().includes(input.value.toLowerCase()));
+  list.innerHTML='<p>'+filtered.length+' resultados · se muestran hasta 100</p>'+filtered.slice(0,100).map(x=>{
+   const row=d.terms[x.key],landing=x.landing;
+   return '<details class="approval-card"><summary>'+esc(x.keyword)+' · '+esc(rules[x.rule])+'</summary><p>'+esc(x.reason||x.match)+' · Clics Ads: '+esc(x.clicks??'sin dato')+' · Conversiones: '+esc(x.conversions??'sin dato')+'</p><p>Servicio probable: '+esc(row.probable_service||'ambiguo o desconocido')+' · '+esc(landing||'sin landing única')+'</p>'+detail({estimación:row.estimate,originales:row.originals,compradas:row.bought,términos:row.search_terms,negativas:row.negatives,orgánicas:row.organic,GA4_landing:landing?d.ga4.by_landing?.[landing]??null:null})+'</details>';
+  }).join('');
+ }
+ input.oninput=draw;draw();
+}
+
 function datasetLine(d){
  if(!d||d.state==='ABSENT')return '<p class="muted">El contraste con Google Ads no tiene ningún estudio activo.</p>';
  const names=(d.sources||[]).map(s=>s.artifact_id?'«'+s.title+'» versión '+s.version+' ('+(s.obtained_at?'datos del '+AltamiraView.when(s.obtained_at):'sin fecha de datos')+', '+s.rows+' filas)'+(s.newer_version?' · hay una versión '+s.newer_version:''):s.rows+' filas sin versión vinculada');
