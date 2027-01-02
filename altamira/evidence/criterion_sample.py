@@ -5,7 +5,9 @@ Google Ads or changes a campaign.
 """
 from collections import Counter
 
-STATES = ('ENABLED', 'PAUSED', 'REMOVED')
+# The GAQL capture filters `ad_group_criterion.status != REMOVED`, so a zero in
+# REMOVED means "not observed because excluded", never "none exist".
+STATES = ('ENABLED', 'PAUSED')
 
 
 def states(criteria):
@@ -13,7 +15,7 @@ def states(criteria):
         return None
     counts = Counter(c.get('status') for c in criteria)
     known = {s: counts[s] for s in STATES}
-    return {**known, 'UNKNOWN': len(criteria) - sum(known.values())}
+    return {**known, 'REMOVED': None, 'UNKNOWN': len(criteria) - sum(known.values())}
 
 
 def preview(received, shown, limit):
@@ -25,8 +27,8 @@ def preview(received, shown, limit):
 def keywords(rows, shown, limit, *, complete=None):
     """Breakdown of one campaign's keyword criteria by state and level.
 
-    `rows` is the raw ad_group_criterion capture of this turn (REMOVED excluded
-    by the query, so REMOVED is reported as observed, not as a total).
+    `rows` is the raw ad_group_criterion capture of this turn. The query already
+    excludes REMOVED, so that state is reported as not observed, never as zero.
     """
     criteria = None if rows is None else [r['adGroupCriterion'] for r in rows]
     pos = None if criteria is None else [c for c in criteria if not c.get('negative')]
@@ -35,6 +37,7 @@ def keywords(rows, shown, limit, *, complete=None):
             'positive_received': None if pos is None else len(pos),
             'group_negative_rows': None if criteria is None else len(criteria) - len(pos),
             'positive_states': states(pos),
+            'removed_excluded_by_query': True,
             'complete': complete,
             'levels': 'criterios de grupo (ad_group_criterion); las negativas de campaña y las listas compartidas se leen aparte',
             'filters': 'Tipo KEYWORD; estado != REMOVED; muestra de positivas limitada a ' + str(limit) + ' filas'}
@@ -46,7 +49,7 @@ def count_text(n):
 
 def keyword_line(meta):
     st = meta['positive_states']
-    observed = '' if st is None else ' (' + ', '.join(f'{k}: {v}' for k, v in st.items()) + ' observados)'
+    observed = '' if st is None else ' (' + ', '.join(f'{k}: {v}' for k, v in st.items() if v is not None) + ' observados' + ('; retiradas no observadas: el filtro las excluye' if meta.get('removed_excluded_by_query') else '') + ')'
     return ('criterios de keyword: ' + count_text(meta['received']) + ' brutos; positivas: '
             + count_text(meta['positive_received']) + observed
             + '; negativas de grupo: ' + count_text(meta['group_negative_rows'])

@@ -3,7 +3,7 @@ import json,unittest
 from unittest.mock import patch
 from altamira.ai import assistant as ai
 from altamira.ai.provider_continuity import ContinuityError,_require_safe_text
-from altamira.evidence.context_service import phone_only_redaction,sanitize
+from altamira.evidence.context_service import sanitize
 from tests.ai.test_model_protocol import chat,user,response,C
 
 class Blocked:
@@ -30,15 +30,21 @@ class CaptureBlocked(unittest.TestCase):
         self.assertNotIn('bloqueo simulado',result['answer'])
         save.assert_not_called()
 
-    def test_ads_ids_in_reasoning_are_not_contact_data(self):
-        # Campaign IDs and amounts are technical values: they must not block a turn.
-        self.assertTrue(phone_only_redaction('reviso la campaña 23876520463 y 44852403 micros'))
-        _require_safe_text('reviso la campaña 23876520463')
-        for unsafe in ('escribe a paciente@example.invalid','DNI 12345678Z'):
-            with self.subTest(unsafe=unsafe),self.assertRaises(ContinuityError) as raised:
+    def test_ads_ids_in_reasoning_are_replayable_but_phones_are_not(self):
+        from altamira.evidence.context_service import register_technical_ids, reset_technical_ids
+        reset_technical_ids(); register_technical_ids(['23876520463', '1111111111'])
+        # Technical ids actually read this turn may survive, resource name included.
+        _require_safe_text('Reviso customers/1111111111/campaigns/23876520463 y 44852403 micros')
+        # A real phone number is not an identifier we read: block, with cause.
+        for unsafe in ('llama al +34 612 345 678', 'llama al 612345678', 'escribe a paciente@example.invalid', 'DNI 12345678Z'):
+            with self.subTest(unsafe=unsafe), self.assertRaises(ContinuityError) as raised:
                 _require_safe_text(unsafe)
-            self.assertEqual(raised.exception.cause,'unsafe_text')
-            self.assertEqual(raised.exception.rule,'reasoning_text')
+            self.assertEqual(raised.exception.cause, 'unsafe_text')
+            self.assertEqual(raised.exception.rule, 'reasoning_text')
+        # The allowlist does not survive into another turn.
+        reset_technical_ids()
+        with self.assertRaises(ContinuityError):
+            _require_safe_text('Reviso la campaña 23876520463')
 
     def test_contact_text_still_redacted_by_sanitize(self):
         self.assertNotIn('612345678',sanitize('Call 612345678'))

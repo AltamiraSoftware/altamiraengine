@@ -7,6 +7,7 @@ import csv
 import json
 import re
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
@@ -43,6 +44,7 @@ _RESOURCE_BODY = (
     + r'|changeEvents/' + _NUMBER + '~' + _NUMBER + '~' + _NUMBER
     + r'|recommendations/[A-Za-z0-9_~=-]{1,180})')
 _RESOURCE = re.compile(r'(?<![\w/~])' + _RESOURCE_BODY + r'(?![\w/~])')
+_RESOURCE_IDS = re.compile(r'/((?:[0-9]{1,32})(?:~[0-9]{1,32})*)')
 _URL = re.compile(r'(?:[a-z][a-z0-9+.-]*://|//)[^\s<>\"\']+', re.I)
 
 
@@ -72,14 +74,69 @@ def _sanitize_text(value):
     return ''.join(pieces)
 
 
-def phone_only_redaction(value):
-    """True when sanitization changed nothing but numeric (ID/amount) matches.
+TECH_KEYS = ('id', 'campaignid', 'groupid', 'adid', 'customerid', 'customer',
+             'adscustomerid', 'gtmaccount', 'gtmcontainer', 'ga4propertyid')
+# Exact technical values of THIS turn. Nothing else may be replayed unredacted.
+TECHNICAL_IDS = ContextVar('technical_ids', default=frozenset())
 
-    Ephemeral provider reasoning that cites Ads IDs is not contact data. It is
-    replayed only to the provider that produced it and never persisted.
+
+def register_technical_ids(values):
+    """Accumulate the numeric identifiers the engine actually read this turn."""
+    found = set(TECHNICAL_IDS.get())
+    for value in values:
+        text = str(value or '')
+        if re.fullmatch(r'[0-9]{1,32}', text):
+            found.add(text)
+    TECHNICAL_IDS.set(frozenset(found))
+
+
+def reset_technical_ids():
+    """Start a new turn: no identifier from a previous one is replayable."""
+    TECHNICAL_IDS.set(frozenset())
+
+
+def register_ids_from(value):
+    """Collect customer/campaign/group/ad/GTM ids from one evidence payload."""
+    found = set()
+    def walk(node):
+        if isinstance(node, dict):
+            for key, item in node.items():
+                normalized = re.sub(r'[^a-z0-9]', '', str(key).casefold())
+                if normalized in TECH_KEYS and isinstance(item, str) and re.fullmatch(_NUMBER, item):
+                    found.add(item)
+                else:
+                    walk(item)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, str):
+            for group in _RESOURCE_IDS.findall(node):
+                found.update(group.split('~'))
+    walk(value)
+    if found:
+        register_technical_ids(found)
+    return found
+
+
+def reasoning_is_replayable(value):
+    """Only exact technical IDs already read this turn may survive unredacted.
+
+    Emails, DNI, credentials, URLs and any real phone number keep the provider
+    reasoning out of the replay, because they are not identifiers we read.
     """
-    return (isinstance(value,str) and _sanitize_text(value)!=value
-            and _PHONE.sub('[REDACTED_PHONE]',value)==_sanitize_text(value))
+    if not isinstance(value, str):
+        return False
+    if _sanitize_text(value) == value:
+        return True
+    allowed = TECHNICAL_IDS.get()
+    masked, ok = value, False
+    for match in reversed(list(_PHONE.finditer(value))):
+        digits = re.sub(r'\D', '', match.group())
+        if digits not in allowed:
+            return False
+        masked = masked[:match.start()] + 'X' * len(match.group()) + masked[match.end():]
+        ok = True
+    return ok and _sanitize_text(masked) == masked
 
 
 def sanitize(value):

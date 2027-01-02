@@ -103,6 +103,14 @@ def resolve(rows, text, limit=1):
         return [], 'NO_SEARCH'
     if len(search) == 1:
         return search, 'ONLY_SEARCH'
+    # "la pausada", "en pausa", "reactivar" name a state, not a live campaign.
+    paused = [r for r in search if r['campaign'].get('status') == 'PAUSED']
+    if _PAUSED_INTENT.search(flat(text)):
+        if len(paused) == 1:
+            return paused, 'ONLY_PAUSED_SEARCH'
+        if len(paused) > 1:
+            return [], 'AMBIGUOUS'
+        return [], 'NO_PAUSED'
     # An unnamed analysis defaults to the campaign that is serving, never to a
     # paused one merely because it was named last in a saved change history.
     live = [r for r in search if r['campaign'].get('status') == 'ENABLED']
@@ -110,14 +118,16 @@ def resolve(rows, text, limit=1):
         return live, 'ONLY_ENABLED_SEARCH'
     if limit > 1:
         return (live or search)[:limit], 'ENABLED_SEARCH'
-    paused = [r for r in search if r['campaign'].get('status') == 'PAUSED']
     return (paused, 'ONLY_PAUSED_SEARCH') if len(paused) == 1 and not live else ([], 'AMBIGUOUS')
+
+
+_PAUSED_INTENT = re.compile(r'\b(?:pausad[ao]s?|en pausa|reactiva\w*|reactivacion)\b')
 
 
 BASIS = {'NAMED': 'nombrada por el operador', 'ONLY_SEARCH': 'única campaña Search de la cuenta',
          'ONLY_ENABLED_SEARCH': 'única campaña Search habilitada', 'ONLY_PAUSED_SEARCH': 'única campaña Search en pausa',
          'ENABLED_SEARCH': 'campañas Search habilitadas',
-         'NOT_SEARCH': 'la campaña nombrada no es de Search', 'NO_SEARCH': 'no hay campañas Search',
+         'NO_PAUSED': 'no hay ninguna campaña Search en pausa', 'NOT_SEARCH': 'la campaña nombrada no es de Search', 'NO_SEARCH': 'no hay campañas Search',
          'AMBIGUOUS': 'hay varias campañas Search posibles; indica el nombre o ID exacto'}
 
 
@@ -575,7 +585,10 @@ def summary(flow):
                          + ', ' + str(s['coverage']['groups']['received']) + ' grupos, ' + keywords_line + ' ' + str(s['coverage']['ads']['received']) + ' anuncios.'
                          + (' Política: ' + ', '.join(str(x) for x in ([cam.get('primaryStatus')] if cam.get('primaryStatus') else []) + ([x for x in cam.get('primaryStatusReasons') or []])) + '.' if cam.get('primaryStatus') or cam.get('primaryStatusReasons') else ''))
         elif kind == 'ads_negatives':
-            text = 'Negativas ' + where + ': ' + str(s['rows']) + ' filas leídas, '
+            split = s['coverage']
+            scope_text = ('campaña: ' + str(split.get('campaign_rows')) + ', lista compartida: ' + str(split.get('shared_rows'))
+                          if 'campaign_rows' in split else str(s['rows']) + ' filas leídas')
+            text = 'Negativas ' + where + ' (' + scope_text + '): ' + str(s['rows']) + ' filas leídas, '
             if data['conflicts'] is None:
                 text += 'conflictos sin concluir.'
             else:

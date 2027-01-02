@@ -119,16 +119,32 @@ def metrics(rows):
     im,click,cost,conv,allconv=vals; cost/=1e6
     return {'impressions':int(im),'clicks':int(click),'cost':round(cost,2),'conversions':round(conv,3),'all_conversions':round(allconv,3),'ctr_pct':round(100*click/im,2) if im else None,'cpc':round(cost/click,2) if click else None,'cvr_pct':round(100*conv/click,2) if click else None,'cpa':round(cost/conv,2) if conv else None}
 
+def _services(value, fallback=()):
+    """Only an explicit list/tuple is a catalogue; a bare string is one item, never split."""
+    if value is None:
+        return list(fallback)
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (list, tuple)):
+        return [str(x) for x in value if isinstance(x, str) and x.strip()]
+    raise e.Problem('approved_services/excluded_services debe ser una lista de textos.')
+
+
 def profile(c):
     defaults={
       'psicología':'Priorizar solicitudes verificadas y servicios autorizados. No usar remarketing sanitario ni datos clínicos.',
       'fisioterapia':'Priorizar intención transaccional local; comprobar modalidad, precio, disponibilidad y zona de servicio.',
       'coaching':'Alinear intención, servicio y landing; distinguir solicitudes de clics de contacto. Evitar promesas garantizadas.'
     }
-    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':str(c.get('lead_goal') or 'Solicitud confirmada').removesuffix('; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c),'approved_lead_actions':c.get('approved_lead_actions',[]),
+    ready=mg.ready(c)
+    goal=str(c.get('lead_goal') or 'Solicitud confirmada')
+    # The warning is only removed when the measurement is actually ready.
+    if ready:goal=goal.removesuffix('; verificar la medición')
+    elif 'verificar la medición' not in goal:goal+='; verificar la medición'
+    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':goal,'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':ready,'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':ready,'approved_lead_actions':c.get('approved_lead_actions',[]),
             # Explicit catalogue only: never inferred from a saved draft.
-            'approved_services':list(c.get('approved_services') or c.get('services') or []),
-            'excluded_services':list(c.get('excluded_services') or []),
+            'approved_services':_services(c.get('approved_services'),c.get('services') or ()),
+            'excluded_services':_services(c.get('excluded_services')),
             'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container',''),'gtm_test_workspace':str(c.get('gtm_test_workspace','')),'gtm_test_destination':str(c.get('gtm_test_destination',''))}
 
 def diagnosis(c,days=30):

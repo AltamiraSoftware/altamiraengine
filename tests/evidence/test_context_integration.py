@@ -16,6 +16,8 @@ from altamira.web import app
 from altamira.core import engine as e
 from altamira.ads import optimization as o
 from altamira.ai import turn_store as turns
+from altamira.ai import assistant as ai
+from altamira.evidence.context_service import ContextService as _ContextService
 
 
 SCHEMA='''CREATE TABLE plans(id TEXT PRIMARY KEY,client TEXT,payload TEXT,status TEXT,created TEXT,result TEXT);
@@ -313,7 +315,7 @@ print(json.dumps({'context':ContextService(db,c).summary(),'history':turn_store.
         import io
         from altamira.ops import review
         saved=self.save_diagnosis()
-        with patch.object(sys,'argv',['review.py','--client','daniela','--ai']),patch.object(sys,'stdout',io.StringIO()),patch.object(e,'request',return_value=response()) as model,patch.object(o,'diagnosis',return_value=self.diag) as diagnose,patch.object(app,'auto_apply') as apply:
+        with patch.object(sys,'argv',['review.py','--client','daniela','--ai']),patch.object(sys,'stdout',io.StringIO()),patch.object(e,'_token',None),patch.dict(os.environ,{'GOOGLE_CLIENT_ID':'','GOOGLE_CLIENT_SECRET':'','GOOGLE_REFRESH_TOKEN':''}),patch.object(ai.sections,'collect',return_value=([],[])),patch.object(_ContextService,'_research',return_value=([],None)),patch.object(e,'request',return_value=response()) as model,patch.object(o,'diagnosis',return_value=self.diag) as diagnose,patch.object(app,'auto_apply') as apply:
             self.assertEqual(review.main(),0)
         apply.assert_not_called()
         diagnose.assert_called_once_with(self.clients[0],30)

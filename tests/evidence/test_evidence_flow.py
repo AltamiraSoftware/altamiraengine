@@ -137,9 +137,12 @@ class Recovery(Case):
         r = self.f.chat(SAVE, *[self.save('c' + str(i), **F.blocked()) for i in range(6)], F.reply('He guardado el borrador.'))
         self.assertEqual(len(self.f.sent), 2)  # initial response + one clean attempt
         events = [t['evidence'] for t in r['stored']['tools'] if t['tool'] == 'provider_protocol']
-        self.assertEqual(events, [{'reason': 'capture_blocked', 'cause': 'unsafe_text',
-                                   'pending_stage': 'proposal', 'next_step': step}
-                                  for step in ('clean_retry', 'local_fallback')])
+        # Same keys from capture and from attach: reason, cause, rule, stage,
+        # pending_stage, next_step.
+        self.assertEqual([{k: e[k] for k in ('reason', 'cause', 'rule', 'stage', 'pending_stage', 'next_step')} for e in events],
+                         [{'reason': 'capture_blocked', 'cause': 'unsafe_text', 'rule': 'reasoning_text',
+                           'stage': 'capture', 'pending_stage': 'proposal', 'next_step': step}
+                          for step in ('clean_retry', 'local_fallback')])
         self.assertEqual(self.f.sent[1].get('reasoning'), {'effort': 'minimal', 'exclude': True})
         self.assertEqual((self.f.drafts(), r['changes']), ([], []))
         self.assertIn('No hay ningún borrador guardado', r['answer'])
@@ -246,6 +249,16 @@ class Coverage(Case):
         # Two serving campaigns cannot be guessed: ask instead of picking one.
         twin = row('90000000404', 'ENABLED', 'Search_Activa_Norte')
         self.assertEqual(flow.resolve([paused, active, twin], 'analiza los rsa', 1), ([], 'AMBIGUOUS'))
+
+    def test_explicit_paused_intent_never_falls_back_to_the_active_campaign(self):
+        def row(ident, status, name):
+            return {'campaign': {'id': ident, 'name': name, 'status': status, 'advertisingChannelType': 'SEARCH'}}
+        paused = row('90000000707', 'PAUSED', 'Search_Vieja')
+        active = row('90000000808', 'ENABLED', 'Search_Nueva')
+        found, basis = flow.resolve([paused, active], 'reactiva la campana que esta en pausa', 1)
+        self.assertEqual(([x['campaign']['id'] for x in found], basis), (['90000000707'], 'ONLY_PAUSED_SEARCH'))
+        two_paused = row('90000000909', 'PAUSED', 'Search_Otra')
+        self.assertEqual(flow.resolve([paused, two_paused, active], 'revisa la campana pausada', 1), ([], 'AMBIGUOUS'))
 
     def test_campaign_resolution_never_guesses(self):
         rows = self.f.ads.campaigns()

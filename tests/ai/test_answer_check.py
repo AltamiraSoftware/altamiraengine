@@ -49,6 +49,15 @@ class Chat(Case):
         self.assertIn('Falta revisar una fuente', result['answer'])
         self.assertIn('Qué aprobar', ac.grounded(prose, {}, saved=True))
 
+    def test_repeated_approval_lines_say_it_once_and_cover_audit(self):
+        prose = ('### Qué aprobar\n- Aprueba el diff A\n- Aprueba el diff B\n'
+                 '## Aprobar la auditoría\n- Confirma el plan\n\n### Límites\nFalta una fuente.')
+        out = ac.grounded(prose, {}, saved=False)
+        self.assertEqual(out.count('No hay un borrador de este turno para revisar.'), 1, out)
+        self.assertNotIn('Aprueba el diff', out)
+        self.assertNotIn('Aprobar la auditoría', out)
+        self.assertIn('Falta una fuente', out)
+
     def test_correct_text_gets_no_correction(self):
         r = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply('La campaña Infantojuvenil_Prueba está en pausa.'))
         self.assertNotIn('Datos comprobados que corrigen', r['answer'])

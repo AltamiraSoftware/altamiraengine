@@ -9,6 +9,7 @@ from altamira.web import app
 from altamira.ai import assistant as ai
 from altamira.core import engine as e
 from altamira.evidence import evidence_policy as ep
+from altamira.evidence.context_service import ContextService
 from altamira.evidence import integrated_audit as integrated
 from altamira.ads import optimization as o
 from altamira.ops import scheduler
@@ -41,11 +42,16 @@ class DelegationTests(unittest.TestCase):
     def review(self,*args):
         from altamira.ops import review
         done={'id':'x','status':'COMPLETE','result':{'opportunities':[],'followups':[]}}
+        # A local .env must not turn this CLI test into a real OAuth call.
         with patch.object(sys,'argv',['review.py','--client','daniela','--ai',*args]),\
              patch.object(app.learning,'scan',return_value=done),\
              patch.object(app.cro,'scan',return_value={'status':'COMPLETE'}),\
              patch.object(app.cro,'compact',return_value={'status':'COMPLETE'}),\
              patch.object(o,'diagnosis',return_value=self.fixture.diag),\
+             patch.object(e,'_token',None),\
+             patch.dict(os.environ,{'GOOGLE_CLIENT_ID':'','GOOGLE_CLIENT_SECRET':'','GOOGLE_REFRESH_TOKEN':''}),\
+             patch.object(ai.sections,'collect',return_value=([],[])),\
+             patch.object(ContextService,'_research',return_value=([],None)),\
              patch.object(e,'request',return_value=integration.response()) as model,\
              patch.object(app,'auto_apply',return_value=[]) as apply,\
              contextlib.redirect_stdout(io.StringIO()):

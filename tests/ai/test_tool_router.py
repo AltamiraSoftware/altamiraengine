@@ -95,6 +95,18 @@ class ToolRouterTests(unittest.TestCase):
         synthesis=json.dumps(req.call_args.args[1]['messages'])
         self.assertIn('period-seven',synthesis);self.assertIn('period-thirty',synthesis)
 
+    def test_read_ads_ranges_are_keyed_explicitly(self):
+        with patch.object(e,'report',side_effect=[[{'fixture':'range-a'}],[{'fixture':'range-b'}],[{'fixture':'days-seven'}]]) as read:
+            r,req,_,_=chat(user('Consulta Google Ads'),[
+                response(calls=[tool('read_ads',{'kind':'campaigns','start_date':'2026-11-01','end_date':'2026-11-07'},'a'),
+                                tool('read_ads',{'kind':'campaigns','start_date':'2026-10-01','end_date':'2026-10-07'},'b'),
+                                tool('read_ads',{'kind':'campaigns','days':7},'c')]),
+                response(),response('Resultado final.')])
+        self.assertEqual(read.call_count,3)
+        synthesis=json.dumps(req.call_args.args[1]['messages'])
+        for fixture in ('range-a','range-b','days-seven'):
+            self.assertIn(fixture,synthesis)
+
     def test_actual_payload_smaller_and_full_mode_available(self):
         msg=user('Consulta palabras clave de mis anuncios')
         fixture=response('Consulta conceptual.')

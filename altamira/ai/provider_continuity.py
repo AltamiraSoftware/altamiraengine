@@ -27,11 +27,8 @@ def _google_signature(obj):
     return {'extra_content':{'google':{'thought_signature':value}}}
 
 def _require_safe_text(value):
-    from altamira.evidence.context_service import sanitize,phone_only_redaction
-    if not isinstance(value,str):
-        raise ContinuityError('Continuidad de IA bloqueada por datos no aptos para reenvío. Se utilizará una síntesis limpia.',cause='unsafe_text',rule='reasoning_text')
-    scrubbed=sanitize(value)
-    if scrubbed==value or phone_only_redaction(value):return
+    from altamira.evidence.context_service import reasoning_is_replayable
+    if isinstance(value,str) and reasoning_is_replayable(value):return
     raise ContinuityError('Continuidad de IA bloqueada por datos no aptos para reenvío. Se utilizará una síntesis limpia.',cause='unsafe_text',rule='reasoning_text')
 
 def _fields(message,provider):

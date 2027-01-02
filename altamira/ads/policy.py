@@ -199,7 +199,7 @@ def draft_notes(plan, sector='', *, approved=(), excluded=()):
     notes = []
     def matches(term, names):
         t = flat(term)
-        return [n for n in names if flat(str(n)) and flat(str(n)) in t]
+        return [n for n in names if flat(str(n)) and re.search(r'\b' + re.escape(flat(str(n))) + r'\b', t)]
     for term in terms:
         for name in matches(term, excluded):
             notes.append('«' + term + '» corresponde a un servicio excluido por el operador (' + name + '): no proponerlo sin confirmación explícita.')
