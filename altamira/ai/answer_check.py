@@ -62,14 +62,38 @@ def contradictions(text, *, known=None, ads=0, measured=False, sample=None):
     return list(dict.fromkeys(out))
 
 
+_APPROVAL_HEAD = re.compile(
+    r'(?im)^[ \t>]*#{0,6}[ \t]*[*_ ]*(?:¿?qu[ée] aprobar\b'
+    r'|aprobar (?:un |el |la )?(?:diff|auditor[ií]a|plan|estos cambios|los ajustes)\b)')
+_SECTION_HEAD = re.compile(r'^[ \t]*#{1,6} ')
+
+
+def _strip_approval(text):
+    """Remove approval headings and their body; return (text, headings found).
+
+    The body ends at a blank line or the next markdown heading, so numbered or
+    bold list items stay inside the removed block instead of leaking the CTA.
+    """
+    lines, out, hits = text.split('\n'), [], 0
+    i = 0
+    while i < len(lines):
+        if _APPROVAL_HEAD.match(lines[i]):
+            hits += 1
+            i += 1
+            while i < len(lines) and lines[i].strip() and not _SECTION_HEAD.match(lines[i]):
+                i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return '\n'.join(out), hits
+
+
 def grounded(text, evidence, *, saved=False):
     """Only the engine may report local writes, remote execution or policy approval."""
     if not saved:
-        # Remove every approval CTA (several lines may repeat it), never the
-        # next evidence/limits section, and say it once.
-        _approval = re.compile(r'(?im)^[ \t#>*_\-\d.)]*(?:¿?qu[ée] aprobar\b|aprobar (?:un |el |la )?(?:diff|auditor[ií]a)\b)[^\n]*'
-                               r'(?:\n(?![ \t]*(?:\n|#{1,6} |\*\*[^*]+\*\*))[^\n]+)*')
-        text, hits = _approval.subn('', text)
+        # Drop every approval CTA (headings may repeat, bodies may be numbered
+        # or bold) without touching the next evidence/limits section.
+        text, hits = _strip_approval(text)
         if hits:
             text = text.rstrip() + '\n\nNo hay un borrador de este turno para revisar.'
     secondary = set()

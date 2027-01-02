@@ -58,6 +58,19 @@ class Chat(Case):
         self.assertNotIn('Aprobar la auditoría', out)
         self.assertIn('Falta una fuente', out)
 
+    def test_approval_variants_and_bold_numbered_items_are_removed_once(self):
+        prose = ('## Qué aprobar\n**1. Aprueba el plan A**\n**2. Aprueba estos cambios**\n'
+                 '- **Aprueba los ajustes** de puja\n\n### Límites\nFalta una fuente.')
+        out = ac.grounded(prose, {}, saved=False)
+        self.assertEqual(out.count('No hay un borrador de este turno para revisar.'), 1, out)
+        for leaked in ('Aprueba el plan A', 'Aprueba estos cambios', 'Aprueba los ajustes', 'Qué aprobar'):
+            self.assertNotIn(leaked, out)
+        self.assertIn('Falta una fuente', out)
+
+    def test_approval_bullets_without_heading_are_kept(self):
+        prose = 'Recomendaciones:\n- Aprueba el plan A si quieres.'
+        self.assertEqual(ac.grounded(prose, {}, saved=False), prose)
+
     def test_correct_text_gets_no_correction(self):
         r = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply('La campaña Infantojuvenil_Prueba está en pausa.'))
         self.assertNotIn('Datos comprobados que corrigen', r['answer'])

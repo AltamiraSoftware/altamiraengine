@@ -44,7 +44,10 @@ _RESOURCE_BODY = (
     + r'|changeEvents/' + _NUMBER + '~' + _NUMBER + '~' + _NUMBER
     + r'|recommendations/[A-Za-z0-9_~=-]{1,180})')
 _RESOURCE = re.compile(r'(?<![\w/~])' + _RESOURCE_BODY + r'(?![\w/~])')
-_RESOURCE_IDS = re.compile(r'/((?:[0-9]{1,32})(?:~[0-9]{1,32})*)')
+_RESOURCE_IDS = re.compile(
+    r'(?<![\w])/?(?:customers/(?P<customer>[0-9]{1,20})'
+    r'|(?:campaigns|adGroups|ads|adGroupAds|adGroupCriteria|campaignCriteria|assetGroups'
+    r'|assets|campaignBudgets|conversionActions|changeEvents)/(?P<ids>[0-9]{1,32}(?:~[0-9]{1,32})*))')
 _URL = re.compile(r'(?:[a-z][a-z0-9+.-]*://|//)[^\s<>\"\']+', re.I)
 
 
@@ -110,8 +113,11 @@ def register_ids_from(value):
             for item in node:
                 walk(item)
         elif isinstance(node, str):
-            for group in _RESOURCE_IDS.findall(node):
-                found.update(group.split('~'))
+            for match in _RESOURCE_IDS.finditer(node):
+                if match.group('customer'):
+                    found.add(match.group('customer'))
+                elif match.group('ids'):
+                    found.update(part for part in match.group('ids').split('~') if part)
     walk(value)
     if found:
         register_technical_ids(found)

@@ -46,6 +46,22 @@ class CaptureBlocked(unittest.TestCase):
         with self.assertRaises(ContinuityError):
             _require_safe_text('Reviso la campaña 23876520463')
 
+    def test_ids_are_only_taken_from_real_ads_resource_paths(self):
+        from altamira.evidence.context_service import register_ids_from, reset_technical_ids, TECHNICAL_IDS
+        reset_technical_ids()
+        # A free URL or an arbitrary slash-number never becomes a technical id.
+        register_ids_from({'note': 'ver https://example.invalid/612345678',
+                           'other': 'version 2026/612345678', 'path': '/tmp/612345678'})
+        self.assertEqual(TECHNICAL_IDS.get(), frozenset())
+        with self.assertRaises(ContinuityError):
+            _require_safe_text('llama al 612345678')
+        # A real Ads resource does register its ids.
+        register_ids_from({'target': 'customers/1111111111/campaigns/23876520463',
+                           'nested': ['customers/1111111111/adGroupAds/1~2']})
+        self.assertTrue({'1111111111', '23876520463', '1', '2'} <= set(TECHNICAL_IDS.get()))
+        _require_safe_text('reviso customers/1111111111/campaigns/23876520463')
+        reset_technical_ids()
+
     def test_contact_text_still_redacted_by_sanitize(self):
         self.assertNotIn('612345678',sanitize('Call 612345678'))
 
