@@ -208,6 +208,25 @@ def clean(raw, groups):
             **{k: raw[k] for k in ('study_rows', 'not_chosen', 'account_complete') if type(raw.get(k)) in (int, bool)}}
 
 
+NEGATIVE_NOTE = ('Son exclusiones propuestas para esta campaña, no búsquedas observadas. '
+                 'El borrador no registra una fuente por negativa; confirma que no excluyan servicios ofrecidos.')
+
+
+def draft_lines(plan):
+    """Explain only keywords actually present, including legacy drafts lacking provenance."""
+    proof = plan.get('evidence') or {}
+    rows = {(x.get('text'), x.get('match')): x for x in proof.get('keywords', []) if isinstance(x, dict)}
+    lines = []
+    for g in plan.get('groups', []):
+        for k in g.get('keywords', []):
+            row = rows.get((k['text'], k.get('match')))
+            if row and (row.get('origin') == 'HIPOTESIS' or row.get('origin') in ('ESTUDIO', 'VARIANTE') and row.get('ref')):
+                lines.extend(describe({'keywords':[row], 'excluded':{}, 'examples':{}})[0])
+            else:
+                lines.append('«' + k['text'] + '»: sin justificación registrada en este borrador')
+    return lines, describe({**proof, 'keywords':[], 'excluded':proof.get('excluded', {}), 'examples':proof.get('examples', {})})[1]
+
+
 def describe(proof):
     """Lines for the operator: one per keyword and one per exclusion reason."""
     lines = []

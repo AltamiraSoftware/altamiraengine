@@ -24,7 +24,7 @@ class Provider:
         # scheduled consent. Interactive configuration is operator-controlled.
         return hashlib.sha256(json.dumps([self.name,self.endpoint,self.model,self.fallback,self.tools,self.token_parameter,self.require_parameters]).encode()).hexdigest()
 
-    def ask(self,messages,payload=None,*,selected=None,synthesis=False,continuity=None,metrics=None):
+    def ask(self,messages,payload=None,*,selected=None,synthesis=False,continuity=None,metrics=None,clean_retry=False):
         from altamira.evidence.context_service import outbound_messages
         payload=dict(payload or {})
         if set(payload)-{'tools','tool_choice'}:raise e.Problem('Parámetros de IA no autorizados.')
@@ -39,7 +39,7 @@ class Provider:
             data['provider']={'data_collection':'deny','zdr':True}
             if payload.get('tools'):data['provider']['require_parameters']=self.require_parameters
             headers['X-Title']='Altamira Marketing Engine'
-            if self.effort!='off':data['reasoning']={'effort':'minimal','exclude':True} if synthesis else {'effort':self.effort}
+            if self.effort!='off':data['reasoning']={'effort':'minimal','exclude':True} if synthesis or clean_retry else {'effort':self.effort}
         # Never pass cloud credentials to a local or alternate provider; never
         # allow HTTP redirects or automatic proxying of prompts.
         if metrics is not None:metrics.update(ai_usage.request_metrics(data))

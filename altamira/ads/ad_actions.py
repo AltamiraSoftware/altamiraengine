@@ -20,17 +20,21 @@ DEPS={
 }
 ASSET_FIELDS='asset.resource_name, asset.id, asset.name, asset.type, asset.source, asset.final_urls, asset.final_mobile_urls, asset.sitelink_asset.link_text, asset.sitelink_asset.description1, asset.sitelink_asset.description2, asset.sitelink_asset.start_date, asset.sitelink_asset.end_date, asset.sitelink_asset.ad_schedule_targets, asset.callout_asset.callout_text, asset.callout_asset.start_date, asset.callout_asset.end_date, asset.callout_asset.ad_schedule_targets, asset.structured_snippet_asset.header, asset.structured_snippet_asset.values, asset.policy_summary.approval_status, asset.policy_summary.review_status, asset.policy_summary.policy_topic_entries'
 ASSET_FIELDS+=", "+ext.ASSET_FIELDS
-def link_query(name,ident):
+def link_query(name,ident,*,all_types=False):
     prefix=(ident+', ') if ident else ''
-    return f"SELECT {prefix}{name}.resource_name, {name}.asset, {name}.field_type, {name}.status, {name}.source, {name}.primary_status FROM {name} WHERE {name}.status != REMOVED AND {name}.field_type IN ({', '.join(FIELD_TYPES.values())}) LIMIT 500"
+    types='' if all_types else f" AND {name}.field_type IN ({', '.join(FIELD_TYPES.values())})"
+    return f"SELECT {prefix}{name}.resource_name, {name}.asset, {name}.field_type, {name}.status, {name}.source, {name}.primary_status, {name}.primary_status_reasons FROM {name} WHERE {name}.status != REMOVED{types} LIMIT 500"
 QUERY={
     'asset_catalog':f"SELECT {ASSET_FIELDS} FROM asset WHERE asset.type IN ({', '.join(ASSET_TYPES)}) LIMIT 500",
     'campaign_assets':link_query('campaign_asset','campaign.id'),
     'group_assets':link_query('ad_group_asset','campaign.id, ad_group.id'),
     'customer_assets':link_query('customer_asset',''),
+    'customer_asset_policy':link_query('customer_asset','',all_types=True),
+    'campaign_asset_policy':link_query('campaign_asset','campaign.id',all_types=True),
+    'group_asset_policy':link_query('ad_group_asset','campaign.id, ad_group.id',all_types=True),
 }
-SCOPED={'rsa_config','campaign_assets','group_assets','rsa_asset_performance','campaign_asset_performance','group_asset_performance'}|ext.LOCATION_SCOPED
-GLOBAL={'asset_catalog','customer_assets'}|(set(ext.LOCATION_QUERY)-ext.LOCATION_SCOPED)
+SCOPED={'campaign_asset_policy','group_asset_policy','rsa_config','campaign_assets','group_assets','rsa_asset_performance','campaign_asset_performance','group_asset_performance'}|ext.LOCATION_SCOPED
+GLOBAL={'asset_catalog','customer_assets','customer_asset_policy'}|(set(ext.LOCATION_QUERY)-ext.LOCATION_SCOPED)
 QUERY.update(ext.LOCATION_QUERY)
 def performance_queries(where,m):
     return {

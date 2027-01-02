@@ -121,7 +121,7 @@ def call(name, args, ident='call-1'):
     return {'id': ident, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args, ensure_ascii=False)}}
 
 
-def blocked(text='La campaña ' + SEARCH + ' está en pausa.'):
+def blocked(text='Contacto paciente@example.invalid sobre la campaña ' + SEARCH + '.'):
     """Reasoning the privacy filter would rewrite, so it can never be replayed."""
     return {'reasoning_details': [{'type': 'reasoning.text', 'text': text, 'format': 'fixture', 'index': 0}]}
 

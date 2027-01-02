@@ -64,6 +64,11 @@ def contradictions(text, *, known=None, ads=0, measured=False, sample=None):
 
 def grounded(text, evidence, *, saved=False):
     """Only the engine may report local writes, remote execution or policy approval."""
+    if not saved:
+        # Remove the model's approval CTA, not the next evidence/limits section.
+        text = re.sub(r'(?im)^[ \t#>*_\-\d.)]*(?:¿?qu[ée] aprobar\b|aprobar (?:un|el) diff\b)[^\n]*'
+                      r'(?:\n(?![ \t]*(?:\n|#{1,6} |\*\*[^*]+\*\*))[^\n]+)*',
+                      'No hay un borrador de este turno para revisar.', text)
     secondary = set()
     for key,source in evidence.items():
         if not isinstance(source,dict):continue

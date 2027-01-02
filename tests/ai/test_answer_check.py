@@ -40,6 +40,15 @@ class Chat(Case):
         self.assertIn('sí se han consultado', r['answer'])
         self.assertIn('Medición «Infantojuvenil_Prueba»', r['answer'])
 
+    def test_no_approval_section_without_draft_id(self):
+        prose = 'Inventario leído.\n\n### Qué aprobar\n- Aprueba el cambio.\n\n### Límites\nFalta revisar una fuente.'
+        result = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply(prose))
+        self.assertFalse(result['plans'] or result['changes'])
+        self.assertNotIn('Qué aprobar', result['answer'])
+        self.assertNotIn('Aprueba el cambio', result['answer'])
+        self.assertIn('Falta revisar una fuente', result['answer'])
+        self.assertIn('Qué aprobar', ac.grounded(prose, {}, saved=True))
+
     def test_correct_text_gets_no_correction(self):
         r = self.f.chat('Audita mi campaña Search Infantojuvenil_Prueba', F.reply('La campaña Infantojuvenil_Prueba está en pausa.'))
         self.assertNotIn('Datos comprobados que corrigen', r['answer'])

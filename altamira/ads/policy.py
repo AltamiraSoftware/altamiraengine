@@ -10,6 +10,7 @@ the text must change instead. An exempted resource may be saved and still not se
 import hashlib
 import json
 import re
+import unicodedata
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -187,6 +188,36 @@ def summary(errors, run):
 
 
 # -- compliance audit -------------------------------------------------------
+
+def draft_notes(plan, sector='', *, approved=(), excluded=()):
+    """Local advice only. A text match is not a policy finding or an exemption."""
+    groups = plan.get('groups') or []
+    copy = [s for g in groups for s in (*g.get('headlines', []), *g.get('descriptions', []))]
+    terms = [k['text'] for g in groups for k in g.get('keywords', [])]
+    negs = list(plan.get('negatives', []))
+    words = ' '.join([sector or '', *terms, *copy, *negs])
+    notes = []
+    def matches(term, names):
+        t = flat(term)
+        return [n for n in names if flat(str(n)) and flat(str(n)) in t]
+    for term in terms:
+        for name in matches(term, excluded):
+            notes.append('«' + term + '» corresponde a un servicio excluido por el operador (' + name + '): no proponerlo sin confirmación explícita.')
+    for neg in negs:
+        for name in matches(neg, approved):
+            notes.append('La negativa «' + neg + '» excluye un servicio aprobado (' + name + '): confirma que no bloquea demanda real.')
+    personal = [s for s in copy if PERSONAL.search(s)]
+    if not personal and not re.search(r'\b(?:psico\w*|salud|ansiedad|depresi[oó]n|fisioterap\w*)\b', words, re.I):
+        return notes
+    return notes + ['Salud: revisa keywords, negativas, anuncios y landing antes de validar. Evita atribuir una condición al lector o usar audiencias basadas en salud.',
+                    *('Revisa esta referencia personal: «' + s + '».' for s in personal[:3]),
+                    'Aviso local, no es un rechazo de Google. No se solicita ninguna exención automáticamente.']
+
+
+def flat(value):
+    """Accent- and case-insensitive comparison of service names."""
+    return ' '.join(re.sub(r'[^a-z0-9 ]', ' ', unicodedata.normalize('NFKD', str(value).lower()).encode('ascii', 'ignore').decode()).split())
+
 
 def _run(d, c, rec):
     row = d.execute('SELECT * FROM policy_runs WHERE client=? AND customer=? AND record=? ORDER BY created DESC,rowid DESC LIMIT 1', (c['id'], e.customer(c), rec['id'])).fetchone()

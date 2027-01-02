@@ -7,7 +7,7 @@ JSON value, so a truncated answer or a provider failure only costs the missing p
 """
 import json
 
-from altamira.ads import sem_candidates
+from altamira.ads import policy, sem_candidates
 from altamira.ads.keyword_guard import blocks
 from altamira.core import engine as e
 from altamira.measurement import conversion_contract
@@ -251,6 +251,7 @@ def preview(c, work, known=()):
     unseen = [u for u in dict.fromkeys([outline.get('landing'), *(g['landing'] for g in outline.get('groups', []))]) if u and known and u.rstrip('/') not in {k.rstrip('/') for k in known} and work['landings'].get(u) != 200]
     pending += ['La URL ' + u + ' no consta en tus fuentes.' for u in unseen]
     return {'plan': normalized if plan and not problems else plan, 'saveable': bool(plan) and not problems, 'missing': _missing(c, work), 'pending': pending, 'problems': problems,
+            'policy_notes': policy.draft_notes(plan, c.get('sector'), approved=c.get('approved_services') or c.get('services') or (), excluded=c.get('excluded_services') or ()) if plan else [],
             'needs_operator': any(p['owner'] == 'operator' for p in problems), 'goal': outline.get('conversion_goal'), 'assumptions': outline.get('assumptions', []), 'adjustments': work['adjustments'][:20],
             'reasons': [{'group': g['name'], 'reason': g['reason'], 'landing_advice': g['landing_advice']} for g in outline.get('groups', [])],
             'landings': [{'url': u, 'status': s} for u, s in work['landings'].items()], 'stopped': work['stopped']}
@@ -280,10 +281,14 @@ def render(view):
             + ['Keywords: ' + ', '.join(('[' + k['text'] + ']') if k['match'] == 'EXACT' else ('"' + k['text'] + '"') for k in g['keywords'])]
             + (['Titulares: ' + ' | '.join(g['headlines']), 'Descripciones: ' + ' | '.join(g['descriptions'])] if g['headlines'] else ['Anuncios: **pendientes**'])))
     if plan['negatives']:
-        out.append('#### Negativas\n' + ', '.join(plan['negatives']))
-    if plan.get('evidence'):
-        used, left = sem_candidates.describe(plan['evidence'])
-        out.append('#### Por qué estas keywords\n' + lines(used) + ('\n\nEl resto del estudio (' + str(plan['evidence'].get('study_rows', 0)) + ' términos):\n' + lines(left) if left else ''))
+        out.append('#### Negativas\n' + ', '.join(plan['negatives']) + '\n' + sem_candidates.NEGATIVE_NOTE)
+    if view.get('policy_notes'):
+        out.append('#### Revisión de política antes de validar\n' + lines(view['policy_notes']))
+    used, left = sem_candidates.draft_lines(plan)
+    if used:
+        out.append('#### Por qué estas keywords\n' + lines(used))
+    if left:
+        out.append('El resto del estudio (' + str(plan['evidence'].get('study_rows', 0)) + ' términos):\n' + lines(left))
     for title, items in (('Supuestos que debes confirmar', view['assumptions']), ('Pendiente', view['pending'] + ['Falta: ' + x for x in view['missing']]), ('Ajustes del motor', view['adjustments'])):
         if items:
             out.append('#### ' + title + '\n' + lines(dict.fromkeys(items)))

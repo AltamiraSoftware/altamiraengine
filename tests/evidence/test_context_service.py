@@ -263,6 +263,13 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn('612345678', result['text'])
         self.assertNotIn('user@example.invalid', result['text'])
 
+    def test_gtm_profile_ids_preserved_only_as_typed_numeric_values(self):
+        profile = {'gtm_account': '123456789012', 'gtm_container': '9876543210'}
+        self.assertEqual(sanitize({'profile': profile}), {'profile': profile})
+        for key in profile:
+            self.assertIn('[REDACTED_PHONE]', sanitize({key: 'llamar +34 612 345 678'})[key])
+            self.assertIn('[REDACTED_PHONE]', sanitize({key + '_note': profile[key]})[key + '_note'])
+
     def test_customer_and_ga4_ids_only_preserved_in_technical_fields(self):
         value = {'customer_id': '1111111111', 'customerId': '2222222222',
                  'customer': '3333333333', 'ga4_property': '123456789012',

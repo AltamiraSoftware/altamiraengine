@@ -42,6 +42,17 @@ def model_view(value):
             out['campaignBudget']['estimated30_4DayBudgetAccountCurrency']=number(amount*Decimal('30.4'))
     return out
 
+def is_configuration(kind):
+    return kind in o.QUERY or kind in ('shared_negatives','account','conversions','geo','inventory')
+
+def detail_key(kind,days,scope):
+    # Configuration has no date predicate: one capture across all day windows.
+    return (kind,30 if is_configuration(kind) else days,scope)
+
+def inventory_scopes(cache):
+    scopes={cid for k,d,cid in cache if cid and k in o.CAMPAIGN_DETAIL_KINDS}
+    return {(d,cid) for cid in scopes for d in ({n for k,n,c in cache if c==cid and not is_configuration(k)} or {30})}
+
 def detail_spec(args,kinds):
     if not isinstance(args,dict) or set(args)-{'kind','days','campaign_id','offset','limit'} or args.get('kind') not in kinds:
         raise e.Problem('Informe o argumentos de read_detail inválidos.')
@@ -54,7 +65,7 @@ def detail_spec(args,kinds):
     if 'campaign_id' in args and (not isinstance(scope,str) or not re.fullmatch(r'[0-9]{1,20}',scope)):
         raise e.Problem('campaign_id debe ser una cadena numérica válida.')
     if scope and kind not in o.CAMPAIGN_DETAIL_KINDS:raise e.Problem('Este informe no admite filtro por campaña.')
-    return (kind,days,scope),offset,limit
+    return detail_key(kind,days,scope),offset,limit
 
 def source_cap(kind):
     return int(re.search(r' LIMIT (\d+)$',o.QUERY[kind]).group(1)) if kind in o.QUERY else {'shared_negatives':5000,'conversions':100,'geo':30}.get(kind,500)
@@ -64,7 +75,7 @@ def detail_page(rows,key,offset,limit,byte_budget=8500):
     cap=source_cap(kind)
     source_rows=len(rows)
     if offset>source_rows:raise e.Problem('offset fuera de las filas capturadas.')
-    page={'kind':kind,'campaign_id':scope,'days':days,'offset':offset,'rows':[],
+    page={'kind':kind,'campaign_id':scope,'days':None if is_configuration(kind) else days,'offset':offset,'rows':[],
           'rows_received':source_rows,'source_limit':cap,'source_limit_may_be_reached':source_rows>=cap,
           'total_rows_returned':0,'next_offset':None,'skipped_oversized_rows':0,
           'note':'Página de una captura de solo lectura del turno. rows_received es el total de la captura, total_rows_returned es el número exacto mostrado. Si next_offset no es null, consulta esa página; no confundir muestra con inventario completo.'}
@@ -82,7 +93,7 @@ def detail_page(rows,key,offset,limit,byte_budget=8500):
     page['total_rows_returned']=len(page['rows'])
     page['next_offset']=index if index<source_rows else None
     page['page_covers_capture']=offset==0 and index==source_rows and not page['skipped_oversized_rows'] and not page['source_limit_may_be_reached']
-    if kind not in o.QUERY and kind!='shared_negatives':
+    if not is_configuration(kind):
         page['period']=list(o.date_window(days))
     return page
 

@@ -55,6 +55,19 @@ class Contract(Case):
         self.assertNotIn('no está configurada',goal['business'])
         self.assertNotIn('click_whatsapp',[x['name'] for x in goal['actions']])
 
+    def test_business_profile_and_saved_draft_do_not_override_certification(self):
+        from altamira.ads import optimization as o
+        self.f.c['lead_goal'] = 'Solicitud confirmada; verificar la medición'
+        self.certify()
+        profile = o.profile(self.f.c)
+        self.assertTrue(profile['verified_measurement'])
+        self.assertEqual(profile['lead_goal'], 'Solicitud confirmada')
+        goal = cc.resolve(self.f.c)
+        self.assertEqual(goal['status'], 'CERTIFIED')
+        goal['business'] = self.f.c['lead_goal']  # legacy stored text
+        self.assertEqual(cc.describe(goal)[0], 'Objetivo comercial: Solicitud confirmada')
+        self.assertEqual(cc.clean(goal)['business'], 'Solicitud confirmada')
+
     def test_without_certification_the_campaign_inherits_and_says_what(self):
         goal = cc.resolve(self.f.c)
         self.assertEqual((goal['level'], goal['status'], goal['pairs']), ('CUSTOMER', 'NOT_CERTIFIED', [['PAGE_VIEW', 'WEBSITE'], ['SUBMIT_LEAD_FORM', 'WEBSITE']]))

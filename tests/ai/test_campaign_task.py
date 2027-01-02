@@ -24,6 +24,34 @@ class Design(Case):
         self.assertEqual(self.task()['state'], 'PREVIEW')
         self.assertEqual([[t['function']['name'] for t in s['tools']] for s in self.f.sent], [['compose_campaign'], ['compose_ads']])
 
+    def test_health_draft_warnings_are_local_and_negative_source_is_not_inferred(self):
+        preview = self.design(outline=F.outline(negatives=['psicoterapia']))
+        for text in ('#### Revisión de política antes de validar', 'no es un rechazo de Google',
+                     'No se solicita ninguna exención automáticamente', 'psicoterapia',
+                     'no registra una fuente por negativa'):
+            self.assertIn(text, preview['answer'])
+        saved = self.plan(self.f.chat('Guárdala')['plans'][0])
+        self.assertEqual(saved['negatives'], ['psicoterapia'])
+        ops = json.dumps(e.operations(self.f.c, saved))
+        for key in ('exemptPolicyViolationKeys', 'policyValidationParameter'):
+            self.assertNotIn(key, ops)
+
+    def test_missing_keyword_evidence_has_visible_honest_explanation(self):
+        from altamira.ads import proposal_service
+        work = builder.from_plan(F.outline())
+        view = builder.preview(self.f.c, work)
+        plan = view['plan']
+        plan['evidence'] = {'keywords': [], 'excluded': {}, 'examples': {}}
+        text = builder.render(view)
+        facts = proposal_service._facts('plans', plan, None, 'DRAFT')
+        for group in plan['groups']:
+            for k in group['keywords']:
+                line = '«' + k['text'] + '»: sin justificación registrada'
+                self.assertIn(line, text)
+                self.assertIn(line, '\n'.join(facts['keyword_lines']))
+        plan['groups'] = []
+        self.assertNotIn('Por qué estas keywords', builder.render(view))
+
     def test_generator_receives_study_and_documents(self):
         self.design()
         sent = json.loads(self.f.sent[0]['messages'][-1]['content'])

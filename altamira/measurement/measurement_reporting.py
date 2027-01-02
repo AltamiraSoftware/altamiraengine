@@ -6,6 +6,7 @@ The execution gate rechecks complete live goal data separately.
 import re
 from datetime import datetime, timezone
 
+from altamira.ai import tool_router as routing
 from altamira.core import engine as e
 from altamira.ads import optimization as o
 from altamira.evidence import integrated_audit as integrated
@@ -18,6 +19,7 @@ CAPS={'campaign_config':500,'goal_config':500,'goals':500,'account_goals':100,'c
 
 def requested(text):
     n=integrated.normalize(text)
+    if routing.excludes_measurement(text) or re.search(r'\b(?:inventario (?!de (?:acciones|conversiones|objetivos|eventos))|presupuestos?|recomendaciones|remarketing|techo|estado (?:real |actual )?de (?:mis |las )?campanas|anuncios?|negativas?|rendimiento|gasto|segmentacion)\b',n):return False
     return (integrated.read_only(text) and bool(re.search(r'\b(?:auditoria|audita|diagnostico|diagnostica|revisa|comprueba)\b',n))
             and bool(re.search(r'\b(?:medicion|conversiones|objetivos efectivos)\b',n))
             and bool(re.search(r'\b(?:ads|campanas?|ga4|medicion)\b',n))

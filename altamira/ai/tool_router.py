@@ -39,8 +39,24 @@ BROAD=r'\b(?:auditoria integral|revision integral|analisis integral|todo el sist
 def normalize(text):
     return unicodedata.normalize('NFKD',text.lower()).encode('ascii','ignore').decode()
 
+# Composite readers (including saved diagnoses) may read conversions internally.
+# Allowlist fixed projections instead of trying to redact their results afterwards.
+SAFE_KINDS={'read_ads':{'inventory','account','geo','campaigns','keywords'},
+            'read_detail':{'campaign_config','groups','keyword_config','keywords','negatives','shared_negatives','ads','rsa_config','locations','assets','recommendations','ad_policy','asset_policy'}}
+_MEAS=r'(?:medicion|conversion(?:es)?|ga4|gtm|analytics|tracking|atribucion|objetivos de conversion)'
+_NEG=r'(?:sin|no(?: quiero que)?|exclu\w*|excepto|omite|omitiendo|evita|prescinde de|deja fuera)'
+_EXCLUDE=re.compile(r'\b'+_NEG+r'\s+(?:(?:consult\w*|le[ae]\w*|mir\w*|revis\w*|analiz\w*|audita\w*|inclu\w*|us\w*|toc\w*|comprob\w*|verifi\w*|datos|la|las|los|de|ni|en)\s+){0,7}'+_MEAS+r'\b')
+_STATUS=r'\b(?:estado (?:real |actual )?(?:de |del )?(?:(?:las?|mis?|estas?|todas las?) )?(?:campanas?|cuenta|ads)|como (?:estan|van) (?:mis |las )?campanas|inventario (?:actual |real )?de (?:mis |las )?campanas)\b'
+
+def excludes_measurement(text):return bool(_EXCLUDE.search(normalize(text)))
+
+def status_context(text):
+    n=normalize(text)
+    return bool(re.search(_STATUS,n) and not re.search(PATTERNS['campaigns']+'|'+PATTERNS['measurement'],n)) or excludes_measurement(text)
+
 def route(text,mode='focused'):
     norm=normalize(text)
+    if excludes_measurement(text):return {'ads'},'focused'
     if mode=='full' or re.search(BROAD,norm):return set(GROUPS),'full'
     hits={g for g,pattern in PATTERNS.items() if re.search(pattern,norm)}
     # Generic verbs like "prepara" or "configuración" don't alone indicate Ads
@@ -74,6 +90,13 @@ def names(groups):
 class Router:
     def __init__(self,text,available,mode='focused'):
         self.catalog={t['function']['name']:t for t in available}
+        self.restricted=excludes_measurement(text)
+        if self.restricted:
+            import copy
+            self.catalog={k:copy.deepcopy(t) for k,t in self.catalog.items() if k in SAFE_KINDS}
+            for k,t in self.catalog.items():
+                kind=t['function']['parameters']['properties']['kind']
+                kind['enum']=[v for v in kind['enum'] if v in SAFE_KINDS[k]]
         self.active,self.mode=route(text,mode)
         # New tools must be explicitly classified before rollout; never make
         # an unknown schema available to the model through discovery.
@@ -81,6 +104,7 @@ class Router:
         if unclassified:raise ValueError('Herramienta sin grupo: '+', '.join(sorted(unclassified)))
 
     def hidden(self,eligible):
+        eligible=eligible & set(self.catalog)
         current=names(self.active)
         return [g for g,tools in GROUPS.items() if g not in self.active and (tools & eligible)-current]
 

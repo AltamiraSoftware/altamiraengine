@@ -72,6 +72,16 @@ def _sanitize_text(value):
     return ''.join(pieces)
 
 
+def phone_only_redaction(value):
+    """True when sanitization changed nothing but numeric (ID/amount) matches.
+
+    Ephemeral provider reasoning that cites Ads IDs is not contact data. It is
+    replayed only to the provider that produced it and never persisted.
+    """
+    return (isinstance(value,str) and _sanitize_text(value)!=value
+            and _PHONE.sub('[REDACTED_PHONE]',value)==_sanitize_text(value))
+
+
 def sanitize(value):
     """Remove private fields and redact contacts/credentials in arbitrary evidence.
 
@@ -88,7 +98,7 @@ def sanitize(value):
             # Numeric identifiers are not contact text. Preserve tool references
             # and Ads resource names so later precise lookups remain possible.
             if (normalized in ('id', 'campaignid', 'groupid', 'adid',
-                               'ga4property', 'ga4propertyid')
+                               'gtmaccount', 'gtmcontainer', 'ga4property', 'ga4propertyid')
                     and isinstance(item, str) and re.fullmatch(_NUMBER, item)):
                 out[safe_key] = item
             elif (normalized in ('amountmicros','costmicros','targetcpamicros','cpcbidmicros','effectivecpcbidmicros','lowtopofpagebidmicros','hightopofpagebidmicros')

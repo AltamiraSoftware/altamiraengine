@@ -84,4 +84,45 @@ class PagingEvidence(unittest.TestCase):
         self.assertEqual(p['total_rows_returned'],0)
         self.assertEqual(p['skipped_oversized_rows'],1);self.assertEqual(p['next_offset'],1)
 
+class ReportContracts(unittest.TestCase):
+    def test_exact_dates_match_gaql_and_invalid_dates_do_not_query(self):
+        with patch.object(e,'query',return_value=[]) as q:
+            out=e.read_ads(C,{'kind':'campaigns','start_date':'2024-02-28','end_date':'2024-03-01'})
+            self.assertEqual(out['period'],['2024-02-28','2024-03-01'])
+            self.assertIn("BETWEEN '2024-02-28' AND '2024-03-01'",q.call_args.args[1]);q.reset_mock()
+            for args in ({'start_date':'2023-02-29','end_date':'2023-03-01'}, {'start_date':'2024-01-01'},
+                         {'days':7,'start_date':'2024-01-01','end_date':'2024-01-02'},
+                         {'start_date':'2024-01-01','end_date':'2024-05-01'},
+                         {'start_date':'2024-01-05','end_date':'2024-01-01'},
+                         {'kind':'inventory','start_date':'2024-01-01','end_date':'2024-01-02'}):
+                with self.subTest(args=args),self.assertRaises(e.Problem):e.read_ads(C,{'kind':'campaigns',**args})
+            q.assert_not_called()
+            self.assertIsNone(e.read_ads(C,{'kind':'inventory'})['period'])
+            self.assertNotIn('segments.date',q.call_args.args[1])
+            start,end=e.read_ads(C,{'kind':'keywords','days':7})['period']
+            self.assertIn(f"BETWEEN '{start}' AND '{end}'",q.call_args.args[1]);self.assertEqual((e.date.fromisoformat(end)-e.date.fromisoformat(start)).days,6)
+
+    def test_config_ignores_days_but_scope_and_performance_do_not(self):
+        args={'kind':'groups','campaign_id':CID,'days':7}
+        key=lambda **kw:ae.detail_spec({**args,**kw},ai.DETAIL_KINDS)[0]
+        self.assertEqual(key(),key(days=60));self.assertNotEqual(key(),key(campaign_id='42'))
+        self.assertNotEqual(key(kind='daily'),key(kind='daily',days=60))
+        r,_,read,_=chat('Consulta grupos en Google Ads.',[response(calls=[tool(args,'a'),tool({**args,'days':60},'b')]),response('Consultado.')],lambda *a,**kw:[])
+        read.assert_called_once();self.assertIsNone(ae.detail_page([],key(),0,1)['days'])
+
+    def test_policy_and_recommendations_catalog(self):
+        from altamira.ads import ads_optimization_review as review
+        self.assertEqual(o.QUERY['recommendations'],review.RECOMMENDATIONS)
+        self.assertIn('recommendation.dismissed = FALSE',review.RECOMMENDATIONS)
+        for kind,field in [('campaign_config','campaign.primary_status_reasons'),('groups','ad_group.primary_status_reasons'),
+                           ('keyword_config','ad_group_criterion.disapproval_reasons'),('ad_policy','ad_group_ad.policy_summary.approval_status'),
+                           ('asset_policy','asset.policy_summary.approval_status'),('customer_asset_policy','customer_asset.primary_status_reasons'),
+                           ('campaign_asset_policy','campaign_asset.primary_status_reasons'),('group_asset_policy','ad_group_asset.primary_status_reasons')]:
+            self.assertIn(kind,ai.DETAIL_KINDS);self.assertIn(field,o.QUERY[kind]);self.assertNotIn('field_type IN',o.QUERY[kind]);self.assertNotIn('RESPONSIVE_SEARCH_AD',o.QUERY[kind])
+        with patch.object(e,'query',return_value=[]) as q:
+            o.read(C,'group_asset_policy',campaign_id='42');self.assertIn('campaign.id = 42',q.call_args.args[1]);q.reset_mock()
+            for kind in ('recommendations','asset_policy','customer_asset_policy'):
+                with self.assertRaises(e.Problem):o.read(C,kind,campaign_id='42')
+            q.assert_not_called()
+
 if __name__=='__main__':unittest.main()

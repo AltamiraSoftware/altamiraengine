@@ -11,12 +11,8 @@ from altamira.evidence.context_service import sanitize
 from altamira.core import engine as e
 from altamira.ads import optimization as o
 
-LIMIT = 250
-RECOMMENDATIONS = (
-    "SELECT recommendation.resource_name, recommendation.type, recommendation.campaign,"
-    " recommendation.campaigns, recommendation.campaign_budget, recommendation.impact"
-    f" FROM recommendation WHERE recommendation.dismissed = FALSE LIMIT {LIMIT}"
-)
+LIMIT = o.RECOMMENDATION_LIMIT
+RECOMMENDATIONS = o.RECOMMENDATIONS
 CHANGE_FIELDS = (
     "change_event.resource_name, change_event.campaign, change_event.change_resource_name,"
     " change_event.change_date_time, change_event.change_resource_type,"

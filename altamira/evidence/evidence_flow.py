@@ -103,15 +103,20 @@ def resolve(rows, text, limit=1):
         return [], 'NO_SEARCH'
     if len(search) == 1:
         return search, 'ONLY_SEARCH'
+    # An unnamed analysis defaults to the campaign that is serving, never to a
+    # paused one merely because it was named last in a saved change history.
+    live = [r for r in search if r['campaign'].get('status') == 'ENABLED']
+    if len(live) == 1:
+        return live, 'ONLY_ENABLED_SEARCH'
     if limit > 1:
-        live = [r for r in search if r['campaign'].get('status') == 'ENABLED'] or search
-        return live[:limit], 'ENABLED_SEARCH'
+        return (live or search)[:limit], 'ENABLED_SEARCH'
     paused = [r for r in search if r['campaign'].get('status') == 'PAUSED']
-    return (paused, 'ONLY_PAUSED_SEARCH') if len(paused) == 1 else ([], 'AMBIGUOUS')
+    return (paused, 'ONLY_PAUSED_SEARCH') if len(paused) == 1 and not live else ([], 'AMBIGUOUS')
 
 
 BASIS = {'NAMED': 'nombrada por el operador', 'ONLY_SEARCH': 'única campaña Search de la cuenta',
-         'ONLY_PAUSED_SEARCH': 'única campaña Search en pausa', 'ENABLED_SEARCH': 'campañas Search habilitadas',
+         'ONLY_ENABLED_SEARCH': 'única campaña Search habilitada', 'ONLY_PAUSED_SEARCH': 'única campaña Search en pausa',
+         'ENABLED_SEARCH': 'campañas Search habilitadas',
          'NOT_SEARCH': 'la campaña nombrada no es de Search', 'NO_SEARCH': 'no hay campañas Search',
          'AMBIGUOUS': 'hay varias campañas Search posibles; indica el nombre o ID exacto'}
 
@@ -209,7 +214,7 @@ class Collector:
 
     def read(self, kind, cid=None, days=30, offset=0):
         """One capture per report and turn, with the source limit made explicit."""
-        key = (kind, cid, days, offset)
+        key = (kind, cid, 30, 0) if ae.is_configuration(kind) else (kind, cid, days, offset)
         if key in self.captures:
             return self.captures[key]
         tool = 'read_detail:' + kind
@@ -272,10 +277,13 @@ class Collector:
         scope = {'customer': self.ctx.customer, 'campaign_id': cid, 'campaign': cam.get('name'), 'channel': 'SEARCH'}
         data = {k: self.read(k, cid) for k in CONFIG}
         groups, ads, words = data['groups'] or [], data['ads'] or [], data['keyword_config'] or []
+        from altamira.evidence import criterion_sample as cs
+        word_meta = cs.keywords(words, min(len(words), VIEW['keywords']), VIEW['keywords'], complete=self.whole('keyword_config', cid))
         missing = [k for k in CONFIG[:4] if not self.whole(k, cid)]
         self._add('ads_config:campaigns/' + cid, 'PARTIAL' if missing else 'OK', scope=scope, rows=1 + len(groups) + len(ads) + len(words),
                   coverage={k: {'received': len(data[k] or []), 'complete': self.whole(k, cid)} for k in ('groups', 'ads', 'keyword_config', 'locations')}
-                  | {'shown': {'groups': min(len(groups), VIEW['groups']), 'ads': min(len(ads), VIEW['ads']), 'keyword_config': min(len(words), VIEW['keywords'])}},
+                  | {'keyword_breakdown': word_meta,
+                     'shown': {'groups': min(len(groups), VIEW['groups']), 'ads': min(len(ads), VIEW['ads']), 'keyword_config': min(len(words), VIEW['keywords'])}},
                   pending=['Inventario incompleto de ' + ', '.join(missing) + ': no concluyas ausencias.'] if missing else [],
                   data={**row, 'groups': [{k: g['adGroup'].get(k) for k in ('id', 'resourceName', 'name', 'status', 'cpcBidMicros')} for g in groups[:VIEW['groups']]],
                         'keywords': [{'group_id': str(k['adGroup']['id']), 'resourceName': k['adGroupCriterion'].get('resourceName'), 'status': k['adGroupCriterion'].get('status'), **k['adGroupCriterion'].get('keyword', {})}
@@ -561,14 +569,17 @@ def summary(flow):
             lines.append('Google Ads: campaña sin resolver, ' + data['basis'] + '. Search disponibles: ' + (', '.join(str(x['name']) + ' (' + str(x['id']) + ')' for x in data['search_candidates'][:8]) or 'ninguna') + '.')
         elif kind == 'ads_config':
             cam, budget = data['campaign'], ae.units(data.get('campaignBudget', {}).get('amountMicros'))
+            from altamira.evidence import criterion_sample as cs
+            keywords_line = cs.keyword_line(s['coverage']['keyword_breakdown']) if s['coverage'].get('keyword_breakdown') else str(s['coverage']['keyword_config']['received']) + ' keywords (sin desglose).'
             lines.append('Google Ads ' + where + ': ' + label(cam.get('status')) + ', puja ' + label(cam.get('biddingStrategyType')) + ', presupuesto diario ' + (ae.number(budget) if budget is not None else 'no informado')
-                         + ', ' + str(s['coverage']['groups']['received']) + ' grupos, ' + str(s['coverage']['keyword_config']['received']) + ' keywords, ' + str(s['coverage']['ads']['received']) + ' anuncios.')
+                         + ', ' + str(s['coverage']['groups']['received']) + ' grupos, ' + keywords_line + ' ' + str(s['coverage']['ads']['received']) + ' anuncios.'
+                         + (' Política: ' + ', '.join(str(x) for x in ([cam.get('primaryStatus')] if cam.get('primaryStatus') else []) + ([x for x in cam.get('primaryStatusReasons') or []])) + '.' if cam.get('primaryStatus') or cam.get('primaryStatusReasons') else ''))
         elif kind == 'ads_negatives':
             text = 'Negativas ' + where + ': ' + str(s['rows']) + ' filas leídas, '
             if data['conflicts'] is None:
                 text += 'conflictos sin concluir.'
             else:
-                text += str(s['coverage']['rows_analyzed']) + ' analizadas, ' + str(data['conflict_count']) + ' conflictos' + (': ' + '; '.join('«' + x['negative'] + '» bloquea «' + x['keyword'] + '»' for x in data['conflicts'][:3]) if data['conflicts'] else '') + '.'
+                text += str(s['coverage']['rows_analyzed']) + ' analizadas, ' + str(data['conflict_count']) + ' conflictos léxicos exactos' + (': ' + '; '.join('«' + x['negative'] + '» bloquea «' + x['keyword'] + '»' for x in data['conflicts'][:3]) if data['conflicts'] else '') + '. Coincidencia literal: no detecta solapamientos semánticos.'
             lines.append(text)
         elif kind == 'ads_performance':
             m = (data or {}).get('current', {}).get('metrics') if data else None

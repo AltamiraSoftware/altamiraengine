@@ -212,17 +212,53 @@ def query(c,q,limit=500):
     out=ads(c,'searchStream',{'query':q})
     return [r for page in out for r in page.get('results',[])][:limit]
 
-def report(c,kind,days=30):
-    if isinstance(days,bool) or not isinstance(days,int) or not 1<=days<=90:raise Problem('Días entre 1 y 90.')
-    start=(date.today()-timedelta(days=days)).isoformat(); end=(date.today()-timedelta(days=1)).isoformat()
+# ContextVar keeps nested report reads scoped to this request, not the server.
+from contextvars import ContextVar
+OMIT_MEASUREMENT=ContextVar('omit_measurement',default=False)
+
+REPORT_KINDS=('campaigns','keywords','conversions','account','inventory','geo')
+DATED_REPORTS={'campaigns','keywords','terms'}
+
+def report_period(days=30,start_date=None,end_date=None):
+    today=date.today()
+    if type(days)!=int or not 1<=days<=90:raise Problem('Días entre 1 y 90.')
+    if start_date is None and end_date is None:
+        return (today-timedelta(days=days)).isoformat(),(today-timedelta(days=1)).isoformat()
+    if not all(isinstance(s,str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',s) for s in (start_date,end_date)):
+        raise Problem('Se requieren start_date y end_date en formato YYYY-MM-DD.')
+    try:start,end=map(date.fromisoformat,(start_date,end_date))
+    except ValueError:raise Problem('Fecha inválida.') from None
+    if not 0<=(end-start).days<90 or end>=today:raise Problem('Intervalo de 1–90 días completos, hasta ayer.')
+    return start_date,end_date
+
+def read_ads(c,args):
+    if not isinstance(args,dict) or set(args)-{'kind','days','start_date','end_date'} or args.get('kind') not in REPORT_KINDS:
+        raise Problem('Argumentos de read_ads inválidos.')
+    kind=args['kind'];days=args.get('days',30)
+    explicit=bool({'start_date','end_date'} & args.keys())
+    if explicit and (kind not in DATED_REPORTS or 'days' in args or not args.get('start_date') or not args.get('end_date')):
+        raise Problem('Usa days o ambas fechas, solo para métricas históricas.')
+    period=report_period(days,args.get('start_date'),args.get('end_date'))
+    rows=report(c,kind,days,period=period) if kind in DATED_REPORTS else report(c,kind,days)
+    dated=kind in DATED_REPORTS
+    return {'kind':kind,'period':list(period) if dated else None,
+            'start_date':period[0] if dated else None,'end_date':period[1] if dated else None,
+            'rows':rows,'rows_received':len(rows),
+            'note':'Métricas observadas en el intervalo inclusivo; muestra limitada.' if dated else 'Configuración actual: no corresponde a un periodo de gasto.'}
+
+def report(c,kind,days=30,*,period=None):
+    start,end=report_period(days,*(period or (None,None)))
     where=f"segments.date BETWEEN '{start}' AND '{end}'"
-    metrics='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions'
+    metrics='metrics.impressions, metrics.clicks, metrics.cost_micros'
+    if OMIT_MEASUREMENT.get():
+        if kind=='conversions':raise Problem('Conversiones excluidas de este turno.')
+    else:metrics+=', metrics.conversions'
     specs={
       'campaigns':f'SELECT campaign.id, campaign.name, campaign.status, {metrics} FROM campaign WHERE {where} AND campaign.status != REMOVED ORDER BY metrics.cost_micros DESC LIMIT 200',
       'keywords':f'SELECT campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, {metrics} FROM keyword_view WHERE {where} AND ad_group_criterion.negative = FALSE ORDER BY metrics.cost_micros DESC LIMIT 200',
       'terms':f'SELECT campaign.name, ad_group.name, search_term_view.search_term, {metrics} FROM search_term_view WHERE {where} ORDER BY metrics.cost_micros DESC LIMIT 100',
       'conversions':'SELECT conversion_action.id, conversion_action.resource_name, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal, conversion_action.category, conversion_action.origin, conversion_action.type, conversion_action.owner_customer, conversion_action.google_analytics_4_settings.property_id, conversion_action.google_analytics_4_settings.event_name FROM conversion_action LIMIT 100',
-      'account':'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1',
+      'account':'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status FROM customer LIMIT 1',
       'inventory':'SELECT campaign.id, campaign.name, campaign.status, campaign_budget.amount_micros FROM campaign WHERE campaign.status != REMOVED LIMIT 500',
       'geo':"SELECT geo_target_constant.id, geo_target_constant.name, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.country_code = 'ES' AND geo_target_constant.name = 'Madrid' AND geo_target_constant.status = ENABLED LIMIT 30"
     }
@@ -483,8 +519,8 @@ def tool(name,description,props,required):
     return {'type':'function','function':{'name':name,'description':description,'parameters':{'type':'object','properties':props,'required':required,'additionalProperties':False}}}
 TOOLS=[
  tool('read_research','Lee el estudio local de keywords importado por el usuario para este cliente, hasta 150 filas.',{},[]),
- tool('read_ads','Consulta datos agregados reales de la cuenta actual. No modifica nada.',{'kind':{'type':'string','enum':['campaigns','keywords','conversions','account','inventory','geo']},'days':{'type':'integer','minimum':1,'maximum':90}},['kind','days']),
- tool('prepare_campaign','Prepara un borrador local de campaña Search pausada; no crea recursos Google Ads.',{'plan':{'type':'object','properties':{'name':{'type':'string'},'monthly_budget':{'type':'number'},'max_cpc':{'type':'number'},'landing':{'type':'string'},'geo_ids':{'type':'array','items':{'type':'string'}},'negatives':{'type':'array','items':{'type':'string'}},'groups':{'type':'array','items':{'type':'object','properties':{'name':{'type':'string'},'landing':{'type':'string'},'keywords':{'type':'array','items':{'type':'object','properties':{'text':{'type':'string'},'match':{'type':'string','enum':['EXACT','PHRASE']}},'required':['text','match'],'additionalProperties':False}},'headlines':{'type':'array','minItems':3,'maxItems':15,'items':{'type':'string','minLength':1,'maxLength':30}},'descriptions':{'type':'array','minItems':2,'maxItems':4,'items':{'type':'string','minLength':1,'maxLength':90}}},'required':['name','keywords','headlines','descriptions'],'additionalProperties':False}}},'required':['name','monthly_budget','max_cpc','landing','geo_ids','negatives','groups'],'additionalProperties':False}},['plan'])
+ tool('read_ads','Consulta datos agregados reales de la cuenta actual. No modifica nada.',{'kind':{'type':'string','enum':list(REPORT_KINDS)},'days':{'type':'integer','minimum':1,'maximum':90},'start_date':{'type':'string','description':'YYYY-MM-DD, con end_date en lugar de days; solo campaigns/keywords.'},'end_date':{'type':'string','description':'Último día inclusivo, hasta ayer.'}},['kind']),
+ tool('prepare_campaign','Prepara un borrador local de campaña Search pausada; no crea recursos Google Ads.',{'plan':{'type':'object','properties':{'name':{'type':'string'},'monthly_budget':{'type':'number','description':'Presupuesto mensual configurado en EUR, no gasto observado.'},'max_cpc':{'type':'number'},'landing':{'type':'string'},'geo_ids':{'type':'array','items':{'type':'string'}},'negatives':{'type':'array','items':{'type':'string'}},'groups':{'type':'array','items':{'type':'object','properties':{'name':{'type':'string'},'landing':{'type':'string'},'keywords':{'type':'array','items':{'type':'object','properties':{'text':{'type':'string'},'match':{'type':'string','enum':['EXACT','PHRASE']}},'required':['text','match'],'additionalProperties':False}},'headlines':{'type':'array','minItems':3,'maxItems':15,'items':{'type':'string','minLength':1,'maxLength':30}},'descriptions':{'type':'array','minItems':2,'maxItems':4,'items':{'type':'string','minLength':1,'maxLength':90}}},'required':['name','keywords','headlines','descriptions'],'additionalProperties':False}}},'required':['name','monthly_budget','max_cpc','landing','geo_ids','negatives','groups'],'additionalProperties':False}},['plan'])
 ]
 def chat(c,messages,save_plan):
     from altamira.evidence.context_service import outbound_messages, sanitize
@@ -511,8 +547,8 @@ def chat(c,messages,save_plan):
                 args=json.loads(call['function']['arguments'])
                 if name=='read_research':
                     result={'rows':[{k:v for k,v in row.items() if k!='extra'} for row in research(c)],'note':'Estudio local aportado por el usuario; no son métricas actualizadas automáticamente.'}
-                elif name=='read_ads' and args.get('kind') in ('campaigns','keywords','conversions','account','inventory','geo'):
-                    result={'rows':report(c,args['kind'],args.get('days',30))[:40],'note':'Hasta 40 filas; puede ser una muestra.'}
+                elif name=='read_ads':
+                    result=read_ads(c,args);result['rows']=result['rows'][:40];result['note']+=' Hasta 40 filas visibles.'
                 elif name=='prepare_campaign':
                     plan=save_plan(c,validate_plan(c,args['plan'])); plans.append(plan); result={'draft_id':plan['id'],'status':'DRAFT'}
                 else:raise Problem('Herramienta no autorizada.')

@@ -340,6 +340,14 @@ test('missing proposal card falls back to the list and escapes the transient err
   assert.doesNotMatch(appended[0][1],/<img>/);
 });
 
+test('draft card shows advisory notes and the actual keyword explanation', () => {
+  const html=view.proposal({id:'p',kind:'plans',status:'DRAFT',payload:{groups:[]},
+    facts:{policy_notes:['Revisa <texto>'],negative_note:'Origen sin documentar',keyword_lines:['«a»: sin justificación registrada']}});
+  assert.match(html,/Revisa &lt;texto&gt;/);
+  assert.match(html,/Origen sin documentar/);
+  assert.match(html,/Por qué estas keywords \(1\)<\/summary><ul><li>«a»: sin justificación registrada<\/li>/);
+});
+
 test('campaign card separates configuration, policy review and what could not be read', () => {
   const html = view.proposal({id:'p1',kind:'plans',status:'REVIEW_REQUIRED',verifiable:true,title:'C',payload:{name:'C',groups:[]},
     facts:{goal_lines:['Objetivo en Google Ads: heredado de la cuenta <b>'],keyword_lines:['«a»: **hipótesis**'],excluded_lines:['167 fuera'],verification_lines:['Configuración: distinta de la aprobada en Negativas']},

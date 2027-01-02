@@ -13,10 +13,17 @@ from altamira.ads import campaign_actions as ca
 from altamira.ads import campaign_verification as cv
 
 M='metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions'
+RECOMMENDATION_LIMIT=250
+RECOMMENDATIONS=("SELECT recommendation.resource_name, recommendation.type, recommendation.campaign,"
+                 " recommendation.campaigns, recommendation.campaign_budget, recommendation.impact"
+                 f" FROM recommendation WHERE recommendation.dismissed = FALSE LIMIT {RECOMMENDATION_LIMIT}")
 QUERY={
- 'campaign_config':"SELECT campaign.id, campaign.resource_name, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_partner_search_network, campaign.network_settings.target_content_network, campaign.geo_target_type_setting.positive_geo_target_type, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign WHERE campaign.status != REMOVED LIMIT 500",
- 'groups':"SELECT campaign.id, campaign.name, ad_group.id, ad_group.resource_name, ad_group.name, ad_group.status, ad_group.type, ad_group.cpc_bid_micros, ad_group.effective_cpc_bid_micros FROM ad_group WHERE campaign.status != REMOVED AND ad_group.status != REMOVED LIMIT 500",
- 'keyword_config':"SELECT campaign.id, ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.negative, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.cpc_bid_micros, ad_group_criterion.effective_cpc_bid_micros FROM ad_group_criterion WHERE ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED AND ad_group.status != REMOVED AND campaign.status != REMOVED LIMIT 1000",
+ 'recommendations':RECOMMENDATIONS,
+ 'ad_policy':"SELECT campaign.id, ad_group.id, ad_group_ad.resource_name, ad_group_ad.ad.type, ad_group_ad.primary_status, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status, ad_group_ad.policy_summary.policy_topic_entries FROM ad_group_ad WHERE ad_group_ad.status != REMOVED LIMIT 500",
+ 'asset_policy':"SELECT asset.resource_name, asset.type, asset.policy_summary.approval_status, asset.policy_summary.review_status, asset.policy_summary.policy_topic_entries FROM asset LIMIT 500",
+ 'campaign_config':"SELECT campaign.id, campaign.resource_name, campaign.name, campaign.status, campaign.primary_status, campaign.primary_status_reasons, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_partner_search_network, campaign.network_settings.target_content_network, campaign.geo_target_type_setting.positive_geo_target_type, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign WHERE campaign.status != REMOVED LIMIT 500",
+ 'groups':"SELECT campaign.id, campaign.name, ad_group.id, ad_group.resource_name, ad_group.name, ad_group.status, ad_group.primary_status, ad_group.primary_status_reasons, ad_group.type, ad_group.cpc_bid_micros, ad_group.effective_cpc_bid_micros FROM ad_group WHERE campaign.status != REMOVED AND ad_group.status != REMOVED LIMIT 500",
+ 'keyword_config':"SELECT campaign.id, ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.negative, ad_group_criterion.approval_status, ad_group_criterion.disapproval_reasons, ad_group_criterion.primary_status, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.cpc_bid_micros, ad_group_criterion.effective_cpc_bid_micros FROM ad_group_criterion WHERE ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED AND ad_group.status != REMOVED AND campaign.status != REMOVED LIMIT 1000",
  'negatives':"SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion WHERE campaign_criterion.type = KEYWORD AND campaign_criterion.negative = TRUE AND campaign_criterion.status != REMOVED LIMIT 1000",
  'ads':"SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status, ad_group_ad.policy_summary.policy_topic_entries FROM ad_group_ad WHERE ad_group_ad.status != REMOVED AND ad_group_ad.ad.type = RESPONSIVE_SEARCH_AD LIMIT 500",
  'locations':"SELECT campaign.id, campaign_criterion.type, campaign_criterion.location.geo_target_constant, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.type IN (LOCATION, PROXIMITY, LOCATION_GROUP) AND campaign_criterion.status = ENABLED LIMIT 500",
@@ -36,7 +43,7 @@ def date_window(days,offset=0):
     return (end-timedelta(days=days-1)).isoformat(),end.isoformat()
 
 CAMPAIGN_DETAIL_KINDS={'campaign_config','groups','keyword_config','keyword_performance',
-                       'negatives','shared_negatives','ads','ad_performance','locations','goals','assets',
+                       'negatives','shared_negatives','ads','ad_policy','ad_performance','locations','goals','assets',
                        'goal_config','device','daily','conversion_breakdown'}|aa.SCOPED|ca.SCOPED
 
 def _scope_campaign(c,kind,query,campaign_id):
@@ -77,10 +84,14 @@ def read(c,kind,days=30,offset=0,*,campaign_id=None):
         rows=kg.read_shared(c)['entries']
         return [r for r in rows if campaign_id is None or r['campaign_id'] in ('*',campaign_id)]
     if kind in QUERY:
-        rows=e.query(c,_scope_campaign(c,kind,QUERY[kind],campaign_id),1000)
-        if kind in ('ads','rsa_config','asset_catalog'):
+        query=QUERY[kind]
+        if kind=='recommendations' and e.OMIT_MEASUREMENT.get():
+            # Impact contains conversion estimates even when no metric is selected.
+            query=query.replace(', recommendation.impact','')
+        rows=e.query(c,_scope_campaign(c,kind,query,campaign_id),1000)
+        if kind in ('ads','rsa_config','ad_policy','asset_policy','asset_catalog'):
             for row in rows:
-                policy=row.get('asset' if kind=='asset_catalog' else 'adGroupAd',{}).get('policySummary',{})
+                policy=row.get('asset' if kind in ('asset_catalog','asset_policy') else 'adGroupAd',{}).get('policySummary',{})
                 if isinstance(policy.get('policyTopicEntries'),list):
                     policy['policyTopicEntries']=[{key:x[key] for key in ('topic','type','constraints') if key in x} for x in policy['policyTopicEntries'] if isinstance(x,dict)]
         return _normalize_live_goals(kind,rows)
@@ -114,7 +125,11 @@ def profile(c):
       'fisioterapia':'Priorizar intención transaccional local; comprobar modalidad, precio, disponibilidad y zona de servicio.',
       'coaching':'Alinear intención, servicio y landing; distinguir solicitudes de clics de contacto. Evitar promesas garantizadas.'
     }
-    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':c.get('lead_goal','Solicitud confirmada; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c),'approved_lead_actions':c.get('approved_lead_actions',[]),'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container',''),'gtm_test_workspace':str(c.get('gtm_test_workspace','')),'gtm_test_destination':str(c.get('gtm_test_destination',''))}
+    return {'target_cpa':c.get('target_cpa'),'conversion_lag_days':c.get('conversion_lag_days',3),'min_clicks':c.get('min_clicks',30),'lead_goal':str(c.get('lead_goal') or 'Solicitud confirmada').removesuffix('; verificar la medición'),'notes':c.get('strategy_notes',defaults.get(c.get('sector','').casefold(),'')),'verified_measurement':mg.ready(c),'measurement_declared_by_operator':c.get('verified_measurement') is True,'automation_measurement_ready':mg.ready(c),'approved_lead_actions':c.get('approved_lead_actions',[]),
+            # Explicit catalogue only: never inferred from a saved draft.
+            'approved_services':list(c.get('approved_services') or c.get('services') or []),
+            'excluded_services':list(c.get('excluded_services') or []),
+            'landing_urls':c.get('landing_urls',[]),'ga4_property':c.get('ga4_property',''),'gsc_site':c.get('gsc_site',''),'gtm_account':c.get('gtm_account',''),'gtm_container':c.get('gtm_container',''),'gtm_test_workspace':str(c.get('gtm_test_workspace','')),'gtm_test_destination':str(c.get('gtm_test_destination',''))}
 
 def diagnosis(c,days=30):
     p=profile(c); lag=p['conversion_lag_days']; data={};errors={}

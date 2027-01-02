@@ -8,7 +8,7 @@ from contextlib import closing
 
 from altamira.core import engine as e
 from altamira.ads import campaign_verification as cv
-from altamira.ads import sem_candidates
+from altamira.ads import policy, sem_candidates
 from altamira.ads import search_actions as sa
 from altamira.measurement import conversion_contract
 
@@ -44,15 +44,18 @@ def _actions(kind,payload,status):
                        'evidence':[],'missing':['sin evidencia registrada']+pending}]
 
 
-def _facts(kind, payload, result, status):
+def _facts(kind, payload, result, status, sector=None, *, approved=(), excluded=()):
     """Readable facts of a campaign draft. Broken or older records simply have fewer."""
     out = {}
     try:
         out['actions'] = _actions(kind,payload,status)
         if kind != 'plans':return out
         out['goal_lines'] = conversion_contract.describe(payload.get('conversion'))
-        if payload.get('evidence'):
-            out['keyword_lines'], out['excluded_lines'] = sem_candidates.describe(payload['evidence'])
+        out['keyword_lines'], out['excluded_lines'] = sem_candidates.draft_lines(payload)
+        if payload.get('negatives'):
+            out['negative_note'] = sem_candidates.NEGATIVE_NOTE
+        if status == 'DRAFT' and not (result or {}).get('policy'):
+            out['policy_notes'] = policy.draft_notes(payload, sector, approved=approved, excluded=excluded)
         found = (result or {}).get('verification')
         if isinstance(found, dict):
             out['verification_lines'] = cv.describe(found)
@@ -104,8 +107,7 @@ class ProposalService:
             raise e.Problem('include_legacy debe ser booleano.')
         return args
 
-    @staticmethod
-    def _item(row, kind, payload, legacy):
+    def _item(self, row, kind, payload, legacy):
         title = payload.get('name' if kind == 'plans' else 'title', '')
         actions = payload.get('actions', [])
         increase = kind == 'work' and isinstance(actions, list) and any(
@@ -116,7 +118,7 @@ class ProposalService:
             title = ''
         saved = _json(row['result'], None)
         return {
-            'facts': _facts(kind, payload, saved if isinstance(saved, dict) else None,row['status']),
+            'facts': _facts(kind, payload, saved if isinstance(saved, dict) else None,row['status'], self.c.get('sector'), approved=self.c.get('approved_services') or self.c.get('services') or (), excluded=self.c.get('excluded_services') or ()),
             'verifiable': kind == 'plans' and row['status'] in cv.VERIFIABLE and not legacy,
             'id': row['id'], 'kind': kind, 'title': title,
             'status': row['status'], 'created': row['created'],

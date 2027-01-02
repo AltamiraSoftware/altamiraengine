@@ -135,7 +135,12 @@ class Recovery(Case):
 
     def test_permanent_block_is_bounded_and_never_announces_a_draft(self):
         r = self.f.chat(SAVE, *[self.save('c' + str(i), **F.blocked()) for i in range(6)], F.reply('He guardado el borrador.'))
-        self.assertLessEqual(len(self.f.sent), ai.MAX_RESUMES + 3)
+        self.assertEqual(len(self.f.sent), 2)  # initial response + one clean attempt
+        events = [t['evidence'] for t in r['stored']['tools'] if t['tool'] == 'provider_protocol']
+        self.assertEqual(events, [{'reason': 'capture_blocked', 'cause': 'unsafe_text',
+                                   'pending_stage': 'proposal', 'next_step': step}
+                                  for step in ('clean_retry', 'local_fallback')])
+        self.assertEqual(self.f.sent[1].get('reasoning'), {'effort': 'minimal', 'exclude': True})
         self.assertEqual((self.f.drafts(), r['changes']), ([], []))
         self.assertIn('No hay ningún borrador guardado', r['answer'])
         self.assertIn('500 filas analizadas', r['answer'])
@@ -230,6 +235,17 @@ class Coverage(Case):
             self.f.chat('Haz seguimiento de Infantojuvenil Prueba y Search Segunda', F.reply('Seguimiento.'))
         for ident in (F.SEARCH, F.VIDEO):
             self.assertIn('plan:ads_performance:campaigns/' + ident, self.f.context())
+
+    def test_unnamed_analysis_defaults_to_the_serving_campaign(self):
+        def row(ident, status, name):
+            return {'campaign': {'id': ident, 'name': name, 'status': status, 'advertisingChannelType': 'SEARCH'}}
+        paused = row('90000000505', 'PAUSED', 'Search_Pausada')
+        active = row('90000000606', 'ENABLED', 'Search_Activa')
+        found, basis = flow.resolve([paused, active], 'analiza las keywords y los rsa', 1)
+        self.assertEqual(([x['campaign']['id'] for x in found], basis), (['90000000606'], 'ONLY_ENABLED_SEARCH'))
+        # Two serving campaigns cannot be guessed: ask instead of picking one.
+        twin = row('90000000404', 'ENABLED', 'Search_Activa_Norte')
+        self.assertEqual(flow.resolve([paused, active, twin], 'analiza los rsa', 1), ([], 'AMBIGUOUS'))
 
     def test_campaign_resolution_never_guesses(self):
         rows = self.f.ads.campaigns()

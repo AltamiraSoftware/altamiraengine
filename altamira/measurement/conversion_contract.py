@@ -84,7 +84,7 @@ def resolve(c, read=None, *, inherit=False):
 
 
 def business_goal(value):
-    text = ' '.join(str(value or '').split())[:200]
+    text = ' '.join(str(value or '').split())[:200].removesuffix('; verificar la medición')
     if re.search(r'no (?:está |esta |se ha |hay |existe)|sin (?:config|medici)|configurad|secundari|primari|aprobado|rechazado|google ads|ga4',text,re.I):
         return 'Objetivo comercial por confirmar; ver inventario de conversión'
     return text
@@ -193,7 +193,7 @@ def describe(contract):
     """Lines for the operator: what it means and what is still unknown."""
     if not contract:
         return ['Objetivo en Google Ads: sin registrar en este borrador; la campaña heredaría los de la cuenta.']
-    out = ['Objetivo comercial: ' + (contract.get('business') or 'pendiente')]
+    out = ['Objetivo comercial: ' + (business_goal(contract.get('business')) or 'pendiente')]
     if contract['status'] == 'UNRESOLVED':
         return out + ['Objetivo en Google Ads: sin establecer. ' + str(contract['reason'])]
     out.append('Objetivo en Google Ads: ' + ('propio de la campaña' if contract['level'] == 'CAMPAIGN' else 'heredado de la cuenta') + ' · ' + ('; '.join(label(p) for p in contract['pairs']) or 'ninguno pujable'))

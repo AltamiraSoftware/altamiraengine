@@ -81,6 +81,8 @@
     if (result.verification_error != null) html += '<p class="warning">'+esc(result.verification_error)+'</p>';
     if (r.kind === 'plans' || Array.isArray(p.groups)) {
       html += section('Configuración de campaña', fields(p,['name','monthly_budget','max_cpc','landing','geo_ids','negatives']));
+      if (facts.negative_note) html += '<p class="muted">'+esc(facts.negative_note)+'</p>';
+      if (list(facts.policy_notes).length) html += section('Revisión de política antes de validar',lines(facts.policy_notes));
       html += list(p.groups).filter(object).map(g => section('Grupo: '+(g.name ?? 'Sin nombre'),fields({...g,keywords:list(g.keywords).map(k => object(k) ? k.text+' · '+({PHRASE:'frase',EXACT:'exacta',BROAD:'amplia'}[k.match] || k.match) : k)},['landing','keywords','headlines','descriptions']))).join('');
     }
     if (list(facts.actions).length) html += '<details class="evidence"><summary>Acciones y requisitos</summary>'+lines(facts.actions.map(a=>[a.action,a.resource,a.expected,'Evidencia: '+(a.evidence.join(' · ')||'sin referencia'),...a.missing].join(' · ')))+'</details>';
